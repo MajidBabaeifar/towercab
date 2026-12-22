@@ -4,7 +4,7 @@ import { RESTART_NOTE, buildLaunch } from '../src/adapters.ts';
 import type { AgentActor } from '../src/config/types.ts';
 import { boot, tmpHome, until, wf } from './helpers.ts';
 
-const actor = (o: Partial<AgentActor> = {}): AgentActor => ({ id: 'a', kind: 'agent', adapter: 'claude', permissions: 'edit', args: [], per_level: {}, env: {}, push: false, network: false, secrets: false, keep_env: [], ...o });
+const actor = (o: Partial<AgentActor> = {}): AgentActor => ({ id: 'a', kind: 'agent', adapter: 'claude', permissions: 'edit', args: [], per_level: {}, env: {}, push: false, network: false, secrets: false, keep_env: [], sandbox: false, ...o });
 const base = { level: 'a2', prompt: 'do it', home: '/h', env: { TCB_URL: 'http://127.0.0.1:1', TCB_TOKEN: 't', TCB_SESSION: 's1' }, disallowed: ['kubectl'], role: 'step' };
 
 test('adapters: mock agent submits outputs', async () => {

@@ -354,7 +354,7 @@ test('adapters: claude settings carry the command mode and turn auto mode off', 
     const it = b.e.create({ title: 'launch' });
     const settings = (allowRules: string[]) => {
       const argv = buildLaunch({
-        actor: { id: 'a', kind: 'agent', adapter: 'claude', permissions: 'edit', args: [], per_level: {}, env: {}, push: false, network: false, secrets: false, keep_env: [] },
+        actor: { id: 'a', kind: 'agent', adapter: 'claude', permissions: 'edit', args: [], per_level: {}, env: {}, push: false, network: false, secrets: false, keep_env: [], sandbox: false },
         adapter: 'claude',
         level: 'a2',
         prompt: 'do it',

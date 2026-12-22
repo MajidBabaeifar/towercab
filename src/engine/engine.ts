@@ -14,6 +14,7 @@ import { filterEnv, type Sessions } from '../sessions.ts';
 import { FINAL, type Decision, type Item, type SessionRow, type StepRun, type Store } from '../store.ts';
 import type { Clock } from '../util/clock.ts';
 import { baseRef, isCached, resolveRepo, syncRepo } from '../repos.ts';
+import { findBwrap, planSandbox, type Probe, probeSandbox, sandboxArgv } from '../sandbox.ts';
 import { branchName, createWorkspace, diff, git, headCommit, isGitRepo, mergeBase, noPushEnv, removeWorkspace } from '../workspace.ts';
 import { computeName, exprEnv, fillReason, itemView, renderTemplate, resolveRef } from './context.ts';
 import { Poller } from './poller.ts';
@@ -230,6 +231,7 @@ export class Engine extends EventEmitter {
       // ENG-12: a version saved by an older tcb lacks the settings added since
       wf.commands ??= { modes: {}, ask: false };
       wf.security.agent_allowed_commands ??= [];
+      wf.security.sandbox ??= { agents: false, write: [], hide: [] };
       this.flows.set(versionId, wf);
     }
     return wf;
@@ -890,6 +892,15 @@ export class Engine extends EventEmitter {
     };
   }
 
+  private probed: { at: number; probe: Probe } | null = null;
+
+  /** SAF-7: whether the sandbox holds on this machine; a pass is kept, a failure is tried again after a minute. */
+  sandboxProbe(): Probe {
+    if (this.probed && (this.probed.probe.ok || Date.now() - this.probed.at < 60_000)) return this.probed.probe;
+    this.probed = { at: Date.now(), probe: probeSandbox() };
+    return this.probed.probe;
+  }
+
   spawnSession(row: Omit<SessionRow, 'started_at' | 'ended_at' | 'last_output_at' | 'last_input_at' | 'exit_code' | 'log'>, argv: string[], cwd: string, env: Record<string, string>, append = false) {
     if (this.stopping) throw new Aborted();
     // SAF-4: Claude Code starts without its folder-trust prompt in folders tcb created
@@ -915,6 +926,17 @@ export class Engine extends EventEmitter {
         if (--left <= 0) clearInterval(hold);
       }, 250);
       hold.unref();
+    }
+    // SAF-7: a sandboxed agent starts inside the sandbox or not at all
+    if (row.flags.sandbox) {
+      const sb = this.global().security.sandbox;
+      const probe = this.sandboxProbe();
+      if (!probe.ok) throw new Error(`This agent must run in the sandbox, and the sandbox cannot start. ${probe.why}`);
+      const cache = join(this.runDir, 'sandbox-cache');
+      mkdirSync(join(cache, 'npm'), { recursive: true });
+      env = { ...env, npm_config_cache: join(cache, 'npm'), TCB_SANDBOX: '1' };
+      const plan = planSandbox({ bwrap: findBwrap() as string, cwd, adapter: row.adapter, push: !!row.flags.push, secrets: !!row.flags.secrets, write: sb.write, hide: sb.hide, flowHome: this.home, cache, env });
+      argv = sandboxArgv(plan, argv);
     }
     const log = join(this.runDir, 'sessions', `${row.id}.log`);
     const existing = this.store.session(row.id);
@@ -1307,7 +1329,7 @@ export class Engine extends EventEmitter {
           state: 'running',
           agent_session: launch.agentSession,
           interactive: 1,
-          flags: { permissions: actor.permissions, push: actor.push, network: actor.network, talk: step.session?.talk ?? null, prompt_patterns: promptPatterns(adapter, g.adapters[adapter]?.prompt_patterns) },
+          flags: { permissions: actor.permissions, push: actor.push, network: actor.network, secrets: actor.secrets, sandbox: !!actor.sandbox, talk: step.session?.talk ?? null, prompt_patterns: promptPatterns(adapter, g.adapters[adapter]?.prompt_patterns) },
         },
         launch.argv,
         item.workspace ?? this.home,
@@ -1623,10 +1645,11 @@ export function coordinatorId(item: number): string {
 /** One line telling an agent what it may reach (SAF-5, SAF-6). */
 export function reachNote(actor: ActorDef | undefined): string {
   const a = actor && actor.kind !== 'human' ? actor : undefined;
-  if (a?.push && a.network) return 'You may push and use the network.';
-  if (a?.push) return 'You may push your branch and use gh; do not call other remote services.';
-  if (a?.network) return 'You may use the network, but never push.';
-  return 'Never push, fetch or call remote services.';
+  const box = a?.kind === 'agent' && a.sandbox ? ' You run in a sandbox: only this workspace and /tmp can be written, and files outside it may be missing.' : '';
+  if (a?.push && a.network) return `You may push and use the network.${box}`;
+  if (a?.push) return `You may push your branch and use gh; do not call other remote services.${box}`;
+  if (a?.network) return `You may use the network, but never push.${box}`;
+  return `Never push, fetch or call remote services.${box}`;
 }
 
 export function lastLines(s: string, n = 3): string {

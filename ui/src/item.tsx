@@ -463,6 +463,11 @@ function Agents({ d, session, now, reload }: { d: Detail; session?: string; now:
               <div class="muted">
                 {roleText(s)} · {s.live ? `running ${age(s.started_at, now).replace('now', 'just now')}` : s.ended_at ? `ended ${ago(s.ended_at, now)}` : s.glyph}
               </div>
+              {s.sandboxed && (
+                <div class="muted" title="This agent runs in the sandbox: it can write only its workspace, and it cannot read your keys and sign-ins.">
+                  sandboxed
+                </div>
+              )}
               {s.usage && s.usage.turns > 0 && (
                 <div class="muted" title={`${s.usage.model ?? 'model unknown'} · read ${(s.usage.input + s.usage.cached).toLocaleString()} tokens`}>
                   {s.usage.turns} turns · {tokens(s.usage.output)} tokens written

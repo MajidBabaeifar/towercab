@@ -52,6 +52,8 @@ export interface AgentActor {
   secrets: boolean;
   /** names env_deny would remove but this actor keeps (e.g. GH_TOKEN) */
   keep_env: string[];
+  /** SAF-7: its sessions run in the sandbox */
+  sandbox: boolean;
 }
 export interface ScriptActor {
   id: string;
@@ -225,6 +227,8 @@ export interface Workflow {
     pretrust_workspaces: boolean;
     /** SAF-6: what every actor may reach unless it says otherwise */
     agent_access: Access;
+    /** SAF-7: the sandbox agents run in */
+    sandbox: SandboxDef;
   };
   defaults: Defaults;
   workflows: RouteDef[];
@@ -275,6 +279,15 @@ export interface InterviewDef {
   actor: string;
   prompt?: string;
   max_visits: number;
+}
+
+/** SAF-7: `agents` puts every agent in the sandbox unless its actor says otherwise. */
+export interface SandboxDef {
+  agents: boolean;
+  /** more folders agents may write: `~/x`, absolute, or relative to the flow's home */
+  write: string[];
+  /** more paths agents find empty */
+  hide: string[];
 }
 
 /** SAF-5, SAF-6: what an actor's sessions may reach. */

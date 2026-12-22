@@ -68,7 +68,7 @@ The header says what the item is and where it stands.
 The Agents view lists the item's agents; choosing one shows its real terminal.
 
 - The list shows the latest session of each agent, running ones first, with its state dot, role
-  and how long it has run or when it ended. It opens on the agent that waits for you, else a
+  and how long it has run or when it ended, and `sandboxed` when it runs in the sandbox (SAF-7). It opens on the agent that waits for you, else a
   running one.
 - The terminal fills the rest. A line above it names the agent, what it may do, and whether you
   can type. An asleep or crashed session has a Wake or Restart button there; tcb never prints its

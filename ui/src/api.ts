@@ -35,6 +35,8 @@ export type SessionView = {
   adapter: string | null;
   actor: string | null;
   permissions: string | null;
+  /** SAF-7: runs in the sandbox */
+  sandboxed?: boolean;
   interactive: boolean;
   step_run: number | null;
   started_at: number;

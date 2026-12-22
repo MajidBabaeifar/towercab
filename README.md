@@ -104,6 +104,7 @@ which approvals wait for you. Permission prompts are only ever answered by you.
 | Pushing | Blocked for every session by git config and a hook | `push: true` on an actor |
 | Network and remote tools (`gh`, `curl`, `ssh`, …) | Denied | `network: true` on an actor |
 | Secrets in the environment | Filtered out | `secrets: true`, or named with `keep_env` |
+| Files outside the workspace | Readable and writable, as far as the agent's permissions allow | Closed by `security.sandbox` (Linux): only the workspace is writable, and your keys and sign-ins are hidden |
 | Commands | Read-only ones run; the rest follow the item's command mode | `commands` and `security.agent_allowed_commands` in the flow |
 | Edits | Per actor: read-only, edits, or runs on its own with Claude's safety check | `permissions` on an actor |
 | Acting for you | An agent quotes your recent words, or its action becomes a proposal you confirm | — |
