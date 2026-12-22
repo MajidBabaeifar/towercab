@@ -6,7 +6,9 @@ Prefix: SAF
 ## Purpose
 
 tcb runs on one machine for one person. By default its agents cannot push, reach the network or see
-secrets; the flow file opens each of these per actor or for all of them (SAF-5, SAF-6).
+secrets; the flow file opens each of these per actor or for all of them (SAF-5, SAF-6). A flow can
+also run its agents in a sandbox, where the operating system keeps them inside their workspace
+(SAF-7).
 
 ## Requirements
 
@@ -87,3 +89,79 @@ open all three for every actor at once.
 - Session rows carry `flags.push` and `flags.network`; the PreToolUse hook checks them.
 - Verified by: `security: a network actor can use remote tools`,
   `security: agent_access opens every actor`, `security: a secrets actor sees secret variables`
+
+### SAF-7 · A sandbox for agents
+
+A flow can run its agents in a sandbox: the agent can change only its own workspace, and it cannot
+read the keys and sign-ins on the machine. The operating system enforces this for everything the
+agent starts, so it does not depend on the agent or its CLI following a rule.
+
+- `security.sandbox: {agents, write, hide}`. `agents: true` puts every agent actor in the sandbox
+  (default false); an agent actor's own `sandbox: true | false` wins over it. The coordinator and
+  its helpers follow the coordinator's actor. Script actors are the flow owner's own code and are
+  never sandboxed.
+- A sandboxed session's command runs under bubblewrap (`bwrap`, Linux) in its own process and IPC
+  namespaces, with these rules, in this order:
+  - The whole filesystem is read-only. `/tmp` and `/var/tmp` are empty and private to the session.
+  - Empty inside: the places secrets live under the home folder (`.ssh`, `.gnupg`, `.aws`, `.azure`,
+    `.kube`, `.docker`, `.config/gcloud`, `.config/gh`, `.config/sops`, `.config/op`, git and
+    package-registry credential files, `.netrc`, password stores, keyrings and browser profiles),
+    every `hide` entry, the per-user runtime folder (`/run/user/<uid>`: the desktop bus and key
+    agents) and the Docker and Podman sockets. The variables that reach the desktop session
+    (`DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, the key-agent ones)
+    are unset.
+  - Writable: the session's working folder (the item's workspace), the git folder of that checkout
+    and of its repository (so the agent can commit), a cache folder (`<home>/run/sandbox-cache`,
+    given to npm as `npm_config_cache`), every `write` entry and, for the `claude` adapter, Claude
+    Code's own folder (`$CLAUDE_CONFIG_DIR`, else `~/.claude`).
+  - Read-only again, because they would run or steer something outside the sandbox later: the git
+    folder's `hooks` and `config`; in Claude Code's folder `settings.json`, `settings.local.json`,
+    `CLAUDE.md`, `keybindings.json`, `commands`, `agents`, `skills`, `hooks`, `plugins` and
+    `output-styles`; and Claude Code's `.claude.json`.
+- `write` and `hide` entries are paths: `~/x` under the home folder, absolute, or relative to the
+  flow's home. A path that does not exist is left out. A `hide` entry wins over a `write` entry
+  around it.
+- An actor with `push: true` (SAF-5) keeps what git and gh sign in with: `.ssh`, `.config/gh`, the
+  git credential files, `.netrc` and the ssh agent's socket. An actor with `secrets: true` (SAF-6)
+  keeps every secret place. `hide` entries stay hidden for both.
+- Network and remote tools are not changed by the sandbox: SAF-3 and SAF-6 still decide them.
+- A sandboxed agent starts inside the sandbox or not at all. Before the first one starts, tcb runs
+  a small test under the real rules (a planted key is unreadable, a file outside and a git hook
+  cannot be written, the workspace can). When bubblewrap is missing, the test fails or the machine
+  is not Linux, the step fails with a sentence that says why and what to do (install bubblewrap,
+  allow it to create user namespaces, or set `sandbox: false`), and no session runs. A pass is
+  kept while tcb runs; a failure is tried again after a minute. `$TCB_BWRAP` names the `bwrap` to
+  use instead of the one on PATH.
+- The session row carries `flags.sandbox`; the Agents view marks the agent as sandboxed (UI-5), and
+  the agent is told it runs in a sandbox, so it does not waste turns on writes that cannot work.
+- `tcb doctor` runs the same test when the flow sandboxes any agent (CLI-8).
+- Verified by: `sandbox: the flow file turns it on for every agent or for one`,
+  `sandbox: secrets are hidden, and git hooks and Claude settings stay read-only`,
+  `sandbox: inside it a secret cannot be read and nothing outside the workspace can be written`,
+  `sandbox: a sandboxed agent works with tcb as before`,
+  `sandbox: an agent that must be sandboxed does not start without one`,
+  `sandbox: doctor checks it only for a flow that uses it`
+
+## Out of scope
+
+- A sandbox on macOS or Windows: bubblewrap is Linux only. There a sandboxed agent does not start
+  (SAF-7).
+- Cutting an agent off from the network inside the sandbox. An agent CLI needs the network to
+  reach its model, so the sandbox shares the machine's network; which remote tools an agent may
+  run stays with SAF-3 and SAF-6. Limiting it to named domains needs a proxy and is not built.
+- Sandboxing script actors and gate checks. They are the flow owner's code and run with the
+  owner's access; they can still run code an agent wrote in the workspace (a test, a build).
+
+## Decisions
+
+- The sandbox wraps the whole agent process, not only its shell commands. That covers every
+  adapter and everything the agent starts (its tools, hooks and MCP servers), and it holds even
+  when the agent's own permission rules are bypassed.
+- The sandbox is off unless the flow turns it on. It needs Linux and bubblewrap, and a flow that
+  worked before must keep working after an update.
+- Claude Code's `.claude.json` is read-only inside. It lists the MCP servers and settings of the
+  person's own sessions, so a writable copy would be a way out. Claude Code cannot save its own
+  preferences from a sandboxed session; tcb writes the folder trust it needs from outside (SAF-4).
+- The session keeps its terminal (no `--new-session`), because agents are terminal programs that
+  the person can attach to. Pushing input into the terminal from inside (TIOCSTI) is switched off
+  by default on current Linux kernels.

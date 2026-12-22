@@ -118,6 +118,8 @@ about anything that is missing; it never installs, signs in or changes anything.
   - `tcb`: an executable `tcb` is on PATH; otherwise it says to run `npm link` in the tcb checkout.
   - `flow`: the home's workflow file (`workflow.yaml` or `--workflow`) is valid; otherwise it prints
     the first error and points to `tcb validate`.
+  - `sandbox`: only when the flow sandboxes an agent (SAF-7): the sandbox test passes; otherwise
+    it says why and what to do.
   - `server`: the home's server answers `/api/status`; otherwise it says to run `tcb start`.
 - Each check prints one line: `ok`, `warn` or `FAIL`, its name, what it found and, when not ok,
   `→` what to do. The last line is `ready` or how many checks failed. With `--json` it prints

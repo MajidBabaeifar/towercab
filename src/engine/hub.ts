@@ -125,6 +125,8 @@ export class Hub {
       adapter,
       push,
       network,
+      secrets: actor.secrets && role !== 'helper',
+      sandbox: !!actor.sandbox,
       launch: buildLaunch({
         actor,
         push,
@@ -179,9 +181,9 @@ export class Hub {
       resumeId = null;
       l = this.hostLaunch('coordinator', host, item, sid, null);
     }
-    const { adapter, launch, permissions, push, network } = l;
+    const { adapter, launch, permissions, push, network, secrets, sandbox } = l;
     this.e.spawnSession(
-      { id: sid, item_id: itemId, role: 'coordinator', name: 'coordinator', step_run: null, actor: host.actor, adapter, state: 'running', agent_session: launch.agentSession, interactive: 1, flags: { permissions, push, network, prompt_patterns: promptPatterns(adapter, g.adapters[adapter]?.prompt_patterns) } },
+      { id: sid, item_id: itemId, role: 'coordinator', name: 'coordinator', step_run: null, actor: host.actor, adapter, state: 'running', agent_session: launch.agentSession, interactive: 1, flags: { permissions, push, network, secrets, sandbox, prompt_patterns: promptPatterns(adapter, g.adapters[adapter]?.prompt_patterns) } },
       launch.argv,
       item.workspace ?? this.e.home,
       launch.env,
@@ -641,6 +643,7 @@ export class Hub {
       adapter: s.adapter,
       actor: s.actor,
       permissions: (s.flags.permissions as string | undefined) ?? null,
+      sandboxed: s.flags.sandbox === true,
       interactive: !!s.interactive,
       step_run: s.step_run,
       started_at: s.started_at,
@@ -791,9 +794,9 @@ export class Hub {
     if (live.length >= MAX_HELPERS) throw new OpError(409, `at most ${MAX_HELPERS} helpers per item`);
     const n = this.e.store.sessions(item.id).filter((s) => s.role === 'helper').length + 1;
     const sid = `wi${item.id}-helper-${n}`;
-    const { adapter, launch } = this.hostLaunch('helper', host, item, sid, resume, prompt);
+    const { adapter, launch, sandbox } = this.hostLaunch('helper', host, item, sid, resume, prompt);
     this.e.spawnSession(
-      { id: sid, item_id: item.id, role: 'helper', name: `helper-${n}`, step_run: null, actor: host.actor, adapter, state: 'running', agent_session: launch.agentSession, interactive: 1, flags: { permissions: 'read_only', by: row.id } },
+      { id: sid, item_id: item.id, role: 'helper', name: `helper-${n}`, step_run: null, actor: host.actor, adapter, state: 'running', agent_session: launch.agentSession, interactive: 1, flags: { permissions: 'read_only', sandbox, by: row.id } },
       launch.argv,
       item.workspace ?? this.e.home,
       launch.env,

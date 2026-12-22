@@ -7,6 +7,7 @@ import { formatDiagnostic, loadWorkflowFile } from '../config/load.ts';
 import type { Workflow } from '../config/types.ts';
 import { SRC_DIR } from '../adapters.ts';
 import { resolveRepo } from '../repos.ts';
+import { probeSandbox } from '../sandbox.ts';
 import { runningServer } from './headless.ts';
 
 /** The `engines` floor in package.json: what tcb is tested on. */
@@ -126,11 +127,23 @@ async function serverCheck(home: string): Promise<Check> {
   return { name: 'server', state: 'fail', detail: `no tcb server answers for ${home}`, fix: 'run `tcb start`' };
 }
 
+/** True when any agent of the flow runs in the sandbox (SAF-7). */
+export function usesSandbox(wf: Workflow): boolean {
+  return Object.values(wf.actors).some((a) => a.kind === 'agent' && a.sandbox);
+}
+
+function sandboxCheck(): Check {
+  const p = probeSandbox();
+  if (p.ok) return { name: 'sandbox', state: 'ok', detail: 'agents run in it: secrets are hidden and only the workspace can be written' };
+  return { name: 'sandbox', state: 'fail', detail: 'sandboxed agents cannot start', fix: p.why };
+}
+
 /** Every check, in a fixed order; the slow ones run side by side. */
 export async function doctor(home: string, workflowFile = 'workflow.yaml'): Promise<Check[]> {
   const flow = flowCheck(home, workflowFile);
   const [git, claude, gh, server] = await Promise.all([gitCheck(), claudeCheck(), ghCheck(flow.wf ? githubHosts(flow.wf, home) : []), serverCheck(home)]);
-  return [nodeCheck(), git, claude, gh, tcbCheck(), flow.check, server];
+  // SAF-7: only a flow that sandboxes an agent needs bwrap
+  return [nodeCheck(), git, claude, gh, tcbCheck(), flow.check, ...(flow.wf && usesSandbox(flow.wf) ? [sandboxCheck()] : []), server];
 }
 
 export function formatChecks(checks: Check[]): string {
