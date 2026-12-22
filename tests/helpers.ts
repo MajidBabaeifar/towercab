@@ -58,9 +58,21 @@ export interface Booted {
   close(): Promise<void>;
 }
 
-export async function boot(home: string, o: { scale?: number; mock?: boolean; hub?: boolean } = {}): Promise<Booted> {
+/** A clock that stands still until a test moves it. */
+export class FakeClock extends Clock {
+  t: number;
+  constructor(t: number) {
+    super(1);
+    this.t = t;
+  }
+  now(): number {
+    return this.t;
+  }
+}
+
+export async function boot(home: string, o: { scale?: number; mock?: boolean; hub?: boolean; clock?: Clock } = {}): Promise<Booted> {
   const store = new Store(join(home, 'run', 'tcb.db'));
-  const e = new Engine({ home, store, clock: new Clock(o.scale ?? 1000), sessions: new Sessions(), adapterOverride: o.mock === false ? {} : { '*': 'mock' } });
+  const e = new Engine({ home, store, clock: o.clock ?? new Clock(o.scale ?? 1000), sessions: new Sessions(), adapterOverride: o.mock === false ? {} : { '*': 'mock' } });
   const r = e.reload();
   if (!r.ok) throw new Error(`invalid workflow: ${r.diagnostics.map((d) => `${d.line}:${d.col} ${d.message}`).join('; ')}`);
   const hub = new Hub(e);

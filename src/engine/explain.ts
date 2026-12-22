@@ -173,18 +173,20 @@ export function attentionOf(a: AttentionInput): Attention | null {
 
 /** The last thing a step of the item reported, for lists (UI-19). */
 export function summaryOf(runs: StepRun[], isAgent: (r: StepRun) => boolean = () => true): string | null {
-  const of = (list: StepRun[]) => {
+  const of = (list: StepRun[], min = 1) => {
     for (const r of list.slice().reverse()) {
       if (r.status !== 'passed') continue;
       for (const v of Object.values(r.outputs)) {
         const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : null;
-        if (o && typeof o.summary === 'string' && o.summary) return o.summary;
+        if (o && typeof o.summary === 'string' && o.summary.replace(/https?:\/\/\S+/g, '').trim().length >= min) return o.summary;
       }
     }
     return null;
   };
-  // what an agent wrote says more than a script's one line ("… is merged")
-  return of(runs.filter(isAgent)) ?? of(runs);
+  // what an agent wrote says more than a script's one line ("… is merged"), and a report that
+  // says something more than one that is only a link ("opened <url>")
+  const agents = runs.filter(isAgent);
+  return of(agents, 60) ?? of(agents) ?? of(runs);
 }
 
 /** UI-18: what happened across items lately that a person coming back would want to know. */
@@ -260,6 +262,7 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         break;
       case 'decided':
         if (d.kind === 'wait') break;
+        if (typeof d.comment === 'string' && /^(autonomy |standing order|remembered)/i.test(d.comment)) break;
         add(d.choice === 'superseded' ? 'tcb' : 'you', d.kind === 'question' ? 'answered a question' : `chose ${str('choice')}${d.ref ? ` on ${str('ref').replace(/_/g, ' ')}` : ''}`, 'you', typeof d.comment === 'string' ? d.comment : null);
         break;
       case 'autonomy_passed':

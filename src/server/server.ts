@@ -275,6 +275,7 @@ export class WfServer {
       running_sessions: e.admission.running,
       queued: e.admission.queue.length,
       polls: e.poller.view(),
+      schedules: e.scheduler.view(),
     };
   }
 

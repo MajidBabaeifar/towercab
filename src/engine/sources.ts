@@ -50,6 +50,7 @@ export async function loadSource(e: Engine, sourceId: string, opts: { repo?: str
   if (!src) throw new Error(`unknown source '${sourceId}'`);
   let fixtures: Fixture[] = [];
   if (src.kind === 'manual') throw new Error(`${sourceId} is a manual source; create items with tcb create`);
+  if (src.kind === 'schedule') throw new Error(`${sourceId} is a schedule source; it creates its items on its own (tcb status shows the next run)`);
   if (src.kind === 'mock') {
     const files = globSync(src.path as string, { cwd: e.home }).sort();
     for (const f of files) {

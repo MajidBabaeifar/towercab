@@ -4,7 +4,7 @@ export type Command = string[] | string;
 
 export interface SourceDef {
   id: string;
-  kind: 'manual' | 'mock' | 'plugin';
+  kind: 'manual' | 'mock' | 'plugin' | 'schedule';
   path?: string;
   module?: string;
   options?: Record<string, unknown>;
@@ -18,6 +18,17 @@ export interface SourceDef {
   workflow?: string;
   /** ENG-21: load on this schedule in the background */
   poll?: string;
+  /** WF-18: a schedule source's due times and the item it creates */
+  schedule?: ScheduleDef;
+}
+
+/** WF-18: `every` (with an optional `start`) or `days` + `at`, in the server's local time. */
+export interface ScheduleDef {
+  every?: string;
+  start?: string;
+  days?: string[];
+  at?: string;
+  item: { title: string; repo?: string; base_branch?: string; labels: string[]; autonomy?: string; fields: Record<string, unknown> };
 }
 
 export interface AgentActor {

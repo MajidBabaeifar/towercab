@@ -17,6 +17,7 @@ import { baseRef, isCached, resolveRepo, syncRepo } from '../repos.ts';
 import { branchName, createWorkspace, diff, git, headCommit, isGitRepo, mergeBase, noPushEnv, removeWorkspace } from '../workspace.ts';
 import { computeName, exprEnv, fillReason, itemView, renderTemplate, resolveRef } from './context.ts';
 import { Poller } from './poller.ts';
+import { Scheduler } from './scheduler.ts';
 import { claudeAllowRules, HARMLESS, type CommandPolicy } from '../commands.ts';
 import { waitsForPerson } from './ops.ts';
 
@@ -163,6 +164,8 @@ export class Engine extends EventEmitter {
   admission: Admission;
   /** ENG-21 */
   poller: Poller;
+  /** ENG-23 */
+  scheduler: Scheduler;
   private flows = new Map<number, Workflow>();
   private drivers = new Map<number, { ac: AbortController; p: Promise<void> }>();
   private waiters = new Map<number, (d: Decision) => void>();
@@ -184,6 +187,7 @@ export class Engine extends EventEmitter {
     this.token = o.token ?? '';
     this.admission = new Admission(4);
     this.poller = new Poller(this);
+    this.scheduler = new Scheduler(this);
     mkdirSync(this.runDir, { recursive: true });
   }
 
@@ -1528,11 +1532,13 @@ export class Engine extends EventEmitter {
     }
     for (const it of this.store.items()) if (it.status === 'active') this.startDriver(it.id);
     this.poller.start();
+    this.scheduler.start();
   }
 
   async shutdown() {
     this.stopping = true;
     await this.poller.stop();
+    this.scheduler.stop();
     const ds = [...this.drivers.values()];
     for (const d of ds) d.ac.abort(new Aborted());
     await this.sessions.stopAll(1000);
