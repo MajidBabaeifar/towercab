@@ -17,19 +17,19 @@ npm ci
 npm run check
 ```
 
-`npm run check` runs the linter (Biome), the type check and every test. `npm run format` fixes style.
-Towercab runs TypeScript straight from the checkout, so there is no build step.
+`npm run check` runs the type check, builds the page, and runs every test and the end-to-end run of
+the delivery example. Towercab runs TypeScript straight from the checkout on Node 24, so only the
+page has a build step (`npm run build`).
 
 ## Tests
 
-Tests are hermetic: temporary directories, local bare git repos and fakes for `gh`, `claude` and
-`bwrap`. A test never uses the network, GitHub or your real `~/.local/share/towercab`, and never
-sleeps for real: inject a test clock. A test's title is the name the spec row lists under
-`Verified by`.
+Tests are hermetic: temporary folders, local git repositories and mock agents. A test never uses
+the network, GitHub or a real Claude session. A test's title is the name the spec row lists under
+`Verified by`, and a test checks that every such name exists.
 
 ## Commits and pull requests
 
-- Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(ui): …`, `fix(loop): …`,
+- Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(ui): …`, `fix(engine): …`,
   `docs(specs): …`.
 - Keep pull requests small, one idea each, and commit in small steps.
 - Say in the description what changes, why, and what a reviewer should look at.

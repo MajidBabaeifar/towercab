@@ -1,0 +1,274 @@
+# Delivery example (DEL-1..DEL-5): spec, plan and build, each looping with a verifier, with person
+# gates G1, G2 and G3; then a merge request, a person's merge and a staging watch.
+version: 2
+name: delivery
+description: AI-assisted delivery with verifier loops and person gates.
+
+variables:
+  rounds: 3
+
+templates:
+  verifier_stage:
+    max_visits: 3
+    on_exhausted: owner
+    progress: show
+
+sources:
+  tracker:
+    kind: mock
+    path: fixtures/items/*.yaml
+    autonomy_from: { label: '^ai-(a[1-4])$' }
+    require_autonomy: true
+    accept: "item.state == 'Ready to Start' && item.ai_compliant == true"
+    accept_reason: items must be 'Ready to Start' and AI-compliant
+    defaults: { repo: demo-repo, base_branch: main }
+  manual:
+    kind: manual
+    autonomy_from: { label: '^ai-(a[1-4])$' }
+    defaults: { repo: demo-repo, base_branch: main }
+
+actors:
+  builder: { adapter: claude, model: opus, permissions: edit, per_level: { a4: { permissions: auto } } }
+  verifier: { adapter: claude, model: sonnet, permissions: read_only }
+  helper: { adapter: claude, model: sonnet, permissions: read_only }
+  checks: { run: [node, "${TCB_HOME}/scripts/run-checks.mjs"], idempotent: true, timeout: PT20M }
+  test_guard: { run: [node, "${TCB_HOME}/scripts/test-guard.mjs"], idempotent: true }
+  mr: { run: [node, "${TCB_HOME}/scripts/mr.mjs"] }
+  tracker: { run: [node, "${TCB_HOME}/scripts/tracker.mjs"], idempotent: true }
+  pipeline: { run: [node, "${TCB_HOME}/scripts/pipeline.mjs"], idempotent: true }
+  staging: { run: [node, "${TCB_HOME}/scripts/staging.mjs"], idempotent: true }
+  rebranch: { run: [node, "${TCB_HOME}/scripts/rebranch.mjs"] }
+  owner: { human: true, description: The owner decides where the item goes next. }
+
+autonomy:
+  # What each level is trusted with (WF-16). The routes below also pick the line by level; G3 at a4
+  # is skipped by its own `when` on a clean first pass, so no level lists it in `passes`.
+  levels:
+    a1: { description: 'The owner approves the spec, the plan and the code.' }
+    a2: { description: 'One combined spec and plan for the owner to approve, then the code.' }
+    a3: { description: 'Straight to building; the owner approves the code before merge.' }
+    a4: { description: 'Straight to building; merge without asking when the first verify is clean.' }
+  default: a3
+  raise_after_start: refuse
+
+limits:
+  max_running_sessions: 4
+  max_live_coordinators: 8
+
+defaults:
+  session: { context: fresh }
+  retry: 0
+  timeout: PT2H
+  workspace: worktree
+  base_branch: main
+  person_quiet: PT60S
+  output_nudges: 2
+  # person gates loop back on purpose; their loops are bounded by the stages they return to
+  lint: { unbounded-loop: off }
+
+coordinator:
+  actor: helper
+  prompt: prompts/coordinator.md
+  inform: [gate_opened, blocked, step_failed, verdict, child_question, talk_required, done]
+  debounce: PT5S
+  relay_timeout: PT5M
+  hibernate_after: PT15M
+  final_grace: PT10M
+  edits: never
+
+naming:
+  key: { field: key }
+  type: { labels: '^type-(\w+)$', default: feature }
+  hint: { field: title, refine: none }
+
+workflows:
+  - { id: docs, title: Docs, type: docs, when: "'type-docs' in item.labels", stages: [build, verify, g3, merge] }
+  - { id: full, title: Full, when: "autonomy == 'a1'", stages: [spec, spec_verify, g1, plan, plan_verify, g2, build, verify, g3, merge, staging] }
+  - { id: combined, title: Combined, when: "autonomy == 'a2'", stages: [spec_plan, spec_plan_verify, g2, build, verify, g3, merge, staging] }
+  - { id: direct, title: Direct, stages: [build, verify, g3, merge, staging] }
+
+stages:
+  # ---------------------------------------------------------------- spec
+  - id: spec
+    title: Write spec
+    phase: Spec
+    steps:
+      - id: write_spec
+        actor: builder
+        prompt: prompts/spec.md
+        output: { report: schemas/report.json }
+        outcomes: [pass, question, scope_grew]
+    on: { question: owner, scope_grew: { to: '@start', reset_visits: true } }
+  - id: spec_verify
+    title: Verify spec
+    extends: verifier_stage
+    phase: Spec
+    steps:
+      - { id: review_spec, actor: verifier, prompt: prompts/verify.md, output: { verdict: schemas/verdict.json } }
+    gate:
+      - verdict: review_spec
+        map: { pass: pass, fail: rework }
+    on: { rework: { to: spec, carry: { review: review_spec.verdict.notes } } }
+  - id: g1
+    title: G1 spec approval
+    phase: Spec
+    gate:
+      - approval: { id: G1, prompt: prompts/approval.md, choices: [approve, rework, owner], map: { approve: pass, rework: rework, owner: owner }, comment: { required_if: [rework] } }
+    on: { rework: { to: spec, carry: { feedback: G1.comment } }, owner: owner }
+
+  # ---------------------------------------------------------------- plan
+  - id: plan
+    title: Write plan
+    phase: Plan
+    steps:
+      - id: write_plan
+        actor: builder
+        prompt: prompts/plan.md
+        session: { context: { resume: write_spec } }
+        output: { report: schemas/report.json }
+        outcomes: [pass, question, scope_grew]
+    on: { question: owner, scope_grew: { to: '@start', reset_visits: true } }
+  - id: plan_verify
+    title: Verify plan
+    extends: verifier_stage
+    phase: Plan
+    steps:
+      - { id: review_plan, actor: verifier, prompt: prompts/verify.md, output: { verdict: schemas/verdict.json } }
+    gate:
+      - verdict: review_plan
+        map: { pass: pass, fail: rework }
+    on: { rework: { to: plan, carry: { review: review_plan.verdict.notes } } }
+
+  # ---------------------------------------------------------------- spec + plan (a2)
+  - id: spec_plan
+    title: Spec and plan
+    phase: Spec+Plan
+    steps:
+      - id: write_spec_plan
+        actor: builder
+        prompt: prompts/spec_plan.md
+        output: { report: schemas/report.json }
+        outcomes: [pass, question, scope_grew]
+    on: { question: owner, scope_grew: { to: '@start', reset_visits: true } }
+  - id: spec_plan_verify
+    title: Verify spec and plan
+    extends: verifier_stage
+    phase: Spec+Plan
+    steps:
+      - { id: review_spec_plan, actor: verifier, prompt: prompts/verify.md, output: { verdict: schemas/verdict.json } }
+    gate:
+      - verdict: review_spec_plan
+        map: { pass: pass, fail: rework }
+    on: { rework: { to: spec_plan, carry: { review: review_spec_plan.verdict.notes } } }
+
+  - id: g2
+    title: G2 plan approval
+    phase: Plan
+    gate:
+      - approval: { id: G2, prompt: prompts/approval.md, choices: [approve, rework, owner], map: { approve: pass, rework: rework, owner: owner }, comment: { required_if: [rework] } }
+    on:
+      rework:
+        - { if: "item.route == 'combined'", to: spec_plan, carry: { feedback: G2.comment } }
+        - { to: plan, carry: { feedback: G2.comment } }
+      owner: owner
+
+  # ---------------------------------------------------------------- build
+  - id: build
+    title: Build
+    phase: Build
+    max_visits: 6
+    on_exhausted: owner
+    steps:
+      - id: make
+        actor: builder
+        prompt: prompts/build.md
+        session: { context: fresh }
+        output: { report: schemas/report.json }
+        outcomes: [pass, question, plan_wrong, scope_grew]
+    gate:
+      - check: [node, "${TCB_HOME}/scripts/run-checks.mjs"]
+        else: rework
+      - check: [node, "${TCB_HOME}/scripts/test-guard.mjs"]
+        else: rework
+    on:
+      rework: build
+      question: owner
+      plan_wrong:
+        - { if: "item.route == 'full'", to: plan }
+        - { if: "item.route == 'combined'", to: spec_plan }
+        - { to: owner }
+      scope_grew: { to: '@start', reset_visits: true }
+  - id: verify
+    title: Verify build
+    extends: verifier_stage
+    phase: Build
+    steps:
+      - { id: review, actor: verifier, prompt: prompts/verify.md, output: { verdict: schemas/verdict.json } }
+    gate:
+      - verdict: review
+        map: { pass: pass, fail: rework }
+    on: { rework: { to: build, carry: { review: review.verdict.notes } } }
+
+  # ---------------------------------------------------------------- review and merge
+  - id: g3
+    title: G3 merge request review
+    phase: Review
+    steps:
+      - { id: mark_review, actor: tracker, args: [set, In Review] }
+      - { id: open_mr, actor: mr, args: [open] }
+      - id: pipeline
+        wait: { until: [node, "${TCB_HOME}/scripts/pipeline.mjs", status], every: PT30S, outcomes: [pass, red], timeout: { after: PT2H, outcome: red } }
+    gate:
+      - when: "autonomy < 'a4' || visits('verify') > 1"
+        approval: { id: G3, prompt: prompts/approval.md, choices: [approve, rework, owner], map: { approve: pass, rework: rework, owner: owner }, comment: { required_if: [rework] } }
+    on:
+      red: { to: build, carry: { pipeline: pipeline.outcome } }
+      rework: { to: build, carry: { feedback: G3.comment } }
+      owner: owner
+  - id: merge
+    title: Merge
+    phase: Merge
+    steps:
+      - id: merged
+        wait:
+          until: [node, "${TCB_HOME}/scripts/mr.mjs", status]
+          every: PT1M
+          outcomes: [pass, comments, closed]
+          person_outcomes: [pass, closed]
+          on: person
+    on:
+      comments: { to: build, carry: { comments: item.mr_comments } }
+      closed: owner
+  - id: staging
+    title: Staging watch
+    phase: Staging
+    steps:
+      - { id: mark_done, actor: tracker, args: [set, Done] }
+      - id: watch
+        wait: { until: [node, "${TCB_HOME}/scripts/staging.mjs", status], every: PT1M, outcomes: [pass, failed], timeout: { after: P1D, outcome: stale } }
+    on: { failed: fix, stale: owner }
+
+  # ---------------------------------------------------------------- off the line
+  - id: fix
+    title: Fix staging
+    phase: Fix
+    progress: hide
+    max_visits: 1
+    on_exhausted: owner
+    steps:
+      - { id: rebranch, actor: rebranch }
+      - id: fix_it
+        actor: builder
+        prompt: prompts/fix.md
+        output: { report: schemas/report.json }
+    on: { pass: { to: '@start' } }
+  - id: owner
+    title: Owner decides
+    phase: Owner
+    progress: hide
+    steps:
+      - id: decide
+        actor: owner
+        prompt: prompts/owner.md
+        outcomes: [build, plan, spec, start, done, dropped]
+    on: { build: { to: build, reset_visits: true }, plan: plan, spec: spec, start: { to: '@start', reset_visits: true }, done: done, dropped: dropped }

@@ -1,0 +1,9 @@
+# demo fixture
+ref: "PBE-66"
+key: "PBE-66"
+title: "retry failed webhooks"
+description: "Retry webhooks with backoff."
+labels: ["ai-a3"]
+state: "Ready to Start"
+ai_compliant: true
+mock: {"review": [{"outputs": {"verdict": {"verdict": "fail", "notes": "missing backoff"}}}, {}]}

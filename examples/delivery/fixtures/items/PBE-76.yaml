@@ -1,0 +1,9 @@
+# demo fixture
+ref: "PBE-76"
+key: "PBE-76"
+title: "refund API"
+description: "Expose refunds in the API."
+labels: ["ai-a3"]
+state: "Ready to Start"
+ai_compliant: true
+mock_mr: ["closed"]

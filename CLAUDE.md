@@ -1,60 +1,46 @@
 # Towercab
 
-The owner's software factory: intents → Claude Code builds them → reviewed PRs → live, tested, rolled back if broken.
-TypeScript on Node ≥ 22.18, run straight from this checkout (no build step). v1 (Rust): branch `rust`.
+One person runs a team of coding agents from one page. A flow file (`workflow.yaml`) says the
+stages an item goes through; Towercab runs it and brings the person only what needs them.
+TypeScript on Node 24, run straight from this checkout; only the page has a build step.
+The command is `tcb`. Earlier versions: branch `v3` (pipeline with live deploy checks), `rust` (v1).
 
 ## Commands
 
-- `npm run check` = lint (Biome) + typecheck (`tsc`) + all tests (Vitest); `npm run format` fixes style.
-- `npx vitest run tests/<file>` for one file; `npm run test:ui` builds the UI and takes Playwright screenshots.
-- `bin/towercab --home /tmp/tc run --watch`: a scratch loop; `towercab restart` reloads the service;
-  `npm run dev:ui` serves the UI with hot reload against the running loop.
+- `npm run check` = typecheck + page build + all tests + the e2e run. `npm run typecheck`, `npm test`
+  and `node --test tests/<file>` run parts of it.
+- `npm run build` bundles the page into `ui/dist`; `npm run dev:ui` serves it with hot reload against
+  a running server.
+- A scratch instance: `node src/cli/tcb.ts --home <folder with a workflow.yaml> serve --port 7431`.
+  `examples/delivery` with `--adapter-override '*=mock'` needs no model.
 
 ## Conventions
 
-- `specs/*.md` are the truth. A behaviour change starts with a spec row; update the row, its
-  `Verified by` and the Status line in the same commit as the code. Test titles = `Verified by` names.
-- Erasable TypeScript only (no `enum`, `namespace`, parameter properties); relative imports end in `.ts`.
-- External programs only through `Tools` (`src/tools.ts`); tests pass `FakeTools` (`tests/helpers/`).
-- Tests are hermetic: temp dirs, local bare git repos, fakes for `gh`/`claude`/`bwrap`. Never the network,
-  GitHub or `~/.local/share/towercab`. No real sleeps: inject a `TestClock`.
-- Errors are `Error`s whose message reads as the reason. Conventional Commits, small commits.
-- Text a person reads (PR bodies, comments, questions, UI) follows `prompts/writing.md`.
+- `specs/*.md` are the truth. A behaviour change starts with a spec row; update the row and its
+  `Verified by` in the same commit as the code. Test titles are the `Verified by` names, and
+  `tests/specs.test.ts` fails when one is missing. IDs are never reused; a dropped row says `Removed`.
+- Towercab is a general product; a user's flow (prompts, scripts, tracker plugins) lives in their own
+  repository. Before a change, decide which side it belongs to (`specs/README.md`).
+- Erasable TypeScript only; relative imports end in `.ts`.
+- Tests are hermetic: temp folders, local git repos, mock agents (`adapter: mock`). Never the
+  network, GitHub or a real `claude`.
+- Text a person reads (the page, messages, errors) is plain sentences: say what happened and what
+  to do next. No raw ids or JSON where a sentence fits.
+- Conventional Commits, small commits. Squash merges; the PR title is the commit.
 
 ## Architecture
 
-- `src/cli.ts` → `src/loop.ts` (the 5 s pass). `src/machine.ts` is the one state machine: only `apply`
-  moves a mission, in one `Db.tx`. `src/handlers.ts`: the `Handler`/`Ctx` contract.
-- `src/pipeline/`: one handler per stage (design → plan → build → verify → proof → publish → ci →
-  review → gate → merge), plus sandbox, guard, access, PR text, prompts (`agents/*.md`).
-- `src/intents/`: the intent files and the store (git sync). `src/github/`: App identity, `gh`, `GitHubForge` (the
-  `Forge` of `src/forge.ts`: only it builds `gh` arguments), PR reads, owner events, stage comments. `src/repo/`: `CLAUDE.md`/`REVIEW.md`/`TOWERCAB.md` of target repos.
-- `src/ui/`: server, API and view model; `ui/`: the Preact app (Vite).
+- `src/config/` reads and validates the flow file. `src/engine/engine.ts` moves items through
+  stages, steps and gates. `src/engine/hub.ts` holds agents' tools, the coordinator, replies and the
+  item view. `src/engine/explain.ts` writes the plain-language layer (what needs you, history).
+- `src/server/server.ts` is the local HTTP and WebSocket API. `src/cli/` is the `tcb` command.
+- `ui/src/` is the page (Preact): `main.tsx` the shell, `home.tsx` Today, `item.tsx` one item,
+  `needs.tsx` the card that takes answers. `desktop/` is the window of `tcb app`.
 
-## Things Claude gets wrong here
+## Things that go wrong here
 
-- Moving a mission anywhere but `machine.apply`, or a side effect before its `ctx.record`.
-- Re-serialising intent front matter: edit with `setField`/`removeField` so other lines stay byte-identical.
-- Adding a test title to a spec row without the test, or marking a row Live before it is built.
-- Awaiting inside `Db.tx` (it is synchronous on purpose).
-- Calling `child_process` directly instead of `Tools`.
-
-## Verifying your work
-
-```setup
-npm ci
-npx playwright install chromium
-```
-```checks
-npm run check
-```
-
-```fast
-npm run lint
-npm run typecheck
-npx vitest run {tests}
-```
-
-```screenshots
-npm run test:ui
-```
+- Typing text and Enter to a terminal in one write: a terminal UI takes it as a paste. Use
+  `Sessions.type` (AGT-12).
+- Answering a permission or trust prompt for the person. Never; only noise dialogs are closed (AGT-10).
+- Adding a test title to a spec row without the test.
+- Making the person read a terminal for something a card could ask (UI-16).

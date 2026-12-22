@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { runOp } from '../src/engine/ops.ts';
+import { loadSource } from '../src/engine/sources.ts';
+import { type Booted, boot, tmpHome, until } from './helpers.ts';
+
+const YAML = `version: 2
+name: t
+sources:
+  manual: { kind: manual, autonomy_from: { label: '^ai-(a[1-4])$' } }
+  fx:
+    kind: mock
+    path: fx/*.yaml
+    autonomy_from: { field: level }
+    require_autonomy: true
+    accept: "item.state == 'ready'"
+    accept_reason: only ready items
+    defaults: { labels: [from-fx], priority: 2 }
+actors:
+  agent: { adapter: mock }
+  hold: { run: "sleep 30" }
+defaults: { session: { context: fresh }, workspace: none }
+coordinator: { actor: agent }
+stages: [{ id: a, steps: [{ id: x, actor: hold }] }]
+`;
+const FILES = {
+  'fx/1.yaml': 'ref: T-1\ntitle: first\nstate: ready\nlevel: a2\n',
+  'fx/2.yaml': '- { ref: T-2, title: second, state: ready, level: a4 }\n- { ref: T-3, title: third, state: draft, level: a1 }\n- { ref: T-4, title: fourth, state: ready }\n',
+};
+
+test('sources: mock source loads fixtures', async () => {
+  const b = await boot(tmpHome(YAML, FILES), { hub: false });
+  try {
+    const r = await loadSource(b.e, 'fx');
+    assert.deepEqual(r.created.map((c) => c.name), ['first (T-1)', 'second (T-2)']);
+    const it = b.e.mustItem(r.created[0].id);
+    assert.equal(it.source_ref, 'T-1');
+    assert.deepEqual(it.labels, ['from-fx']);
+    assert.equal(it.fields.priority, 2);
+    assert.equal(it.fields.state, 'ready');
+    await assert.rejects(loadSource(b.e, 'manual'), /manual source/);
+  } finally {
+    await b.close();
+  }
+});
+
+test('sources: a finished ticket is not loaded again', async () => {
+  const b = await boot(tmpHome(YAML, FILES), { hub: false });
+  try {
+    const r = await loadSource(b.e, 'fx');
+    b.e.finish(r.created[0].id, 'done', 'test');
+    const again = await loadSource(b.e, 'fx');
+    assert.equal(again.created.length, 0);
+    assert.deepEqual(again.skipped.map((s) => s.ref).sort(), ['T-1', 'T-2']);
+  } finally {
+    await b.close();
+  }
+});
+
+test('sources: accept refuses with the reason', async () => {
+  const b = await boot(tmpHome(YAML, FILES), { hub: false });
+  try {
+    const r = await loadSource(b.e, 'fx');
+    assert.deepEqual(r.refused, [
+      { ref: 'T-3', reason: 'only ready items' },
+      { ref: 'T-4', reason: 'only ready items' },
+    ]);
+  } finally {
+    await b.close();
+  }
+});
+
+test('sources: autonomy from a label', async () => {
+  const b = await boot(tmpHome(YAML, FILES), { hub: false });
+  try {
+    assert.equal(b.e.create({ title: 'x', labels: ['bug', 'ai-a3'] }).autonomy, 'a3');
+    assert.equal(b.e.create({ title: 'y' }).autonomy, 'a1');
+    const r = await loadSource(b.e, 'fx');
+    assert.equal(b.e.mustItem(r.created[1].id).autonomy, 'a4');
+  } finally {
+    await b.close();
+  }
+});
+
+// ENG-21: at --time-scale 1000 a PT1M poll comes every 60 ms
+const POLLING = YAML.replace('    defaults: { labels: [from-fx], priority: 2 }\n', '    defaults: { labels: [from-fx], priority: 2 }\n    poll: PT1M\n');
+
+/** Wait for `n` more finished polls of a source. */
+async function polls(b: Booted, source: string, n = 1) {
+  for (let i = 0; i < n; i++) {
+    const last = b.e.poller.view().find((p) => p.source === source)?.last_at ?? null;
+    await until(() => {
+      const now = b.e.poller.view().find((p) => p.source === source)?.last_at ?? null;
+      return now !== null && now !== last;
+    }, 5000, `a poll of ${source}`);
+  }
+}
+
+/** The events tcb wrote without an item. */
+function events(b: Booted, type: string): Record<string, unknown>[] {
+  const rows = b.store.db.prepare('SELECT data FROM events WHERE item_id IS NULL AND type = ? ORDER BY id').all(type) as { data: string }[];
+  return rows.map((r) => JSON.parse(r.data));
+}
+
+test('sources: a polling source picks up new tickets on its own', async () => {
+  const home = tmpHome(POLLING, FILES);
+  const b = await boot(home, { hub: false });
+  try {
+    const refs = () => b.store.items().map((i) => i.source_ref).sort();
+    await until(() => refs().length === 2, 5000, 'the first poll');
+    assert.deepEqual(refs(), ['T-1', 'T-2']);
+    writeFileSync(join(home, 'fx/3.yaml'), 'ref: T-5\ntitle: fifth\nstate: ready\nlevel: a2\n');
+    await until(() => refs().includes('T-5'), 5000, 'the new ticket');
+    const it = b.store.items().find((i) => i.source_ref === 'T-5');
+    assert.equal(it?.autonomy, 'a2');
+    assert.deepEqual(it?.labels, ['from-fx']);
+    // a cancelled item does not come back on the next poll, nor on tcb load (reopen it instead)
+    const t1 = b.store.items().find((i) => i.source_ref === 'T-1');
+    await runOp(b.e, t1?.id as number, { action: 'cancel', reason: 'not now' });
+    await polls(b, 'fx', 2);
+    assert.equal(b.store.items().filter((i) => i.source_ref === 'T-1').length, 1);
+    const r = await loadSource(b.e, 'fx');
+    assert.deepEqual(r.created, []);
+    const view = b.e.poller.view();
+    assert.deepEqual(view.map((p) => [p.source, p.every, p.error]), [['fx', 'PT1M', null]]);
+  } finally {
+    await b.close();
+  }
+});
+
+test('sources: a poll notes only new refusals', async () => {
+  const home = tmpHome(POLLING, FILES);
+  let b = await boot(home, { hub: false });
+  try {
+    await polls(b, 'fx', 3);
+    assert.deepEqual(events(b, 'polled'), [
+      {
+        source: 'fx',
+        created: ['first (T-1)', 'second (T-2)'],
+        refused: [
+          { ref: 'T-3', reason: 'only ready items' },
+          { ref: 'T-4', reason: 'only ready items' },
+        ],
+      },
+    ]);
+    writeFileSync(join(home, 'fx/3.yaml'), 'ref: T-6\ntitle: sixth\nstate: draft\nlevel: a2\n');
+    await until(() => events(b, 'polled').length === 2, 5000, 'the new refusal');
+    assert.deepEqual(events(b, 'polled')[1], { source: 'fx', created: [], refused: [{ ref: 'T-6', reason: 'only ready items' }] });
+    // a restart remembers what was already noted
+    await b.close();
+    b = await boot(home, { hub: false });
+    await polls(b, 'fx', 2);
+    assert.equal(events(b, 'polled').length, 2);
+  } finally {
+    await b.close();
+  }
+});
+
+test('sources: a failing poll is noted and retried', async () => {
+  const yaml = YAML.replace(/ {2}fx:\n {4}kind: mock\n {4}path: fx\/\*\.yaml\n/, '  fx:\n    kind: plugin\n    module: plugin.mjs\n    poll: PT1M\n');
+  const plugin = `import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+export function load(_o, ctx) {
+  if (existsSync(join(ctx.home, 'offline'))) throw new Error('no network');
+  return [{ ref: 'T-7', title: 'seventh', state: 'ready', level: 'a2' }];
+}
+`;
+  const home = tmpHome(yaml, { 'plugin.mjs': plugin, offline: '' });
+  const b = await boot(home, { hub: false });
+  try {
+    await polls(b, 'fx', 3);
+    assert.deepEqual(events(b, 'poll_failed'), [{ source: 'fx', error: 'no network' }]);
+    assert.equal(b.e.poller.view()[0].error, 'no network');
+    assert.equal(b.store.items().length, 0);
+    rmSync(join(home, 'offline'));
+    await until(() => b.store.items().length === 1, 5000, 'the retried poll');
+    await polls(b, 'fx');
+    assert.equal(b.e.poller.view()[0].error, null);
+  } finally {
+    await b.close();
+  }
+});
+
+test('sources: a refused ticket gives its own reason', async () => {
+  const yaml = YAML.replace('accept_reason: only ready items', `accept_reason: "not ready: {item.refuse_reason}"`);
+  const files = {
+    'fx/1.yaml': '- { ref: T-1, title: first, state: ready, level: a2 }\n- { ref: T-2, title: second, state: parked, level: a2, refuse_reason: it is parked }\n- { ref: T-3, title: third, state: draft, level: a2 }\n- { ref: T-4, title: fourth, state: ready, refuse_reason: no level yet }\n',
+  };
+  const b = await boot(tmpHome(yaml, files), { hub: false });
+  try {
+    const r = await loadSource(b.e, 'fx');
+    assert.deepEqual(r.created.map((c) => c.name), ['first (T-1)']);
+    assert.deepEqual(r.refused, [
+      { ref: 'T-2', reason: 'not ready: it is parked' },
+      { ref: 'T-3', reason: 'does not match fx.accept' },
+      { ref: 'T-4', reason: 'not ready: no level yet' },
+    ]);
+  } finally {
+    await b.close();
+  }
+});
+
+test("sources: --repo loads only that repo's tickets", async () => {
+  const yaml = `version: 2
+name: t
+sources:
+  fx: { kind: mock, path: fx/*.yaml, defaults: { repo: canary } }
+repos:
+  canary: { remote: "github:me/canary" }
+  other: { remote: "github:me/other" }
+actors:
+  agent: { adapter: mock }
+  hold: { run: "sleep 30" }
+defaults: { session: { context: fresh }, workspace: none }
+coordinator: { actor: agent }
+stages: [{ id: a, steps: [{ id: x, actor: hold }] }]
+`;
+  const files = {
+    'fx/1.yaml': `- { ref: T-1, title: by name, repo: canary }
+- { ref: T-2, title: by remote, repo: "github:me/canary" }
+- { ref: T-3, title: from the default }
+- { ref: T-4, title: elsewhere, repo: other }
+- { ref: T-5, title: elsewhere too, repo: "github:me/else" }
+`,
+  };
+  const b = await boot(tmpHome(yaml, files), { hub: false });
+  try {
+    const r = await loadSource(b.e, 'fx', { repo: 'canary' });
+    assert.deepEqual(r.created.map((c) => c.name), ['by name (T-1)', 'by remote (T-2)', 'from the default (T-3)']);
+    assert.deepEqual([r.refused, r.skipped, r.other_repos], [[], [], 2]);
+    assert.equal(b.e.mustItem(r.created[1].id).repo, 'github:me/canary');
+    const all = await loadSource(b.e, 'fx');
+    assert.deepEqual(all.created.map((c) => c.name), ['elsewhere (T-4)', 'elsewhere too (T-5)']);
+    assert.equal(all.other_repos, 0);
+  } finally {
+    await b.close();
+  }
+});

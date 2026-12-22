@@ -1,0 +1,8 @@
+# demo fixture
+ref: "PBE-61"
+key: "PBE-61"
+title: "order export as CSV"
+description: "Owners want to export orders as CSV."
+labels: ["ai-a1"]
+state: "Ready to Start"
+ai_compliant: true

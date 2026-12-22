@@ -1,42 +1,45 @@
 {
   "name": "towercab",
   "version": "3.0.0",
-  "description": "Orchestrator for Claude Code: from intent to production",
+  "description": "Towercab: run a team of coding agents from one page, on your own machine.",
+  "type": "module",
   "license": "AGPL-3.0-only",
   "private": true,
-  "type": "module",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=24"
   },
   "bin": {
-    "towercab": "bin/towercab"
+    "tcb": "src/cli/tcb.ts",
+    "towercab": "src/cli/tcb.ts"
   },
   "scripts": {
-    "towercab": "node --disable-warning=ExperimentalWarning src/cli.ts",
-    "dev": "node --disable-warning=ExperimentalWarning --watch src/cli.ts --home .towercab-dev run --watch",
-    "dev:ui": "vite --config ui/vite.config.ts",
-    "build:ui": "vite build --config ui/vite.config.ts",
-    "lint": "biome check .",
-    "format": "biome check --write .",
-    "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run",
-    "test:ui": "npm run build:ui && playwright test -c ui/playwright.config.ts",
-    "check": "npm run lint && npm run typecheck && npm run test && npm run towercab -- specs check-ids"
-  },
-  "dependencies": {
-    "picomatch": "4.0.7",
-    "smol-toml": "1.9.1",
-    "yaml": "2.9.1"
+    "build": "vite build",
+    "dev:ui": "vite",
+    "typecheck": "tsc",
+    "test": "node --test --test-concurrency=4 \"tests/**/*.test.ts\"",
+    "test:e2e": "node --test \"tests/e2e/*.e2e.ts\"",
+    "check": "tsc && npm run build && npm test && npm run test:e2e"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.2",
-    "@playwright/test": "1.64.1",
-    "@preact/preset-vite": "2.10.6",
-    "@types/node": "22.20.5",
-    "@types/picomatch": "4.0.3",
-    "preact": "10.29.8",
-    "typescript": "7.0.2",
-    "vite": "8.3.5",
-    "vitest": "5.0.5"
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@homebridge/node-pty-prebuilt-multiarch": "^0.15.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/headless": "^6.0.0",
+    "@xterm/xterm": "^6.0.0",
+    "ajv": "^8.20.0",
+    "preact": "^11.3.0",
+    "ws": "^8.23.2",
+    "yaml": "^2.9.1"
+  },
+  "optionalDependencies": {
+    "electron": "^45.7.0"
   }
 }

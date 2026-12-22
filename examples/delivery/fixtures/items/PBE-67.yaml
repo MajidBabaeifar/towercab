@@ -1,0 +1,9 @@
+# demo fixture
+ref: "PBE-67"
+key: "PBE-67"
+title: "flaky checkout test"
+description: "A checkout test fails sometimes."
+labels: ["ai-a3"]
+state: "Ready to Start"
+ai_compliant: true
+mock_checks: ["fail", "pass"]

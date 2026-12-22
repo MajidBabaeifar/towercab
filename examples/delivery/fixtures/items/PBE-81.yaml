@@ -1,0 +1,8 @@
+# demo fixture
+ref: "PBE-81"
+key: "PBE-81"
+title: "new logo"
+description: "No autonomy label."
+labels: []
+state: "Ready to Start"
+ai_compliant: true

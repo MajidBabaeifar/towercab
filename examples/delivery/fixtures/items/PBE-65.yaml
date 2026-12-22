@@ -1,0 +1,8 @@
+# demo fixture
+ref: "PBE-65"
+key: "PBE-65"
+title: "orders paging v2"
+description: "Cursor-based paging for orders."
+labels: ["ai-a2"]
+state: "Ready to Start"
+ai_compliant: true

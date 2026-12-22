@@ -1,0 +1,8 @@
+# demo fixture
+ref: "PBE-62"
+key: "PBE-62"
+title: "customer search by email"
+description: "Search customers by email prefix."
+labels: ["ai-a2"]
+state: "Ready to Start"
+ai_compliant: true

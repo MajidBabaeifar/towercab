@@ -1,0 +1,9 @@
+# demo fixture
+ref: "PBE-70"
+key: "PBE-70"
+title: "shipping labels"
+description: "Print shipping labels."
+labels: ["ai-a4"]
+state: "Ready to Start"
+ai_compliant: true
+mock_staging: ["failed", "pass"]
