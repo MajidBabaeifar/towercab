@@ -1,5 +1,24 @@
 # Changelog
 
+## [4.0.0](https://github.com/MajidBabaeifar/towercab/compare/v3.0.0...v4.0.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* Towercab 4, run your agents from one page ([#346](https://github.com/MajidBabaeifar/towercab/issues/346))
+
+### Features
+
+* **jira:** jira ticket intents ([#341](https://github.com/MajidBabaeifar/towercab/issues/341)) ([b52ec7c](https://github.com/MajidBabaeifar/towercab/commit/b52ec7c1bf32b838899f5f8ff11e16881f02b9b1))
+* **loop:** one intent per repo past plan, clear the route ([#344](https://github.com/MajidBabaeifar/towercab/issues/344)) ([55de9ef](https://github.com/MajidBabaeifar/towercab/commit/55de9ef0c4dc2c68d8d3b8510d7babf8df8bd26f))
+* **sources:** schedule sources create recurring items ([#347](https://github.com/MajidBabaeifar/towercab/issues/347)) ([4755573](https://github.com/MajidBabaeifar/towercab/commit/4755573fc8d945b6d93ead34e605346a92e4641b))
+* Towercab 4, run your agents from one page ([#346](https://github.com/MajidBabaeifar/towercab/issues/346)) ([9298300](https://github.com/MajidBabaeifar/towercab/commit/9298300a2aa6f212dddb6d0674a89c3411b73db5))
+
+
+### Bug Fixes
+
+* **ui:** hide waiting intents, group tool calls, cache intents list ([#345](https://github.com/MajidBabaeifar/towercab/issues/345)) ([28c8477](https://github.com/MajidBabaeifar/towercab/commit/28c8477e320c3652ef1abc689bd0c592ce883f95))
+
 ## [3.0.0](https://github.com/MajidBabaeifar/towercab/compare/v2.0.0...v3.0.0) (2026-11-20)
 
 

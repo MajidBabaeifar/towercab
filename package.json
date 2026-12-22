@@ -1,6 +1,6 @@
 {
   "name": "towercab",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "description": "Towercab: run a team of coding agents from one page, on your own machine.",
   "type": "module",
   "license": "AGPL-3.0-only",
