@@ -127,6 +127,31 @@ test('workflow: poll must be at least a minute', () => {
   assert.match(msgs(src('PT5M', 'kind: manual')), /E103 sources.fx.poll: a manual source has nothing to poll/);
 });
 
+test('workflow: a schedule source is read', () => {
+  const src = (keys: string, item = "item: { title: Roundup, repo: towercab, labels: [roundup], autonomy: a2 }") =>
+    wf(`${ACTORS}stages: [{ id: a }]\n`).replace('  manual: { kind: manual }', `  weekly: { kind: schedule, ${keys}${item ? `, ${item}` : ''} }`);
+  const w = load(src("days: [mon, thu], at: '09:00'")).workflow;
+  assert.deepEqual(w?.sources.weekly.schedule, {
+    every: undefined,
+    start: undefined,
+    days: ['mon', 'thu'],
+    at: '09:00',
+    item: { title: 'Roundup', repo: 'towercab', base_branch: undefined, labels: ['roundup'], autonomy: 'a2', fields: {} },
+  });
+  assert.equal(load(src('every: P7D, start: 2026-01-05T09:00')).workflow?.sources.weekly.schedule?.every, 'P7D');
+  assert.match(msgs(src('every: PT30S')), /E111 sources.weekly.every: every must be at least PT1M/);
+  assert.match(msgs(src("every: P7D, days: [mon], at: '09:00'")), /E103 sources.weekly: a schedule has either every or days and at, not both/);
+  assert.match(msgs(src('days: [mon]')), /E102 sources.weekly: a schedule source needs every, or days and at/);
+  assert.match(msgs(src("days: [monday], at: '09:00'")), /E103 sources.weekly.days: 'monday' is not a weekday/);
+  assert.match(msgs(src("days: [mon], at: '9am'")), /E103 sources.weekly.at: '9am' is not a time like 09:00/);
+  assert.match(msgs(src('every: P7D, start: next week')), /E103 sources.weekly.start/);
+  assert.match(msgs(src('every: P7D, poll: PT5M')), /E103 sources.weekly.poll: a schedule source has nothing to poll/);
+  assert.match(msgs(src('every: P7D', 'item: { title: Roundup, autonomy: a9 }')), /E104 sources.weekly.item.autonomy: 'a9' is not an autonomy level/);
+  assert.match(msgs(src('every: P7D', '')), /E102 sources.weekly.item: a schedule source needs the item to create/);
+  assert.match(msgs(src('every: P7D', 'item: { repo: x }')), /E102 sources.weekly.item.title: is required/);
+  assert.match(msgs(wf(`${ACTORS}stages: [{ id: a }]\n`).replace('  manual: { kind: manual }', '  manual: { kind: manual, every: P7D }')), /E103 sources.manual.every: only a schedule source has 'every'/);
+});
+
 test('workflow: errors carry line and column', () => {
   const r = load(wf(`${ACTORS}stages:\n  - id: a\n    steps:\n      - { id: s, actor: ghost }\n`));
   const d = r.diagnostics.find((x) => x.message.includes("unknown actor 'ghost'"));

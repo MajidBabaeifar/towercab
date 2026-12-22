@@ -5,6 +5,7 @@ import { isAbsolute, relative, resolve } from 'node:path';
 import { isMap, LineCounter, parseDocument, type Document } from 'yaml';
 import { ExprError, names, parse as parseExpr } from '../expr.ts';
 import { isDuration, parseDuration } from '../util/duration.ts';
+import { parseLocal, WEEKDAYS } from '../util/schedule.ts';
 import type {
   Access,
   HostDef,
@@ -21,6 +22,7 @@ import type {
   EdgeTarget,
   GateCond,
   RouteDef,
+  ScheduleDef,
   SessionDef,
   SourceDef,
   StageDef,
@@ -341,7 +343,7 @@ function build(raw0: Obj, ctx: Ctx): Workflow {
     }
 
   const actors = buildActors(ctx, raw.actors, adapters, security, autonomy.levels);
-  const sources = buildSources(ctx, raw.sources);
+  const sources = buildSources(ctx, raw.sources, autonomy.levels);
   const stages = buildStages(ctx, raw.stages, actors, defaults);
   const workflows = buildRoutes(ctx, raw.workflows, stages);
   for (const s of Object.values(sources))
@@ -740,7 +742,7 @@ function buildActors(
   return out;
 }
 
-function buildSources(ctx: Ctx, v: unknown): Record<string, SourceDef> {
+function buildSources(ctx: Ctx, v: unknown, levels: string[]): Record<string, SourceDef> {
   const out: Record<string, SourceDef> = {};
   if (!isObj(v) || !Object.keys(v).length) {
     ctx.err(['sources'], 'E102', 'at least one source is required');
@@ -766,16 +768,23 @@ function buildSources(ctx: Ctx, v: unknown): Record<string, SourceDef> {
       'actor_overrides',
       'workflow',
       'poll',
+      'every',
+      'start',
+      'days',
+      'at',
+      'item',
     ]);
     const kind = s.kind;
-    if (kind !== 'manual' && kind !== 'mock' && kind !== 'plugin') {
-      ctx.err([...p, 'kind'], 'E103', 'must be manual, mock or plugin');
+    if (kind !== 'manual' && kind !== 'mock' && kind !== 'plugin' && kind !== 'schedule') {
+      ctx.err([...p, 'kind'], 'E103', 'must be manual, mock, plugin or schedule');
       continue;
     }
+    if (kind !== 'schedule')
+      for (const k of ['every', 'start', 'days', 'at', 'item']) if (s[k] !== undefined) ctx.err([...p, k], 'E103', `only a schedule source has '${k}'`);
     if (kind === 'mock' && typeof s.path !== 'string') ctx.err([...p, 'path'], 'E102', 'a mock source needs a path glob');
     if (kind === 'plugin' && typeof s.module !== 'string') ctx.err([...p, 'module'], 'E102', 'a plugin source needs a module');
     const poll = s.poll === undefined ? undefined : dur(ctx, [...p, 'poll'], s.poll, '');
-    if (poll && kind === 'manual') ctx.err([...p, 'poll'], 'E103', 'a manual source has nothing to poll');
+    if (poll && (kind === 'manual' || kind === 'schedule')) ctx.err([...p, 'poll'], 'E103', `a ${kind} source has nothing to poll`);
     else if (poll && parseDuration(poll) < 60_000) ctx.err([...p, 'poll'], 'E111', 'poll must be at least PT1M');
     const af = isObj(s.autonomy_from) ? s.autonomy_from : undefined;
     if (af?.label !== undefined)
@@ -805,9 +814,48 @@ function buildSources(ctx: Ctx, v: unknown): Record<string, SourceDef> {
       actor_overrides: strMap(ctx, [...p, 'actor_overrides'], s.actor_overrides) as Record<string, 'mock'>,
       workflow: str(ctx, [...p, 'workflow'], s.workflow),
       poll: poll || undefined,
+      schedule: kind === 'schedule' ? buildSchedule(ctx, p, s, levels) : undefined,
     };
   }
   return out;
+}
+
+/** WF-18: `every` [+ `start`] or `days` + `at`, and the item to create. */
+function buildSchedule(ctx: Ctx, p: Path, s: Obj, levels: string[]): ScheduleDef {
+  const every = s.every === undefined ? undefined : dur(ctx, [...p, 'every'], s.every, '');
+  if (every && parseDuration(every) < 60_000) ctx.err([...p, 'every'], 'E111', 'every must be at least PT1M');
+  const start = str(ctx, [...p, 'start'], s.start);
+  if (start !== undefined && (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$/.test(start) || Number.isNaN(parseLocal(start))))
+    ctx.err([...p, 'start'], 'E103', `'${start}' is not a local date and time like 2026-01-05T09:00`);
+  const days = s.days === undefined ? undefined : strList(ctx, [...p, 'days'], s.days);
+  for (const d of days ?? []) if (!WEEKDAYS.includes(d)) ctx.err([...p, 'days'], 'E103', `'${d}' is not a weekday (${WEEKDAYS.join(', ')})`);
+  if (days && !days.length) ctx.err([...p, 'days'], 'E102', 'lists at least one weekday');
+  const at = str(ctx, [...p, 'at'], s.at);
+  if (at !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) ctx.err([...p, 'at'], 'E103', `'${at}' is not a time like 09:00`);
+  if (s.every !== undefined && (days || at !== undefined)) ctx.err(p, 'E103', 'a schedule has either every or days and at, not both');
+  else if (s.every === undefined && !(days && at !== undefined)) ctx.err(p, 'E102', 'a schedule source needs every, or days and at');
+  if (start !== undefined && s.every === undefined) ctx.err([...p, 'start'], 'E103', 'start goes with every');
+  const ip = [...p, 'item'];
+  const it = isObj(s.item) ? s.item : {};
+  if (!isObj(s.item)) ctx.err(ip, 'E102', 'a schedule source needs the item to create: {title, repo, labels, autonomy}');
+  else keys(ctx, ip, it, ['title', 'repo', 'base_branch', 'labels', 'autonomy', 'fields']);
+  const autonomy = str(ctx, [...ip, 'autonomy'], it.autonomy);
+  if (autonomy !== undefined && !levels.includes(autonomy)) ctx.err([...ip, 'autonomy'], 'E104', `'${autonomy}' is not an autonomy level`);
+  if (it.fields !== undefined && !isObj(it.fields)) ctx.err([...ip, 'fields'], 'E103', 'must be a mapping');
+  return {
+    every: every || undefined,
+    start,
+    days,
+    at,
+    item: {
+      title: (isObj(s.item) ? str(ctx, [...ip, 'title'], it.title, true) : undefined) ?? '',
+      repo: str(ctx, [...ip, 'repo'], it.repo),
+      base_branch: str(ctx, [...ip, 'base_branch'], it.base_branch),
+      labels: strList(ctx, [...ip, 'labels'], it.labels),
+      autonomy,
+      fields: isObj(it.fields) ? it.fields : {},
+    },
+  };
 }
 
 function buildEdge(ctx: Ctx, path: Path, v: unknown, stageIds: Set<string>): Edge | undefined {

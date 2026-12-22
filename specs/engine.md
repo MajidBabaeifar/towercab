@@ -321,6 +321,36 @@ person knows without opening the terminal.
 - Verified by: `sections: a permission prompt says what it asks`,
   `sections: a step waiting at a permission prompt names it in its reason`
 
+### ENG-23 · Schedules start recurring work
+
+A schedule source (WF-18) creates its item at every due time on its own, exactly once per due time,
+so recurring work starts without anyone; after a restart it makes up at most the latest run it
+missed.
+
+- tcb checks the schedule sources of the latest valid flow when the server starts and then every
+  second. At a due time it creates the item as `tcb create` would (the source's defaults, accept,
+  autonomy and route), with `source_ref` set to the due time (ISO 8601, UTC) and the field
+  `scheduled_for` to the same, and writes a `scheduled` event (no item) naming it.
+- One item per due time, never two: a due time that already has an item, open or finished, is not
+  made again, and the last due time done is kept in the database (`meta`, `schedule:<source>`).
+- An `every` schedule without `start` runs first when tcb first sees it, then every interval
+  from then. A schedule counts only due times from when tcb first saw it (or saw it changed by a
+  reload): adding `days: [mon]` on a Tuesday does not create Monday's item.
+- After downtime (a stopped server or a restart) tcb creates the item for the latest due time it
+  missed, which is never more than one interval old; earlier missed runs are left out, so a server
+  that was off for three weeks makes one weekly roundup, not three.
+- A run that fails (a refusal by `accept`, an error) writes a `schedule_failed` event, once per
+  distinct error, and is tried again every minute until it succeeds or the next due time replaces it.
+- `tcb status` lists each schedule source under `schedules`: the schedule, the last due time done,
+  the next run (`next_at`, and `next` in local time, `2026-12-28 09:00 mon`) and the last error.
+  `tcb load` refuses a schedule source.
+- An `every` schedule is sped up by `serve --time-scale` like any duration (ENG-11); weekday
+  schedules follow the wall clock.
+- Verified by: `schedule: an interval source creates one item per due time`,
+  `schedule: weekdays and a time of day`,
+  `schedule: a restart neither repeats a run nor catches up more than one interval`,
+  `schedule: a refused run is noted once and tried again`, `schedule: tcb status shows the next run`
+
 ## Out of scope
 
 - Several people; items move between workflow versions.

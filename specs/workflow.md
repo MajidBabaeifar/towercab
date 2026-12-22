@@ -52,7 +52,8 @@ A file can reuse values and blocks instead of repeating them.
 
 A source is where items come from.
 
-- Kinds: `manual`, `mock` (`path` glob of fixture files), `plugin` (`module`, `options`).
+- Kinds: `manual`, `mock` (`path` glob of fixture files), `plugin` (`module`, `options`), `schedule`
+  (`every` or `days` + `at`, and `item`; WF-18).
 - Keys: `autonomy_from` (`{label: regex}` or `{field}`), `require_autonomy`, `accept` (expression) +
   `accept_reason`, `defaults` (repo, base_branch, priority, labels), `branch` (default
   `tcb/{id}-{slug}`), `actor_overrides` (`<actor>|'*': mock`), `workflow` (forces a route), `poll`
@@ -210,6 +211,22 @@ interview runs.
   interview actor at all is an error (E102).
 - Verified by: `workflow: repos and hosts are read`, `workflow: unknown host kind is refused`,
   `workflow: needs without an interview actor is an error`
+
+### WF-18 · Schedule sources
+
+A source of kind `schedule` says when recurring work is due (every so often, or on fixed weekdays at
+a time) and which item to create each time, for example a weekly roundup.
+
+- Either `every: <duration>` (at least `PT1M`, E111), with an optional `start` (a local date and
+  time, `2026-01-05T09:00`, that the runs count from), or `days` (a list of `mon`..`sun`) plus `at`
+  (a local time, `'09:00'`). Times are in the server's local time zone. Both forms at once is an
+  error (E103), neither is E102; a bad weekday, time or start is E103.
+- `item`: `title` (required; `{date}` is filled with the due time's local date), `repo`,
+  `base_branch`, `labels`, `autonomy` (an autonomy level, else E104) and `fields`. The source's
+  other keys (`defaults`, `accept`, `workflow`, `branch`, …) apply as for any source. A schedule
+  source has no `poll` (E103), and only a schedule source has `every`, `start`, `days`, `at` or
+  `item` (E103). How tcb runs it: ENG-23.
+- Verified by: `workflow: a schedule source is read`
 
 ## Out of scope
 

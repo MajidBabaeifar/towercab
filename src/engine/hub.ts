@@ -65,6 +65,9 @@ interface Pending {
   important: boolean;
 }
 
+/** A gate the autonomy level or a remembered answer passed: tcb's own note, not something the person wrote. */
+const isOwnPass = (comment: string) => /^(autonomy |standing order|remembered)/i.test(comment);
+
 export class Hub {
   e: Engine;
   viewers = new Map<string, number>();
@@ -610,7 +613,7 @@ export class Hub {
       // what the person wrote with a decision (a rework note) belongs to the conversation too
       else if (ev.type === 'decided') {
         const data = ev.data as Record<string, unknown>;
-        if (data.kind !== 'question' && typeof data.comment === 'string' && data.comment && data.choice !== 'superseded')
+        if (data.kind !== 'question' && typeof data.comment === 'string' && data.comment && data.choice !== 'superseded' && !isOwnPass(data.comment))
           out.push({ ts: ev.ts, kind: 'relayed', from: 'you', to: `${String(data.choice)} on ${String(data.ref)}`, text: data.comment, session: null, open: false, answer: null });
       }
     return out.sort((a, b) => a.ts - b.ts).slice(-80);
