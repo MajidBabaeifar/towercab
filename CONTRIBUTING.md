@@ -36,11 +36,9 @@ the network, GitHub or a real Claude session. A test's title is the name the spe
 
 ## License of your contribution
 
-Towercab is licensed under the [GNU Affero General Public License v3.0 only](LICENSE). By opening a
-pull request you agree that your contribution is licensed under the same terms, and you also grant
-the project owner a perpetual, worldwide, non-exclusive, royalty-free license to use, change and
-distribute it under other terms, including a commercial license for a hosted Towercab. You confirm
-that you wrote the contribution or have the right to submit it under these terms.
+Towercab is licensed under the [MIT License](LICENSE). By opening a pull request you agree that your
+contribution is licensed under the same terms, and you confirm that you have the right to
+contribute it.
 
 ## Security
 

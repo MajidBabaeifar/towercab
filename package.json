@@ -3,7 +3,7 @@
   "version": "4.0.0",
   "description": "Towercab: run a team of coding agents from one page, on your own machine.",
   "type": "module",
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "private": true,
   "engines": {
     "node": ">=24"
