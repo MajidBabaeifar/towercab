@@ -1,0 +1,9 @@
+# demo fixture
+ref: "PBE-78"
+key: "PBE-78"
+title: "audit log export"
+description: "Export the audit log."
+labels: ["ai-a3"]
+state: "Ready to Start"
+ai_compliant: true
+mock_staging: ["running", "running", "pass"]

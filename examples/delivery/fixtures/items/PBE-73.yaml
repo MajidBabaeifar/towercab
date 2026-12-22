@@ -1,0 +1,8 @@
+# demo fixture
+ref: "PBE-73"
+key: "PBE-73"
+title: "README badges"
+description: "Add status badges to the README."
+labels: ["ai-a4", "type-docs"]
+state: "Ready to Start"
+ai_compliant: true

@@ -1,0 +1,9 @@
+# demo fixture
+ref: "PBE-71"
+key: "PBE-71"
+title: "tax rules for EU"
+description: "Apply EU tax rules."
+labels: ["ai-a3"]
+state: "Ready to Start"
+ai_compliant: true
+mock: {"make": {"outcome": "question", "outputs": {"report": {"summary": "Which VAT table applies to B2B?"}}}}

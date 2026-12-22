@@ -1,144 +1,124 @@
-// A small, safe Markdown renderer for text Claude wrote for a person (PIP-40): paragraphs, headings,
-// lists, code, emphasis and http(s) links, built as elements (never innerHTML).
+// A small, safe renderer for the text agents write: paragraphs, lists, bold, code and links.
+// It builds elements, never HTML strings, so nothing an agent writes can run in the page.
 
-import type { ComponentChildren, JSX } from "preact";
+import type { ComponentChildren } from 'preact';
 
-function inline(text: string, key = 0): ComponentChildren[] {
+function inline(text: string): ComponentChildren[] {
   const out: ComponentChildren[] = [];
-  const re =
-    /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)|(\[[^\]]+\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s)]+)/g;
+  const re = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))|(https?:\/\/[^\s<>)\]]+)/g;
   let last = 0;
-  let n = key;
   for (const m of text.matchAll(re)) {
-    if (m.index > last) out.push(text.slice(last, m.index));
+    const i = m.index ?? 0;
+    if (i > last) out.push(text.slice(last, i));
     const t = m[0];
-    if (m[1]) out.push(<code key={n++}>{t.slice(1, -1)}</code>);
-    else if (m[2]) out.push(<strong key={n++}>{inline(t.slice(2, -2), n * 100)}</strong>);
-    else if (m[3]) out.push(<em key={n++}>{t.slice(1, -1)}</em>);
-    else if (m[4]) {
-      const label = t.slice(1, t.indexOf("]("));
+    if (m[1]) out.push(<code>{t.slice(1, -1)}</code>);
+    else if (m[2]) out.push(<strong>{t.slice(2, -2)}</strong>);
+    else if (m[3]) {
+      const mm = /^\[([^\]]+)\]\((.+)\)$/.exec(t) as RegExpExecArray;
       out.push(
-        <a key={n++} href={m[5]} target="_blank" rel="noopener noreferrer">
-          {label}
+        <a href={mm[2]} target="_blank" rel="noreferrer">
+          {mm[1]}
         </a>,
       );
-    } else if (m[6]) {
+    } else {
+      const url = t.replace(/[.,;:!?]+$/, '');
       out.push(
-        <a key={n++} href={t} target="_blank" rel="noopener noreferrer">
-          {t}
+        <a href={url} target="_blank" rel="noreferrer">
+          {url.replace(/^https?:\/\//, '').replace(/\/$/, '')}
         </a>,
       );
+      if (url.length < t.length) out.push(t.slice(url.length));
     }
-    last = m.index + t.length;
+    last = i + t.length;
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
 }
 
-type Block =
-  | { kind: "p"; text: string }
-  | { kind: "h"; level: number; text: string }
-  | { kind: "ul" | "ol"; items: string[] }
-  | { kind: "code"; text: string }
-  | { kind: "quote"; text: string };
+type Block = { t: 'p'; text: string } | { t: 'h'; text: string } | { t: 'code'; text: string } | { t: 'ul'; items: string[] } | { t: 'ol'; items: string[] };
 
-export function blocks(src: string): Block[] {
-  const lines = src.replace(/\r\n?/g, "\n").split("\n");
+function blocks(src: string): Block[] {
   const out: Block[] = [];
+  const lines = src.replace(/\r/g, '').split('\n');
   let i = 0;
   while (i < lines.length) {
-    const line = lines[i]!;
-    if (!line.trim()) {
+    const l = lines[i];
+    if (!l.trim()) {
       i++;
       continue;
     }
-    if (/^\s*```/.test(line)) {
-      const body: string[] = [];
+    if (l.trim().startsWith('```')) {
+      const buf: string[] = [];
       i++;
-      while (i < lines.length && !/^\s*```/.test(lines[i]!)) body.push(lines[i++]!);
+      while (i < lines.length && !lines[i].trim().startsWith('```')) buf.push(lines[i++]);
       i++;
-      out.push({ kind: "code", text: body.join("\n") });
+      out.push({ t: 'code', text: buf.join('\n') });
       continue;
     }
-    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    const h = /^#{1,6}\s+(.*)$/.exec(l);
     if (h) {
-      out.push({ kind: "h", level: h[1]!.length, text: h[2]! });
+      out.push({ t: 'h', text: h[1] });
       i++;
       continue;
     }
-    const list = /^\s*([-*+]|\d+[.)])\s+/.exec(line);
-    if (list) {
-      const ordered = /\d/.test(list[1]!);
+    const li = (s: string) => /^\s*(?:[-*•]|\(?[0-9a-z]{1,2}[.)])\s+/.exec(s);
+    const first = li(l);
+    if (first) {
+      const ordered = !/^\s*[-*•]/.test(l);
       const items: string[] = [];
-      while (i < lines.length) {
-        const l = lines[i]!;
-        const m = /^\s*([-*+]|\d+[.)])\s+(.*)$/.exec(l);
-        if (m) items.push(m[2]!);
-        else if (l.trim() && /^\s{2,}/.test(l) && items.length) items[items.length - 1] += ` ${l.trim()}`;
+      while (i < lines.length && lines[i].trim()) {
+        const m = li(lines[i]);
+        if (m && /^\s*[-*•]/.test(lines[i]) === !ordered) items.push(lines[i].slice(m[0].length));
+        else if (items.length && /^\s{2,}/.test(lines[i])) items[items.length - 1] += ` ${lines[i].trim()}`;
         else break;
         i++;
       }
-      out.push({ kind: ordered ? "ol" : "ul", items });
+      out.push({ t: ordered ? 'ol' : 'ul', items });
       continue;
     }
-    if (line.startsWith(">")) {
-      const body: string[] = [];
-      while (i < lines.length && lines[i]!.startsWith(">")) body.push(lines[i++]!.replace(/^>\s?/, ""));
-      out.push({ kind: "quote", text: body.join(" ") });
-      continue;
-    }
-    const para: string[] = [];
-    while (
-      i < lines.length &&
-      lines[i]!.trim() &&
-      !/^(#{1,6}\s|\s*```|\s*([-*+]|\d+[.)])\s+|>)/.test(lines[i]!)
-    ) {
-      para.push(lines[i++]!.trim());
-    }
-    out.push({ kind: "p", text: para.join(" ") });
+    const buf: string[] = [];
+    while (i < lines.length && lines[i].trim() && !li(lines[i]) && !lines[i].trim().startsWith('```')) buf.push(lines[i++].trim());
+    out.push({ t: 'p', text: buf.join(' ') });
   }
   return out;
 }
 
-export function Markdown({ text, class: cls }: { text: string; class?: string }): JSX.Element {
+export function Md({ text, class: cls }: { text: string; class?: string }) {
   return (
-    <div class={`md${cls ? ` ${cls}` : ""}`}>
-      {blocks(text).map((b, n) => {
-        switch (b.kind) {
-          case "p":
-            return <p key={n}>{inline(b.text)}</p>;
-          case "h":
-            return b.level <= 2 ? <h4 key={n}>{inline(b.text)}</h4> : <h5 key={n}>{inline(b.text)}</h5>;
-          case "ul":
-            return (
-              <ul key={n}>
-                {b.items.map((t, k) => (
-                  <li key={k}>
-                    {inline(t.replace(/^\[([ xX])\]\s+/, (_, x: string) => (x === " " ? "☐ " : "☑ ")))}
-                  </li>
-                ))}
-              </ul>
-            );
-          case "ol":
-            return (
-              <ol key={n}>
-                {b.items.map((t, k) => (
-                  <li key={k}>{inline(t)}</li>
-                ))}
-              </ol>
-            );
-          case "code":
-            return (
-              <pre key={n}>
-                <code>{b.text}</code>
-              </pre>
-            );
-          case "quote":
-            return <blockquote key={n}>{inline(b.text)}</blockquote>;
-          default:
-            return null;
-        }
-      })}
+    <div class={`md ${cls ?? ''}`}>
+      {blocks(text).map((b) =>
+        b.t === 'p' ? (
+          <p>{inline(b.text)}</p>
+        ) : b.t === 'h' ? (
+          <p class="md-h">{inline(b.text)}</p>
+        ) : b.t === 'code' ? (
+          <pre>{b.text}</pre>
+        ) : b.t === 'ol' ? (
+          <ol>
+            {b.items.map((x) => (
+              <li>{inline(x)}</li>
+            ))}
+          </ol>
+        ) : (
+          <ul>
+            {b.items.map((x) => (
+              <li>{inline(x)}</li>
+            ))}
+          </ul>
+        ),
+      )}
     </div>
   );
+}
+
+/** The options an agent listed under a question ("1. ...", "(a) ..."), offered as quick replies. */
+export function optionsIn(text: string | null): { key: string; label: string }[] {
+  if (!text) return [];
+  const out: { key: string; label: string }[] = [];
+  for (const l of text.split('\n')) {
+    const m = /^\s*\(?([0-9a-z]{1,2})[.)]\s+(?:\*\*)?(.{2,90}?)(?:\*\*)?(?::|\s[-–—]\s|$)/.exec(l);
+    if (m) out.push({ key: m[1], label: m[2].replace(/\*\*/g, '').trim() });
+  }
+  // only a short, single run of options is worth buttons
+  return out.length >= 2 && out.length <= 5 ? out : [];
 }

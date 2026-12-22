@@ -1,0 +1,289 @@
+// The normalised workflow model the engine runs on (WF-1..WF-13).
+
+export type Command = string[] | string;
+
+export interface SourceDef {
+  id: string;
+  kind: 'manual' | 'mock' | 'plugin';
+  path?: string;
+  module?: string;
+  options?: Record<string, unknown>;
+  autonomy_from?: { label?: string; field?: string };
+  require_autonomy?: boolean;
+  accept?: string;
+  accept_reason?: string;
+  defaults: { repo?: string; base_branch?: string; priority?: number; labels?: string[] };
+  branch: string;
+  actor_overrides: Record<string, 'mock'>;
+  workflow?: string;
+  /** ENG-21: load on this schedule in the background */
+  poll?: string;
+}
+
+export interface AgentActor {
+  id: string;
+  kind: 'agent';
+  adapter: string;
+  model?: string;
+  /** review: Claude's auto mode with file edits denied, for reviewers that run checks (AGT-2) */
+  permissions: 'read_only' | 'review' | 'edit' | 'auto';
+  args: string[];
+  per_level: Record<string, Partial<Pick<AgentActor, 'model' | 'permissions' | 'args'>>>;
+  command?: Command;
+  mock?: string;
+  writes?: string[];
+  env: Record<string, string>;
+  /** SAF-5: may push and use gh */
+  push: boolean;
+  /** SAF-6: may use remote tools and the network */
+  network: boolean;
+  /** SAF-6: sees every environment variable (env_deny not applied) */
+  secrets: boolean;
+  /** names env_deny would remove but this actor keeps (e.g. GH_TOKEN) */
+  keep_env: string[];
+}
+export interface ScriptActor {
+  id: string;
+  kind: 'script';
+  run: Command;
+  timeout: string;
+  idempotent: boolean;
+  writes?: string[];
+  env: Record<string, string>;
+  push: boolean;
+  network: boolean;
+  secrets: boolean;
+}
+export interface HumanActor {
+  id: string;
+  kind: 'human';
+  description?: string;
+}
+export type ActorDef = AgentActor | ScriptActor | HumanActor;
+
+export interface AdapterDef {
+  command?: Command;
+  extra_args: string[];
+  env: Record<string, string>;
+  prompt_patterns: string[];
+}
+
+export interface SessionDef {
+  context: 'fresh' | 'continue' | { resume: string };
+  talk?: 'required';
+  complete?: 'person';
+  available_until?: string;
+}
+
+export interface WaitDef {
+  until: Command;
+  every: string;
+  outcomes: string[];
+  person_outcomes: string[];
+  timeout?: { after: string; outcome: string };
+  on: 'person' | 'system';
+}
+
+export interface StepDef {
+  id: string;
+  kind: 'agent' | 'script' | 'human' | 'parallel' | 'wait';
+  actor?: string;
+  actors?: string[];
+  prompt?: string;
+  session?: SessionDef;
+  args: string[];
+  wait?: WaitDef;
+  when?: string;
+  retry: number;
+  timeout?: string;
+  idle_timeout?: string;
+  allow_failure: boolean;
+  on_restart: 'rerun' | 'resume' | 'block';
+  /** named outputs → schema path (relative to home) */
+  output: Record<string, string>;
+  /** outcome enum: the step may end the stage with one of these */
+  outcomes?: string[];
+  inputs: Record<string, string>;
+}
+
+export type GateCond =
+  | { kind: 'check'; when?: string; check: Command; else: string; timeout?: string }
+  | { kind: 'verdict'; when?: string; step: string; output: string; field: string; map: Record<string, string> }
+  | { kind: 'any'; when?: string; of: GateCond[]; else: string }
+  | {
+      kind: 'approval';
+      when?: string;
+      id: string;
+      prompt?: string;
+      choices: string[];
+      map: Record<string, string>;
+      comment: 'optional' | 'required' | { required_if: string[] };
+      by: 'person';
+    };
+
+export interface EdgeTarget {
+  to: string;
+  carry: Record<string, string>;
+  reset_visits?: boolean | string[];
+}
+export type Edge = EdgeTarget | { branches: (EdgeTarget & { if?: string })[] };
+
+export interface StageDef {
+  id: string;
+  title: string;
+  phase: string;
+  description?: string;
+  progress: 'show' | 'hide';
+  /** short closing work (open a PR, merge): may use the finishing slots (ENG-9) */
+  finishing?: boolean;
+  steps: StepDef[];
+  gate: GateCond[];
+  on: Record<string, Edge>;
+  max_visits: number | 'unbounded';
+  on_exhausted?: Edge;
+  /** ENG-16: what the stage needs from an item: field → what it is */
+  needs: Record<string, string>;
+}
+
+export interface RouteDef {
+  id: string;
+  title: string;
+  when?: string;
+  type?: string;
+  stages: string[];
+}
+
+export interface AgentHostDef {
+  actor: string;
+  prompt: string;
+  inform: string[];
+  debounce: string;
+  relay_timeout: string;
+  hibernate_after: string;
+  final_grace: string;
+  own_initiative: boolean;
+  max_own_actions_per_hour: number;
+  edits: 'never' | 'while_no_writer';
+  /** AGT-9: `on_demand` starts the coordinator when the person asks for it (or an interview needs it); `always` starts one with every item */
+  start: 'on_demand' | 'always';
+}
+
+export interface NamingDef {
+  key?: { field: string };
+  type?: { labels?: string; field?: string; map?: Record<string, string>; default?: string };
+  hint?: { field: string; refine: 'coordinator' | 'none' };
+}
+
+export interface Defaults {
+  session?: SessionDef;
+  retry: number;
+  timeout: string;
+  idle_timeout: string;
+  max_visits: number | 'unbounded';
+  workspace: 'worktree' | 'none';
+  repo?: string;
+  base_branch: string;
+  shell: string;
+  lint: Record<string, 'off' | 'warn' | 'error'>;
+  person_quiet: string;
+  output_nudges: number;
+  cancel_grace: string;
+}
+
+export interface Workflow {
+  version: 1 | 2;
+  name: string;
+  description?: string;
+  variables: Record<string, unknown>;
+  sources: Record<string, SourceDef>;
+  actors: Record<string, ActorDef>;
+  adapters: Record<string, AdapterDef>;
+  autonomy: {
+    levels: string[];
+    /** WF-16: what each level is trusted with */
+    defs: Record<string, LevelDef>;
+    default: string;
+    raise_after_start: 'allow' | 'refuse';
+  };
+  limits: { max_running_sessions: number; max_live_coordinators: number; finishing_slots: number };
+  security: {
+    unsafe_agent_args: 'refuse' | 'allow';
+    env_deny: string[];
+    agent_disallowed_commands: string[];
+    agent_allowed_commands: string[];
+    pretrust_workspaces: boolean;
+    /** SAF-6: what every actor may reach unless it says otherwise */
+    agent_access: Access;
+  };
+  defaults: Defaults;
+  workflows: RouteDef[];
+  coordinator?: AgentHostDef;
+  naming?: NamingDef;
+  stages: Record<string, StageDef>;
+  /** REPO-1: named repositories */
+  repos: Record<string, RepoDef>;
+  /** REPO-2: git hosts beyond the built-in github */
+  hosts: Record<string, HostDef>;
+  /** ENG-16: set when any stage has needs, or when the interview asks for the command mode */
+  interview?: InterviewDef;
+  /** ENG-18, ENG-20: how freely agents may run commands */
+  commands: CommandsDef;
+}
+
+/** ENG-18: a way agents may run commands on an item, chosen once per item. */
+export interface CommandModeDef {
+  description: string;
+  /** command prefixes that run without the person, or '*' for any command in the workspace */
+  allow: string[] | '*';
+}
+
+export interface CommandsDef {
+  modes: Record<string, CommandModeDef>;
+  default?: string;
+  /** the interview asks the person for the mode */
+  ask: boolean;
+}
+
+export interface RepoDef {
+  id: string;
+  /** `<host>:<owner>/<name>` */
+  remote?: string;
+  path?: string;
+  base_branch?: string;
+  /** REPO-6: run in each new workspace of this repository, with network, before work starts (e.g. npm ci) */
+  setup?: string[];
+}
+
+export interface HostDef {
+  id: string;
+  kind: 'github';
+  url: string;
+}
+
+export interface InterviewDef {
+  actor: string;
+  prompt?: string;
+  max_visits: number;
+}
+
+/** SAF-5, SAF-6: what an actor's sessions may reach. */
+export interface Access {
+  push: boolean;
+  network: boolean;
+  secrets: boolean;
+}
+
+export interface LevelDef {
+  description?: string;
+  /** approval ids or stage ids this level decides on its own; '*' = every approval */
+  passes: string[] | '*';
+}
+
+export interface Diagnostic {
+  code: string;
+  message: string;
+  file: string;
+  line: number;
+  col: number;
+  severity: 'error' | 'warning';
+}

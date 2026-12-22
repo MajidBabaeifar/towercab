@@ -1,0 +1,576 @@
+// The tcb command (CLI-1..CLI-4, CLI-7, CLI-8, CLI-11, CLI-12). Exit codes: 0 ok, 1 server error, 2 usage, 3 no server running, 4 wait timed out.
+
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { WebSocket } from 'ws';
+import { formatDiagnostic, loadWorkflowFile } from '../config/load.ts';
+import { Engine } from '../engine/engine.ts';
+import { Hub } from '../engine/hub.ts';
+import { parseLine } from '../engine/sources.ts';
+import { WfServer } from '../server/server.ts';
+import { Sessions } from '../sessions.ts';
+import { Store } from '../store.ts';
+import { Clock } from '../util/clock.ts';
+import { codeCommit, staleNotice } from '../util/commit.ts';
+import { formatAge, parseDuration } from '../util/duration.ts';
+import { doctor, formatChecks } from './doctor.ts';
+import { GUIDE, installSkill, matches, restartServer, type Row, screenText, startServer, stopServer, type WaitFor } from './headless.ts';
+
+class Usage extends Error {}
+class NoServer extends Error {}
+class ServerError extends Error {}
+class TimedOut extends Error {}
+
+interface Args {
+  pos: string[];
+  flags: Record<string, string | true>;
+  multi: Record<string, string[]>;
+}
+
+const BOOL_FLAGS = new Set(['json', 'all', 'open', 'yes', 'ro', 'no-submit', 'attempt', 'stat', 'f', 'follow', 'help', 'h']);
+
+export function parseArgs(argv: string[]): Args {
+  const out: Args = { pos: [], flags: {}, multi: {} };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--') {
+      out.pos.push(...argv.slice(i + 1));
+      break;
+    }
+    if (a.startsWith('-') && a.length > 1 && !/^-\d/.test(a)) {
+      let k = a.replace(/^--?/, '');
+      let v: string | true;
+      const eq = k.indexOf('=');
+      if (eq >= 0) {
+        v = k.slice(eq + 1);
+        k = k.slice(0, eq);
+      } else if (BOOL_FLAGS.has(k)) v = true;
+      else {
+        v = argv[++i];
+        if (v === undefined) throw new Usage(`--${k} needs a value`);
+      }
+      out.flags[k] = v;
+      (out.multi[k] ??= []).push(String(v));
+    } else out.pos.push(a);
+  }
+  return out;
+}
+
+const HELP = `tcb [--home dir] [--json] <command>
+
+  serve [--port 7420] [--open] [--time-scale f] [--adapter-override a=mock] [--workflow f]
+  start [serve options] | stop | restart                  (the server in the background)
+  app [serve options]                                     (the desktop app; starts the server)
+  validate [--workflow f]
+  doctor [--workflow f]                                   (is this machine ready? changes nothing)
+  reload | status
+  items [--section s] [--stage s] [--status s] [--all]    (--all: also items cancelled over a day ago)
+  show <item>
+  create --title T [--key K] [--autonomy a2] [--label l] [--repo p] [--workflow w] [--source s]
+  create --line "a3 KEY title"
+  load <source> [--repo p]
+  attach <item|session> [--child step] [--ro]             (Ctrl-] detaches)
+  answer <item> "text" [--decision n]                     (to the agent that asked, or the one working)
+  interview <item> field=value [field=value ...]          (what an item needs before work starts)
+  send <target> "text" [--child step] [--no-submit]
+  approve <item> [--comment c] | reject <item> --comment c | decide <item> <choice> [--comment c] | done <item>
+  op <item> <action> [args...] --reason r [--carry n=ref] [--to stage] [--if verdict_pass|always] [--rev n]
+  op --all upgrade --reason r                             (every active item to the latest flow)
+  log <item> [-f] | diff <item> [--attempt] [--stat] | purge <item> --yes
+  wait [item] [--for your_move|done|blocked] [--timeout PT30M]   (exit 4 on timeout)
+  screen <item|session> [--child step] [--lines n]
+  guide | skill install [--dir ~/.claude/skills]           (how a Claude session drives wf)
+`;
+
+/** The serve options of a start/app command line, passed on to `tcb serve`. */
+function serveArgs(argv: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i];
+    if (['--port', '--time-scale', '--adapter-override', '--workflow'].includes(k)) out.push(k, argv[++i]);
+    else if (/^--(port|time-scale|adapter-override|workflow)=/.test(k)) out.push(k);
+  }
+  return out;
+}
+
+function homeOf(a: Args): string {
+  return resolve(String(a.flags.home ?? process.env.TCB_HOME ?? '.'));
+}
+
+// ------------------------------------------------------------ client
+
+function conn(home: string): { base: string; token: string } {
+  const sj = join(home, 'run', 'server.json');
+  const tf = join(home, 'run', 'server.token');
+  if (!existsSync(sj) || !existsSync(tf)) throw new NoServer(`no tcb server is running for ${home}`);
+  const { port } = JSON.parse(readFileSync(sj, 'utf8')) as { port: number };
+  return { base: `http://127.0.0.1:${port}`, token: readFileSync(tf, 'utf8').trim() };
+}
+
+async function api(home: string, method: string, path: string, body?: unknown): Promise<unknown> {
+  const c = conn(home);
+  let r: Response;
+  try {
+    r = await fetch(`${c.base}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${c.token}`, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new NoServer(`no tcb server answers at ${c.base}`);
+  }
+  const data = (await r.json().catch(() => ({}))) as { error?: string };
+  if (!r.ok) throw new ServerError(data.error ?? `HTTP ${r.status}`);
+  return data;
+}
+
+/** CLI-7: warn when the running server started from other code than this checkout. */
+async function warnIfStale(home: string, status?: { commit?: string | null }) {
+  const s = status ?? ((await api(home, 'GET', '/api/status').catch(() => null)) as { commit?: string | null } | null);
+  const notice = staleNotice(s?.commit, codeCommit());
+  if (notice) console.error(`tcb: ${notice}`);
+}
+
+function itemRef(s: string | undefined): string {
+  if (!s) throw new Usage('an item is needed, like WI-3');
+  return /^\d+$/.test(s) ? `WI-${s}` : s;
+}
+
+type ItemDetail = {
+  id: string;
+  name: string;
+  status: string;
+  autonomy: string;
+  route: string;
+  stage: string;
+  section: string;
+  reason: string;
+  rev: number;
+  progress: { phase: string; state: string; gate: boolean }[];
+  steps: { stage: string; visit: number; step: string; attempt: number; status: string; outcome: string | null; error: string | null }[];
+  open: { id: number; kind: string; ref: string; prompt: string | null; choices: string[] }[];
+  sessions: { id: string; role: string; name: string; state: string }[];
+};
+
+export function bar(p: { state: string; gate: boolean }[]): string {
+  return p.map((x) => (x.state === 'done' ? '█' : x.state === 'current' ? '▓' : '░') + (x.gate ? '·' : '')).join('');
+}
+
+function print(a: Args, data: unknown, human: () => string) {
+  console.log(a.flags.json ? JSON.stringify(data, null, 2) : human());
+}
+
+async function resolveSession(home: string, target: string, child?: string): Promise<string> {
+  if (!/^(WI-)?\d+$/i.test(target)) return target;
+  const d = (await api(home, 'GET', `/api/items/${itemRef(target)}`)) as ItemDetail;
+  if (!child) {
+    // the coordinator when the item has one, else the agent working on it now, else its last agent
+    const c = d.sessions.find((s) => s.role === 'coordinator') ?? d.sessions.filter((s) => s.state === 'running').at(-1) ?? d.sessions.at(-1);
+    if (!c) throw new ServerError(`${d.id} has no agent session yet`);
+    return c.id;
+  }
+  const s = d.sessions.filter((x) => x.name === child || x.name.startsWith(`${child}/`) || x.id === child).at(-1);
+  if (!s) throw new ServerError(`${d.id} has no session for '${child}'`);
+  return s.id;
+}
+
+async function attach(home: string, session: string, ro: boolean) {
+  const c = conn(home);
+  const ws = new WebSocket(`${c.base.replace('http', 'ws')}/ws?token=${c.token}`, { headers: { origin: c.base } });
+  await new Promise<void>((res, rej) => {
+    ws.once('open', () => res());
+    ws.once('error', () => rej(new NoServer(`no tcb server answers at ${c.base}`)));
+  });
+  ws.send(JSON.stringify({ t: 'attach', session, ro, direct: true }));
+  const stdin = process.stdin;
+  const resize = () => ws.send(JSON.stringify({ t: 'resize', cols: process.stdout.columns, rows: process.stdout.rows }));
+  await new Promise<void>((res) => {
+    ws.on('message', (raw) => {
+      const m = JSON.parse(String(raw)) as { t: string; data?: string; error?: string };
+      if (m.t === 'replay' || m.t === 'data') process.stdout.write(m.data ?? '');
+      else if (m.t === 'error') {
+        process.stderr.write(`tcb: ${m.error}\n`);
+        res();
+      }
+    });
+    ws.on('close', () => res());
+    if (stdin.isTTY) stdin.setRawMode(true);
+    stdin.resume();
+    stdin.on('data', (d: Buffer) => {
+      if (d.includes(0x1d)) return res();
+      if (!ro) ws.send(JSON.stringify({ t: 'input', data: d.toString('utf8') }));
+    });
+    process.stdout.on('resize', resize);
+    if (process.stdout.columns) resize();
+  });
+  if (stdin.isTTY) stdin.setRawMode(false);
+  stdin.pause();
+  ws.close();
+  process.stdout.write('\r\n[tcb] detached\r\n');
+}
+
+// ------------------------------------------------------------ serve
+
+async function serve(a: Args, home: string) {
+  const overrides: Record<string, string> = {};
+  for (const o of a.multi['adapter-override'] ?? []) {
+    const [k, v] = o.split('=');
+    if (!k || v !== 'mock') throw new Usage(`--adapter-override takes <actor|*>=mock, got '${o}'`);
+    overrides[k] = v;
+  }
+  const scale = Number(a.flags['time-scale'] ?? 1);
+  if (!(scale > 0)) throw new Usage('--time-scale must be a positive number');
+  const store = new Store(join(home, 'run', 'tcb.db'));
+  const e = new Engine({ home, store, clock: new Clock(scale), sessions: new Sessions(), workflowFile: a.flags.workflow as string | undefined, adapterOverride: overrides });
+  const r = e.reload();
+  for (const d of r.diagnostics) console.error(formatDiagnostic(d));
+  if (!r.ok && !store.latestVersion()) console.error('tcb: the workflow is invalid; serving with a red banner until it is fixed (tcb reload)');
+  else if (!r.ok) {
+    const last = store.latestVersion();
+    if (last) {
+      e.latest = { id: last.id, wf: JSON.parse(last.json) };
+      e.admission.max = e.latest.wf.limits.max_running_sessions;
+    }
+  }
+  const hub = new Hub(e);
+  const server = new WfServer(e, hub);
+  const kept = (['time-scale', 'adapter-override', 'workflow'] as const).flatMap((k) => (a.multi[k] ?? []).flatMap((v) => [`--${k}`, v]));
+  const port = await server.listen(Number(a.flags.port ?? 7420), kept);
+  if (e.latest) {
+    e.start();
+    hub.start();
+  }
+  console.log(server.url);
+  if (a.flags.open) spawn('xdg-open', [server.url], { stdio: 'ignore', detached: true }).unref();
+  const stop = async () => {
+    hub.stop();
+    await e.shutdown();
+    await server.close();
+    store.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => void stop());
+  process.on('SIGTERM', () => void stop());
+  return port;
+}
+
+// ------------------------------------------------------------ mcp (AGT-7)
+
+async function mcp() {
+  const url = process.env.TCB_URL ?? '';
+  const token = process.env.TCB_TOKEN ?? '';
+  const session = process.env.TCB_SESSION ?? '';
+  const call = async (path: string, method: string, body?: unknown) => {
+    const r = await fetch(`${url}${path}`, { method, headers: { authorization: `Bearer ${token}`, 'x-tcb-session': session, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return r.json() as Promise<unknown>;
+  };
+  let buf = '';
+  process.stdin.setEncoding('utf8');
+  const reply = (id: unknown, result: unknown) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
+  for await (const chunk of process.stdin) {
+    buf += chunk;
+    let i = buf.indexOf('\n');
+    while (i >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      i = buf.indexOf('\n');
+      if (!line) continue;
+      const msg = JSON.parse(line) as { id?: unknown; method: string; params?: Record<string, unknown> };
+      if (msg.id === undefined) continue;
+      if (msg.method === 'initialize') reply(msg.id, { protocolVersion: (msg.params?.protocolVersion as string) ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'tcb', version: '0.1.0' } });
+      else if (msg.method === 'tools/list') {
+        const tools = (await call('/api/agent/tools', 'GET')) as { name: string; description: string; properties: object; required?: string[] }[];
+        reply(msg.id, { tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: { type: 'object', properties: t.properties, required: t.required ?? [] } })) });
+      } else if (msg.method === 'tools/call') {
+        const res = await call(`/api/agent/${String(msg.params?.name)}`, 'POST', msg.params?.arguments ?? {});
+        const isError = typeof res === 'object' && res !== null && 'error' in res;
+        reply(msg.id, { content: [{ type: 'text', text: JSON.stringify(res, null, 2) }], isError });
+      } else if (msg.method === 'ping') reply(msg.id, {});
+      else process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `unknown method ${msg.method}` } })}\n`);
+    }
+  }
+}
+
+/** Claude Code PreToolUse hook: writer lock and remote-command deny (AGT-6, SAF-3). */
+async function hookPretool() {
+  let input = '';
+  for await (const c of process.stdin) input += c;
+  const ev = JSON.parse(input || '{}') as { tool_name?: string; tool_input?: { command?: string } };
+  const url = process.env.TCB_URL;
+  if (!url) return;
+  const r = await fetch(`${url}/api/agent/tcb_can_edit`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${process.env.TCB_TOKEN}`, 'x-tcb-session': process.env.TCB_SESSION ?? '', 'content-type': 'application/json' },
+    body: JSON.stringify({ tool: ev.tool_name, command: ev.tool_input?.command }),
+  }).catch(() => null);
+  const res = (await r?.json().catch(() => null)) as { allow?: boolean; reason?: string; decision?: string } | null;
+  if (res && res.allow === false) {
+    process.stderr.write(`${res.reason ?? 'tcb: not allowed'}\n`);
+    process.exit(2);
+  }
+  // ENG-18: a command the item's mode allows runs without Claude Code's own prompt; without command
+  // modes anything not harmless gets Claude Code's prompt, as before
+  if (res?.decision === 'allow' || res?.decision === 'ask') {
+    const why = res.decision === 'allow' ? 'tcb: allowed by the command mode' : 'tcb: this flow has no command modes, so Claude Code asks';
+    process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: res.decision, permissionDecisionReason: why } })}\n`);
+  }
+}
+
+// ------------------------------------------------------------ main
+
+export async function main(argv: string[]): Promise<number> {
+  const a = parseArgs(argv);
+  const [cmd, ...rest] = a.pos;
+  const home = homeOf(a);
+  if (!cmd || a.flags.help || a.flags.h) {
+    console.log(HELP);
+    return cmd ? 0 : 2;
+  }
+  switch (cmd) {
+    case 'serve':
+      await serve(a, home);
+      return -1; // keep running
+    case 'validate': {
+      const r = loadWorkflowFile(home, (a.flags.workflow as string) ?? 'workflow.yaml');
+      if (a.flags.json) console.log(JSON.stringify({ ok: !!r.workflow, diagnostics: r.diagnostics }, null, 2));
+      else {
+        for (const d of r.diagnostics) console.log(formatDiagnostic(d));
+        console.log(r.workflow ? `ok: ${r.workflow.name} (${Object.keys(r.workflow.stages).length} stages, ${r.workflow.workflows.length} workflows)` : 'invalid');
+      }
+      await warnIfStale(home);
+      return r.workflow ? 0 : 1;
+    }
+    case 'doctor': {
+      const checks = await doctor(home, (a.flags.workflow as string) ?? 'workflow.yaml');
+      const ok = checks.every((c) => c.state !== 'fail');
+      print(a, { ok, checks }, () => formatChecks(checks));
+      return ok ? 0 : 1;
+    }
+    case 'start': {
+      const s = await startServer(home, serveArgs(argv));
+      print(a, { url: s.url, pid: s.pid, started: s.started }, () => `${s.started ? 'started' : 'already running'}: ${s.url}`);
+      return 0;
+    }
+    case 'stop': {
+      const stopped = await stopServer(home);
+      print(a, { stopped }, () => (stopped ? 'stopped' : 'no server was running'));
+      return 0;
+    }
+    case 'restart': {
+      const s = await restartServer(home);
+      if (!s) throw new NoServer(`no tcb server is running for ${home}; tcb start starts one`);
+      print(a, { url: s.url, pid: s.pid }, () => `restarted: ${s.url}`);
+      return 0;
+    }
+    case 'app': {
+      const s = await startServer(home, serveArgs(argv));
+      const { launchApp } = await import('./app.ts');
+      await launchApp(s.url);
+      return 0;
+    }
+    case 'wait': {
+      const what = String(a.flags.for ?? 'your_move') as WaitFor;
+      if (!['your_move', 'done', 'blocked'].includes(what)) throw new Usage('--for takes your_move, done or blocked');
+      const limit = parseDuration(String(a.flags.timeout ?? 'PT30M'));
+      const every = Number(a.flags.every ?? 1000);
+      const key = rest[0] ? itemRef(rest[0]) : null;
+      const t0 = Date.now();
+      for (;;) {
+        const rows = (await api(home, 'GET', '/api/items?all=1')) as Row[];
+        const hit = rows.filter((r) => (!key || r.key === key) && matches(r, what));
+        if (key && !rows.some((r) => r.key === key)) throw new ServerError(`no item ${key}`);
+        if (hit.length) {
+          print(a, hit, () => hit.map((r) => `${r.key} ${r.name} — ${r.section} · ${r.stage}: ${r.reason}`).join('\n'));
+          return 0;
+        }
+        if (Date.now() - t0 >= limit) throw new TimedOut(`nothing reached ${what} within ${a.flags.timeout ?? 'PT30M'}`);
+        await new Promise((r) => setTimeout(r, every));
+      }
+    }
+    case 'screen': {
+      if (!rest[0]) throw new Usage('screen <item|session> [--child step] [--lines n]');
+      const sid = await resolveSession(home, rest[0], a.flags.child as string | undefined);
+      const r = (await api(home, 'GET', `/api/sessions/${sid}/replay`)) as { data: string; live: boolean; cols: number; rows: number };
+      const text = await screenText(r.data, r.cols, r.rows, a.flags.lines ? Number(a.flags.lines) : undefined);
+      print(a, { session: sid, live: r.live, text }, () => text);
+      return 0;
+    }
+    case 'guide':
+      console.log(GUIDE);
+      return 0;
+    case 'skill': {
+      if (rest[0] !== 'install') throw new Usage('skill install [--dir ~/.claude/skills]');
+      const file = installSkill(a.flags.dir ? resolve(String(a.flags.dir)) : undefined);
+      print(a, { file }, () => `wrote ${file}; any Claude Code session on this machine can now use the tcb skill`);
+      return 0;
+    }
+    case 'reload': {
+      const r = (await api(home, 'POST', '/api/reload')) as { ok: boolean; version?: number; diagnostics: Parameters<typeof formatDiagnostic>[0][] };
+      print(a, r, () => [...r.diagnostics.map(formatDiagnostic), r.ok ? `reloaded: version ${r.version}` : 'invalid; still on the last valid version'].join('\n'));
+      await warnIfStale(home);
+      return r.ok ? 0 : 1;
+    }
+    case 'status': {
+      const s = (await api(home, 'GET', '/api/status')) as Record<string, unknown>;
+      print(a, s, () => Object.entries(s).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`).join('\n'));
+      await warnIfStale(home, s as { commit?: string | null });
+      return 0;
+    }
+    case 'items': {
+      const qs = new URLSearchParams();
+      for (const k of ['section', 'stage', 'status']) if (a.flags[k]) qs.set(k, String(a.flags[k]));
+      if (a.flags.all) qs.set('all', '1');
+      const rows = (await api(home, 'GET', `/api/items?${qs}`)) as { key: string; name: string; autonomy: string; section: string; section_since: number; stage: string; reason: string; progress: { state: string; gate: boolean }[] }[];
+      const now = Date.now();
+      print(a, rows, () => rows.map((r) => `${r.key.padEnd(6)} ${bar(r.progress).padEnd(14)} ${r.autonomy.padEnd(3)} ${r.section.padEnd(13)} ${formatAge(now - r.section_since).padEnd(7)} ${r.name}  — ${r.reason}`).join('\n') || '(no items)');
+      return 0;
+    }
+    case 'show': {
+      const d = (await api(home, 'GET', `/api/items/${itemRef(rest[0])}`)) as ItemDetail;
+      print(a, d, () =>
+        [
+          `${d.id} ${d.name}`,
+          `status ${d.status} · autonomy ${d.autonomy} · route ${d.route} · stage ${d.stage} · rev ${d.rev}`,
+          `${bar(d.progress)}  ${d.progress.map((p) => p.phase).join(' › ')}`,
+          `section: ${d.section} — ${d.reason}`,
+          'steps:',
+          ...d.steps.slice(-10).map((s) => `  ${s.stage}#${s.visit} ${s.step} try ${s.attempt}: ${s.status}${s.outcome ? ` (${s.outcome})` : ''}${s.error ? ` — ${s.error}` : ''}`),
+          ...(d.open.length ? ['open decisions:', ...d.open.map((o) => `  [${o.id}] ${o.kind} ${o.ref}: ${o.choices.join(' | ')}`)] : []),
+          'sessions:',
+          ...d.sessions.map((s) => `  ${s.id} (${s.role}, ${s.state})`),
+        ].join('\n'),
+      );
+      return 0;
+    }
+    case 'create': {
+      let body: Record<string, unknown>;
+      if (a.flags.line) body = { line: String(a.flags.line) };
+      else {
+        if (!a.flags.title) throw new Usage('create needs --title T or --line "a3 KEY title"');
+        body = { title: a.flags.title, key: a.flags.key, autonomy: a.flags.autonomy, labels: a.multi.label, repo: a.flags.repo, workflow: a.flags.workflow, source: a.flags.source };
+      }
+      const d = (await api(home, 'POST', '/api/items', body)) as ItemDetail;
+      print(a, d, () => `${d.id} ${d.name} → ${d.route}/${d.stage}`);
+      return 0;
+    }
+    case 'load': {
+      if (!rest[0]) throw new Usage('load <source> [--repo p]');
+      const r = (await api(home, 'POST', '/api/load', { source: rest[0], repo: a.flags.repo })) as { created: { id: number; name: string }[]; refused: { ref: string; reason: string }[]; skipped: { ref: string }[]; other_repos: number };
+      const others = a.flags.repo ? `, other repos ${r.other_repos}` : '';
+      print(a, r, () => [`created ${r.created.length}, refused ${r.refused.length}, skipped ${r.skipped.length}${others}`, ...r.refused.map((x) => `  refused ${x.ref}: ${x.reason}`)].join('\n'));
+      return 0;
+    }
+    case 'attach': {
+      if (!rest[0]) throw new Usage('attach <item|session> [--child step] [--ro]');
+      await attach(home, await resolveSession(home, rest[0], a.flags.child as string | undefined), !!a.flags.ro);
+      return 0;
+    }
+    case 'answer': {
+      if (rest.length < 2) throw new Usage('answer <item> "text" [--decision n]');
+      const r = (await api(home, 'POST', `/api/items/${itemRef(rest[0])}/answer`, { text: rest.slice(1).join(' '), decision: a.flags.decision === undefined ? undefined : Number(a.flags.decision) })) as { to: string };
+      print(a, r, () => `sent to ${r.to}`);
+      return 0;
+    }
+    case 'interview': {
+      // tcb interview WI-3 repo=shop acceptance="orders export as CSV"
+      if (rest.length < 2 || rest.slice(1).some((x) => !x.includes('='))) throw new Usage('interview <item> field=value [field=value ...]');
+      const fields = Object.fromEntries(rest.slice(1).map((x) => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)]));
+      const r = (await api(home, 'POST', `/api/items/${itemRef(rest[0])}/interview`, { fields })) as { message: string };
+      print(a, r, () => r.message);
+      return 0;
+    }
+    case 'send': {
+      if (rest.length < 2) throw new Usage('send <target> "text" [--child step] [--no-submit]');
+      const sid = await resolveSession(home, rest[0], a.flags.child as string | undefined);
+      await api(home, 'POST', `/api/sessions/${sid}/send`, { text: rest.slice(1).join(' '), submit: !a.flags['no-submit'] });
+      return 0;
+    }
+    case 'approve':
+    case 'reject':
+    case 'decide':
+    case 'done': {
+      const item = itemRef(rest[0]);
+      let choice = cmd === 'approve' ? 'approve' : cmd === 'done' ? 'done' : rest[1];
+      if (cmd === 'reject') {
+        if (!a.flags.comment) throw new Usage('reject needs --comment');
+        const d = (await api(home, 'GET', `/api/items/${item}`)) as ItemDetail;
+        const ap = d.open.find((o) => o.kind === 'approval');
+        choice = ap?.choices.find((c) => c !== 'approve') ?? 'rework';
+      }
+      if (!choice) throw new Usage('decide <item> <choice> [--comment c]');
+      const r = await api(home, 'POST', `/api/items/${item}/decide`, { choice, comment: a.flags.comment });
+      print(a, r, () => `${item}: ${choice}`);
+      return 0;
+    }
+    case 'op': {
+      if (a.flags.all) {
+        // CLI-12: only upgrade runs on every active item at once
+        if (rest[0] !== 'upgrade' || rest.length > 1) throw new Usage('op --all upgrade --reason r (other actions take one item)');
+        if (!a.flags.reason) throw new Usage('every action needs --reason');
+        const rows = (await api(home, 'POST', '/api/ops', { action: 'upgrade', reason: a.flags.reason })) as { item: string; result: string; detail: string }[];
+        print(a, rows, () => rows.map((r) => `${r.item.padEnd(6)} ${r.detail}`).join('\n') || '(no active items)');
+        return 0;
+      }
+      if (rest.length < 2) throw new Usage('op <item> <action> [args...] --reason r');
+      if (!a.flags.reason) throw new Usage('every action needs --reason');
+      const opts: Record<string, string> = {};
+      for (const k of ['carry', 'to', 'if']) if (a.multi[k]) opts[k] = a.multi[k].join(',');
+      const d = (await api(home, 'POST', `/api/items/${itemRef(rest[0])}/op`, { action: rest[1], args: rest.slice(2), opts, reason: a.flags.reason, rev: a.flags.rev === undefined ? undefined : Number(a.flags.rev) })) as ItemDetail;
+      print(a, d, () => `${d.id} ${d.status} · ${d.stage} — ${d.reason}`);
+      return 0;
+    }
+    case 'log': {
+      const item = itemRef(rest[0]);
+      let after = 0;
+      for (;;) {
+        const evs = (await api(home, 'GET', `/api/items/${item}/log?after=${after}`)) as { id: number; ts: number; type: string; data: unknown }[];
+        for (const ev of evs) {
+          console.log(a.flags.json ? JSON.stringify(ev) : `${new Date(ev.ts).toISOString()} ${ev.type} ${JSON.stringify(ev.data)}`);
+          after = ev.id;
+        }
+        if (!a.flags.f && !a.flags.follow) return 0;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+    case 'diff': {
+      const qs = `attempt=${a.flags.attempt ? 1 : 0}&stat=${a.flags.stat ? 1 : 0}`;
+      const r = (await api(home, 'GET', `/api/items/${itemRef(rest[0])}/diff?${qs}`)) as { diff: string };
+      print(a, r, () => r.diff || '(no changes)');
+      return 0;
+    }
+    case 'purge': {
+      if (!a.flags.yes) throw new Usage('purge removes the worktree (the branch is kept); pass --yes');
+      await api(home, 'POST', `/api/items/${itemRef(rest[0])}/purge`);
+      console.log(`${itemRef(rest[0])}: worktree removed`);
+      return 0;
+    }
+    case 'mcp':
+      await mcp();
+      return 0;
+    case 'hook':
+      if (rest[0] === 'pretool') await hookPretool();
+      return 0;
+    case 'parse-line':
+      console.log(JSON.stringify(parseLine(rest.join(' '), ['a1', 'a2', 'a3', 'a4'])));
+      return 0;
+    default:
+      throw new Usage(`unknown command '${cmd}'\n\n${HELP}`);
+  }
+}
+
+// Real path, so a linked bin (npm link) still counts as the entry.
+const entry = process.argv[1] && existsSync(process.argv[1]) ? realpathSync(process.argv[1]) : '';
+const isMain = entry === resolve(new URL(import.meta.url).pathname) || entry.endsWith('/cli/tcb.ts');
+if (isMain) {
+  main(process.argv.slice(2)).then(
+    (code) => {
+      if (code >= 0) process.exit(code);
+    },
+    (err: unknown) => {
+      const e = err as Error;
+      process.stderr.write(`tcb: ${e.message}\n`);
+      process.exit(e instanceof Usage ? 2 : e instanceof NoServer ? 3 : e instanceof TimedOut ? 4 : 1);
+    },
+  );
+}

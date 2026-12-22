@@ -1,272 +1,493 @@
-// The page (UI-55, UI-57): top bar, routes, live data.
+// The Towercab page (specs/ui.md): a rail with every item by who has to act, and on the right
+// either the home page (what needs you, what is moving, what finished) or one item.
 
-import { type JSX, render } from "preact";
-import { useEffect, useState } from "preact/hooks";
-import type {
-  BoardPage as BoardData,
-  Overview,
-  ReposPage as ReposData,
-  TopBar as Top,
-} from "../../src/ui/view.ts";
-import { AccountMenu } from "./AccountMenu.tsx";
-import { act, useLive } from "./api.ts";
-import { ErrorNote, Freshness, Skeleton } from "./components.tsx";
-import { Frame } from "./Frame.tsx";
-import { Alert, Pause, Play, Spinner } from "./icons.tsx";
-import { NewIntentHost } from "./NewIntent.tsx";
-import { Palette } from "./Palette.tsx";
-import { ActivityPage } from "./pages/Activity.tsx";
-import { BoardPage } from "./pages/Board.tsx";
-import { ChatView } from "./pages/Chat.tsx";
-import { InboxPage } from "./pages/Inbox.tsx";
-import { OverviewPage } from "./pages/Overview.tsx";
-import { ReposPage } from "./pages/Repos.tsx";
-import { UsersPage } from "./pages/Users.tsx";
-import { Link, usePath } from "./router.tsx";
-import { Shortcuts } from "./Shortcuts.tsx";
-import { SignIn } from "./SignIn.tsx";
-import { canCreateAnywhere, useSession } from "./session.ts";
+import '@fontsource-variable/inter';
+import '@fontsource-variable/jetbrains-mono';
+import { render } from 'preact';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { age, api, conn, connect, go, listeners, parseHash, repoName, type Detail, type Msg, type Row, type State } from './api.ts';
+import { Home } from './home.tsx';
+import { ITEM_TABS, ItemView } from './item.tsx';
+import { Act, Dot, Kbd, Modal, sectionDot, Stepper, Toasts, toast } from './parts.tsx';
+import './style.css';
 
-function HealthPill({ top }: { top: Top }) {
-  const cls = { Running: "ok", Paused: "paused", Problem: "bad", "Not running": "off" }[top.health];
+const SEEN = 'tcb.seen';
+const readSeen = (): Record<string, number> => {
+  try {
+    return JSON.parse(localStorage.getItem(SEEN) ?? '{}') as Record<string, number>;
+  } catch {
+    return {};
+  }
+};
+
+// ------------------------------------------------------------ rail
+
+function RailRow({ r, sel, now, unread }: { r: Row; sel: boolean; now: number; unread: boolean }) {
   return (
-    <span class={`health health-${cls}`} title={top.healthNote}>
-      <span class="health-dot" aria-hidden="true" />
-      {top.health}
-    </span>
+    <a class={`row ${sel ? 'sel' : ''} ${r.section}`} href={`#/${r.key}`} title={`${r.title}\n${r.stage_title ?? r.status}: ${r.reason}`}>
+      <Dot s={sectionDot(r.section, r.status)} />
+      <div class="row-main">
+        <div class="row-t">
+          <span class="title">{r.title}</span>
+          {unread && <span class="unread" title="Changed since you last looked" />}
+          <span class="age">{age(r.section === 'done' ? r.updated_at : r.section_since, now)}</span>
+        </div>
+        <div class="row-s">
+          <span class="key">{r.ext_key ?? r.key}</span>
+          {r.section === 'done' ? (
+            <span>{r.status}{r.repo ? ` · ${repoName(r.repo)}` : ''}</span>
+          ) : (
+            <span>
+              {r.stage_title}
+              {r.visit > 1 ? ` ×${r.visit}` : ''} · {r.reason}
+            </span>
+          )}
+        </div>
+        {r.section !== 'done' && <Stepper progress={r.progress} compact />}
+      </div>
+    </a>
   );
 }
 
-function PauseButton({ top }: { top: Top }) {
-  // UI-282: after a click the loop applies the command on its next pass, so the button shows it is
-  // working until the page reports the new state, and cannot be pressed again meanwhile.
-  const [want, setWant] = useState<boolean | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  useEffect(() => {
-    if (want !== null && top.paused === want) setWant(null);
-  }, [top.paused, want]);
-  useEffect(() => {
-    if (want === null) return;
-    const t = setTimeout(() => {
-      setWant(null);
-      setNote("Towercab has not applied it yet: check that the service is running");
-    }, 60_000);
-    return () => clearTimeout(t);
-  }, [want]);
-  if (top.readOnly) return null;
-  const click = async () => {
-    const target = !top.paused;
-    setWant(target);
-    setNote(null);
-    const r = await act(target ? "pause" : "resume");
-    if (!r.ok) {
-      setWant(null);
-      setNote(r.message);
-    }
+// ------------------------------------------------------------ new item (UI-3)
+
+function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
+  const manual = state.system.sources.filter((s) => s.kind === 'manual');
+  const [title, setTitle] = useState('');
+  const [source, setSource] = useState(manual[0]?.id ?? '');
+  const [repo, setRepo] = useState('');
+  const [level, setLevel] = useState('');
+  const notes = state.workflow?.level_notes ?? {};
+  const create = async () => {
+    const d = await api<Detail>('POST', '/api/items', { title: title.trim(), source: source || undefined, repo: repo || undefined, autonomy: level || undefined });
+    onClose();
+    toast(`Created ${d.id}`);
+    go(`/${d.id}`);
   };
-  const pending = want !== null;
-  const label = pending ? (want ? "Pausing…" : "Resuming…") : top.paused ? "Resume" : "Pause";
   return (
-    <button
-      type="button"
-      class="btn ghost pause-btn"
-      disabled={pending}
-      aria-busy={pending}
-      onClick={() => void click()}
-      title={
-        note ??
-        (pending
-          ? "Towercab applies this on its next pass, within a few seconds"
-          : top.paused
-            ? "Let Towercab start new work again"
-            : "Stop Towercab from starting new work")
-      }
-    >
-      {pending ? <Spinner size={14} class="spin" /> : top.paused ? <Play size={14} /> : <Pause size={14} />}
-      <span>{label}</span>
-    </button>
+    <Modal title="New item" onClose={onClose}>
+      <label class="field">
+        <span>What do you want?</span>
+        <textarea
+          rows={3}
+          value={title}
+          placeholder="One line is enough. If something is missing, you are asked before work starts."
+          onInput={(e) => setTitle((e.target as HTMLTextAreaElement).value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && title.trim()) void create().catch(() => {});
+          }}
+        />
+      </label>
+      <div class="field-row">
+        {manual.length > 1 && (
+          <label class="field">
+            <span>Start as</span>
+            <select value={source} onChange={(e) => setSource((e.target as HTMLSelectElement).value)}>
+              {manual.map((s) => (
+                <option value={s.id}>{s.id}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label class="field">
+          <span>Repository</span>
+          <select value={repo} onChange={(e) => setRepo((e.target as HTMLSelectElement).value)}>
+            <option value="">Decide later</option>
+            {state.system.repos.map((r) => (
+              <option value={r}>{r}</option>
+            ))}
+          </select>
+        </label>
+        <label class="field">
+          <span>Autonomy</span>
+          <select value={level} onChange={(e) => setLevel((e.target as HTMLSelectElement).value)}>
+            <option value="">Default</option>
+            {(state.workflow?.levels ?? []).map((l) => (
+              <option value={l}>{l}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {level && notes[level] && <p class="muted">{level}: {notes[level]}</p>}
+      <div class="modal-f">
+        <span class="muted hint">Ctrl+Enter</span>
+        <button onClick={onClose}>Cancel</button>
+        <Act class="primary" disabled={!title.trim()} onAct={create}>
+          Create
+        </Act>
+      </div>
+    </Modal>
   );
 }
 
-/** FRAME-5: the bar over the main pane: health, counts, spend, pause and the account (the tabs are gone). */
-function TopBar({ top }: { top: Top | null }) {
-  const { me } = useSession();
+// ------------------------------------------------------------ command palette (UI-22)
+
+type Cmd = { id: string; title: string; hint?: string; group: string; run: () => void; dot?: string };
+
+function Palette({ cmds, onClose }: { cmds: Cmd[]; onClose: () => void }) {
+  const [q, setQ] = useState('');
+  const [at, setAt] = useState(0);
+  const list = useMemo(() => {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return cmds.filter((c) => words.every((w) => `${c.title} ${c.hint ?? ''} ${c.group}`.toLowerCase().includes(w))).slice(0, 40);
+  }, [q, cmds]);
+  useEffect(() => setAt(0), [q]);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => ref.current?.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }), [at]);
+  const run = (c?: Cmd) => {
+    if (!c) return;
+    onClose();
+    c.run();
+  };
   return (
-    <div class="topbar">
-      <div class="topbar-inner">
-        {top ? <HealthPill top={top} /> : null}
-        {top ? (
-          <p class="counts">
-            <Link href="/" class={top.needs ? "count-needs" : undefined}>
-              {top.needs} need{top.needs === 1 ? "s" : ""} you
-            </Link>
-            <span class="dot-sep" aria-hidden="true">
-              ·
-            </span>
-            <span>{top.working} working</span>
-            <span class="dot-sep" aria-hidden="true">
-              ·
-            </span>
-            <span>{top.queued} queued</span>
-            {top.slotsText ? (
-              <span class="slots-note" title={top.slotsText}>
-                <span class="dot-sep" aria-hidden="true">
-                  ·
-                </span>{" "}
-                {top.slotsText.split(" · ")[0]}
-              </span>
-            ) : null}
-            <Freshness />
-          </p>
-        ) : null}
-        <span class="grow" />
-        {top ? (
-          <p
-            class={`top-spend${top.overBudget ? " over" : ""}${top.budgetChip && top.budgetChip.level !== "ok" ? ` ${top.budgetChip.level}` : ""}`}
-            title="Spent against the budget"
-          >
-            {top.budgetChip ? (
-              <>
-                <span class="num">{top.budgetChip.text}</span>
-                {top.budgetChip.note ? <span class="meta"> · {top.budgetChip.note}</span> : null}
-              </>
-            ) : (
-              <>
-                <span class="num">{top.spendToday}</span>
-                <span class="meta"> today{top.budget ? ` ${top.budget}` : ""}</span>
-              </>
-            )}
-          </p>
-        ) : null}
-        {top && (!me?.auth || me.role === "admin" || me.role === "maintainer") ? (
-          <PauseButton top={top} />
-        ) : null}
-        {me?.auth && me.role === "admin" ? (
-          <Link href="/users" class="btn ghost admin-link">
-            People
-          </Link>
-        ) : null}
-        {me?.auth ? <AccountMenu me={me} /> : null}
+    <div class="scrim top" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div class="palette" role="dialog" aria-label="Search and commands">
+        <input
+          autofocus
+          ref={(el) => el?.focus()}
+          value={q}
+          placeholder="Jump to an item or run a command…"
+          onInput={(e) => setQ((e.target as HTMLInputElement).value)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') { e.preventDefault(); setAt(Math.min(list.length - 1, at + 1)); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); setAt(Math.max(0, at - 1)); }
+            else if (e.key === 'Enter') run(list[at]);
+            else if (e.key === 'Escape') onClose();
+          }}
+        />
+        <div class="palette-list" ref={ref}>
+          {list.length === 0 && <div class="muted pad">Nothing matches.</div>}
+          {list.map((c, i) => (
+            <>
+              {(i === 0 || list[i - 1].group !== c.group) && <div class="palette-g">{c.group}</div>}
+              <button class={i === at ? 'sel' : ''} onMouseEnter={() => setAt(i)} onClick={() => run(c)}>
+                {c.dot && <Dot s={c.dot} />}
+                <span class="title">{c.title}</span>
+                {c.hint && <span class="muted">{c.hint}</span>}
+              </button>
+            </>
+          ))}
+        </div>
       </div>
     </div>
   );
 }
 
-function ReposRoute({ search, readOnly }: { search: string; readOnly: boolean }) {
-  const repo = new URLSearchParams(search).get("repo");
-  const live = useLive<ReposData>(`/api/repos${repo ? `?repo=${encodeURIComponent(repo)}` : ""}`);
-  if (live.error && !live.data) return <ErrorNote text={live.error} />;
-  return live.data ? <ReposPage data={live.data} readOnly={readOnly} /> : <Skeleton />;
-}
-
-function BoardRoute() {
-  const live = useLive<BoardData>("/api/board");
-  if (live.error && !live.data) return <ErrorNote text={live.error} />;
-  return live.data ? <BoardPage data={live.data} /> : <Skeleton />;
-}
-
-function App() {
-  const session = useSession();
-  const [expired, setExpired] = useState(false);
-  useEffect(() => {
-    if (session.state === "out") setExpired(location.pathname !== "/signin");
-  }, [session.state]);
-  if (session.state === "loading") return <Skeleton />;
-  if (session.state === "out" || location.pathname === "/signin") return <SignIn expired={expired} />;
-  return <Pages />;
-}
-
-function Pages() {
-  const path = usePath();
-  const [pathname, search = ""] = path.split("?");
-  const state = useLive<Overview>("/api/state");
-  const top = state.data?.top ?? null;
-  const n = top?.needs ?? 0;
-  // UI-112: a ground stop (the owner's pause or a service pause) marks the tab.
-  const stopped = Boolean(state.data?.airspace.stop);
-  const [intentTitle, setIntentTitle] = useState<string | null>(null);
-  const intent = /^\/i\/([^/]+)\/?$/.exec(pathname!)?.[1];
-  useEffect(() => {
-    const page = intent
-      ? intentTitle
-      : pathname!.startsWith("/board")
-        ? "Board"
-        : pathname!.startsWith("/overview")
-          ? "Overview"
-          : pathname!.startsWith("/repos") || pathname!.startsWith("/queue")
-            ? "Repos"
-            : pathname!.startsWith("/activity")
-              ? "Activity"
-              : null;
-    document.title = `${stopped ? "⏸ " : ""}${n ? `(${n}) ` : ""}Towercab${page ? ` · ${page}` : ""}`;
-  }, [n, stopped, pathname, intent, intentTitle]);
-  // UI-266: the Inbox is the home page; the Overview has its own address.
-  const inboxId =
-    pathname === "/" || pathname === "/inbox" || pathname === "/inbox/"
-      ? ""
-      : /^\/inbox\/([^/]+)\/?$/.exec(pathname!)?.[1];
-  let page: JSX.Element;
-  if (intent) {
-    page = (
-      <ChatView
-        key={intent}
-        id={decodeURIComponent(intent)}
-        readOnly={(top?.readOnly ?? true) || top?.role === "viewer"}
-        onTitle={setIntentTitle}
-      />
-    );
-  } else if (pathname === "/users") page = <UsersPage />;
-  else if (pathname === "/board") page = <BoardRoute />;
-  else if (pathname === "/repos" || pathname === "/queue")
-    page = <ReposRoute search={search} readOnly={top?.readOnly ?? true} />;
-  else if (pathname === "/activity") page = <ActivityPage search={search} />;
-  else if (inboxId !== undefined)
-    page = (
-      <InboxPage
-        readOnly={top?.readOnly ?? true}
-        selected={inboxId ? decodeURIComponent(inboxId) : null}
-        search={search}
-      />
-    );
-  else if (state.error && !state.data) page = <ErrorNote text={state.error} />;
-  else
-    page = state.data ? (
-      <>
-        <OverviewPage data={state.data} />
-        <section class="page overview-more" aria-label="More">
-          <p class="overview-links">
-            <Link href="/activity">Activity</Link> · <Link href="/board">Board on its own page</Link>
-          </p>
-          <details class="overview-board">
-            <summary>Board</summary>
-            <BoardRoute />
-          </details>
-        </section>
-      </>
-    ) : (
-      <Skeleton />
-    );
+function Help({ onClose }: { onClose: () => void }) {
+  const keys: [string, string][] = [
+    ['Ctrl K', 'Search items and commands'],
+    ['Ctrl Shift Y', 'Next item that needs you'],
+    ['Ctrl Shift ↑ ↓', 'Previous or next item'],
+    ['Ctrl Shift H', 'Today'],
+    ['Alt 1 … 4', 'Overview, Changes, Agents, History'],
+    ['Ctrl Enter', 'Send a reply'],
+    ['N', 'New item (when not typing)'],
+    ['?', 'This list (when not typing)'],
+  ];
   return (
-    <>
-      <a class="skip" href="#main">
-        Skip to content
-      </a>
-      <Frame top={top} path={pathname!} bar={<TopBar top={top} />}>
-        {top?.banner ? (
-          <div class="banner" role="status">
-            <Alert size={16} />
-            {top.banner}
-          </div>
-        ) : null}
-        {state.error && state.data ? <div class="banner banner-err">{state.error}</div> : null}
-        {page}
-      </Frame>
-      <Shortcuts />
-      <Palette top={top} />
-      <NewIntentHost top={top} />
-    </>
+    <Modal title="Keyboard" onClose={onClose}>
+      <table class="keys">
+        {keys.map(([k, t]) => (
+          <tr>
+            <td><Kbd k={k} /></td>
+            <td>{t}</td>
+          </tr>
+        ))}
+      </table>
+      <p class="muted">Shortcuts with Ctrl+Shift and Alt also work while you type in a terminal.</p>
+    </Modal>
   );
 }
 
-const root = document.getElementById("app");
-if (root) render(<App />, root);
+// ------------------------------------------------------------ app
+
+function App() {
+  const [state, setState] = useState<State | null>(null);
+  const [route, setRoute] = useState(parseHash());
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [missing, setMissing] = useState('');
+  const [width, setWidth] = useState(Number(localStorage.getItem('tcb.rail') ?? 320));
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ done: true });
+  const [showOlder, setShowOlder] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const [up, setUp] = useState(true);
+  const [dialog, setDialog] = useState<'new' | 'palette' | 'help' | null>(null);
+  const [theme, setTheme] = useState(localStorage.getItem('tcb.theme') ?? 'auto');
+  const [filter, setFilter] = useState('');
+  const [railOpen, setRailOpen] = useState(false);
+  // when you last looked at each item and at the home page, kept in this browser (UI-21)
+  const [seen, setSeen] = useState(readSeen);
+  const since = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('tcb.theme', theme);
+  }, [theme]);
+
+  const load = useCallback(async () => {
+    const s = await api<State>('GET', '/api/state').catch(() => null);
+    if (s) setState(s);
+    const r = parseHash();
+    if (r.item) {
+      try {
+        setDetail(await api<Detail>('GET', `/api/items/${r.item}`));
+        setMissing('');
+      } catch (e) {
+        setDetail(null);
+        setMissing((e as Error).message);
+      }
+    } else setDetail(null);
+  }, []);
+
+  useEffect(() => {
+    connect();
+    const onMsg = (m: Msg) => {
+      if (m.t === 'changed') void load();
+      if (m.t === 'conn') setUp(conn.up);
+    };
+    listeners.add(onMsg);
+    const onHash = () => {
+      setRoute(parseHash());
+      void load();
+    };
+    const onNew = () => setDialog('new');
+    addEventListener('hashchange', onHash);
+    addEventListener('tcb:new', onNew);
+    const tick = setInterval(() => setNow(Date.now()), 15000);
+    void load();
+    return () => {
+      listeners.delete(onMsg);
+      removeEventListener('hashchange', onHash);
+      removeEventListener('tcb:new', onNew);
+      clearInterval(tick);
+    };
+  }, [load]);
+
+  // remember when you looked: the view shows what is new against the visit before this one
+  const viewKey = route.item ?? '@home';
+  if (since.current.key !== viewKey) since.current = { key: viewKey, ts: seen[viewKey] ?? 0 };
+  useEffect(() => {
+    const mark = () => {
+      const next = { ...readSeen(), [viewKey]: Date.now() };
+      localStorage.setItem(SEEN, JSON.stringify(next));
+      setSeen(next);
+    };
+    const t = setTimeout(mark, 1500);
+    return () => {
+      clearTimeout(t);
+      mark();
+    };
+  }, [viewKey]);
+
+  useEffect(() => {
+    document.title = state?.your_move ? `(${state.your_move}) Towercab` : 'Towercab';
+  }, [state?.your_move]);
+
+  // a system notification when an item newly needs you (UI-10)
+  const known = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const ym = state?.sections.find((s) => s.id === 'your_move')?.items ?? [];
+    const keys = new Set(ym.map((r) => r.key));
+    const prev = known.current;
+    known.current = keys;
+    if (!prev || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    for (const r of ym) {
+      if (prev.has(r.key)) continue;
+      const n = new Notification(`${r.title}`, { body: `Needs you: ${r.reason}`, tag: r.key });
+      n.onclick = () => {
+        focus();
+        go(`/${r.key}`);
+      };
+    }
+  }, [state]);
+
+  const match = useCallback((r: Row) => !filter.trim() || `${r.title} ${r.key} ${r.ext_key ?? ''} ${r.repo ?? ''} ${r.stage_title ?? ''}`.toLowerCase().includes(filter.trim().toLowerCase()), [filter]);
+  const shown = useCallback((s: State['sections'][number]) => (showOlder || filter ? s.items : s.items.filter((r) => !r.old)).filter(match), [showOlder, filter, match]);
+  const rows = useMemo(() => (state?.sections ?? []).flatMap((s) => (collapsed[s.id] && !filter ? [] : shown(s))), [state, collapsed, shown, filter]);
+  const yourMove = state?.sections.find((s) => s.id === 'your_move')?.items ?? [];
+  const nextNeed = useCallback(() => {
+    const at = yourMove.findIndex((x) => x.key === route.item);
+    const next = yourMove[at + 1] ?? yourMove[0];
+    go(next && next.key !== route.item ? `/${next.key}` : '/');
+  }, [yourMove, route.item]);
+
+  // shortcuts (UI-6): Ctrl+Shift and Alt ones also work inside a terminal
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable || !!el.closest('.term'));
+      const k = e.key.toLowerCase();
+      let handled = true;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k === 'k') setDialog(dialog === 'palette' ? null : 'palette');
+      else if (e.ctrlKey && e.shiftKey && k === 'y') nextNeed();
+      else if (e.ctrlKey && e.shiftKey && k === 'h') go('/');
+      else if (e.ctrlKey && e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        const idx = rows.findIndex((r) => r.key === route.item);
+        const next = rows[e.key === 'ArrowDown' ? idx + 1 : Math.max(0, idx - 1)];
+        if (next) go(`/${next.key}`);
+      } else if (e.altKey && /^Digit[1-4]$/.test(e.code) && route.item) go(`/${route.item}/${ITEM_TABS[Number(e.code.slice(5)) - 1].id}`);
+      else if (!typing && !dialog && !e.ctrlKey && !e.metaKey && !e.altKey && k === 'n') setDialog('new');
+      else if (!typing && !dialog && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '?') setDialog('help');
+      else handled = false;
+      if (handled) e.preventDefault();
+    };
+    addEventListener('keydown', onKey, true);
+    return () => removeEventListener('keydown', onKey, true);
+  }, [rows, route, dialog, nextNeed]);
+
+  const startResize = (e: MouseEvent) => {
+    const x0 = e.clientX;
+    const w0 = width;
+    let w = w0;
+    const move = (m: MouseEvent) => {
+      w = Math.max(240, Math.min(innerWidth * 0.5, w0 + m.clientX - x0));
+      setWidth(w);
+    };
+    const upFn = () => {
+      removeEventListener('mousemove', move);
+      removeEventListener('mouseup', upFn);
+      localStorage.setItem('tcb.rail', String(w));
+    };
+    addEventListener('mousemove', move);
+    addEventListener('mouseup', upFn);
+  };
+
+  const cmds = useMemo<Cmd[]>(() => {
+    const out: Cmd[] = [
+      { id: 'home', group: 'Go to', title: 'Today', hint: 'what needs you, what is moving', run: () => go('/') },
+      { id: 'next', group: 'Go to', title: 'Next item that needs you', hint: 'Ctrl Shift Y', run: nextNeed },
+      { id: 'new', group: 'Do', title: 'New item', hint: 'N', run: () => setDialog('new') },
+      { id: 'theme', group: 'Do', title: `Switch to the ${theme === 'light' ? 'dark' : 'light'} theme`, run: () => setTheme(theme === 'light' ? 'dark' : 'light') },
+      { id: 'notify', group: 'Do', title: 'Turn on desktop notifications', hint: typeof Notification !== 'undefined' ? Notification.permission : 'not available', run: () => void Notification?.requestPermission() },
+      { id: 'keys', group: 'Do', title: 'Show keyboard shortcuts', hint: '?', run: () => setDialog('help') },
+    ];
+    if (detail && !['done', 'dropped', 'cancelled'].includes(detail.status)) {
+      const op = (action: string, title: string) => out.push({ id: `op-${action}`, group: `This item (${detail.key ?? detail.id})`, title, run: () => dispatchEvent(new CustomEvent('tcb:op', { detail: action })) });
+      if (detail.status === 'blocked') op('resume', 'Try again');
+      op('rerun', 'Run a step again');
+      op('set_autonomy', 'Change how much it does alone');
+      op('note', 'Add a note');
+      op('cancel', 'Cancel this item');
+    }
+    for (const s of state?.sections ?? [])
+      for (const r of s.items) out.push({ id: r.key, group: s.title, title: r.title, hint: `${r.ext_key ?? r.key} · ${r.stage_title ?? r.status}`, dot: sectionDot(r.section, r.status), run: () => go(`/${r.key}`) });
+    return out;
+  }, [state, detail, theme, nextNeed]);
+
+  const canNotify = typeof Notification !== 'undefined' && Notification.permission === 'default';
+  return (
+    <div class="shell">
+      <button class="rail-toggle" onClick={() => setRailOpen(!railOpen)} aria-label="Show or hide the list of items" aria-expanded={railOpen}>
+        ☰{(state?.your_move ?? 0) > 0 && <span class="count you">{state?.your_move}</span>}
+      </button>
+      <aside class={`rail ${railOpen ? 'open' : ''}`} style={{ width: `${width}px` }} onClick={(e) => (e.target as HTMLElement).closest('a') && setRailOpen(false)}>
+        <div class="brand">
+          <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
+            <rect width="32" height="32" rx="9" fill="#4338ca" />
+            <path d="M11 25h10M13.5 25l1-9h3l1 9" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+            <rect x="11.5" y="11" width="9" height="5" rx="1.5" fill="#fff" />
+            <path d="M9 8.5a9 9 0 0 1 14 0" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" opacity=".7" />
+          </svg>
+          <span class="brand-n">Towercab</span>
+          <span class="spacer" />
+          <button class="ghost icon" onClick={() => setDialog('help')} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
+            ?
+          </button>
+          <button class="ghost icon" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} title="Switch between light and dark" aria-label="Switch theme">
+            {theme === 'light' ? '☾' : '☀'}
+          </button>
+        </div>
+        <button class="search" onClick={() => setDialog('palette')}>
+          <span>Search or run a command</span>
+          <Kbd k="Ctrl K" />
+        </button>
+        <a class={`nav ${!route.item ? 'sel' : ''}`} href="#/">
+          <span>Today</span>
+          <span class="spacer" />
+          {(state?.your_move ?? 0) > 0 && <span class="count you" title="Need you">{state?.your_move}</span>}
+          {(state?.running.length ?? 0) > 0 && <span class="count" title="In progress">{state?.running.length}</span>}
+        </a>
+        {state?.invalid && (
+          <div class="banner bad" role="alert">
+            <b>Your flow file has an error.</b> The last good version keeps running. Fix it, then run <code>tcb reload</code>.
+            <pre>{state.invalid.slice(0, 4).join('\n')}</pre>
+          </div>
+        )}
+        {state?.stale && <div class="banner">{state.stale}</div>}
+        {!up && <div class="banner bad" role="alert">Lost the connection to tcb. Trying again… If it stays, run <code>tcb start</code>.</div>}
+        <div class="rail-filter">
+          <input value={filter} placeholder="Filter items" aria-label="Filter items" onInput={(e) => setFilter((e.target as HTMLInputElement).value)} />
+        </div>
+        <div class="queue">
+          {state?.sections.map((s) => {
+            const older = s.items.filter((r) => r.old).length;
+            const list = shown(s);
+            const closed = collapsed[s.id] && !filter;
+            if (filter && !list.length) return null;
+            return (
+              <section>
+                <button class="queue-h" onClick={() => setCollapsed({ ...collapsed, [s.id]: !collapsed[s.id] })} aria-expanded={!closed}>
+                  <span class="caret">{closed ? '▸' : '▾'}</span>
+                  <span>{s.title}</span>
+                  <span class={`count ${s.id === 'your_move' && list.length ? 'you' : ''}`}>{list.length}</span>
+                </button>
+                {!closed && list.length === 0 && <div class="queue-empty">{s.id === 'your_move' ? 'Nothing waits for you' : 'None'}</div>}
+                {!closed && list.map((r) => <RailRow r={r} sel={route.item === r.key} now={now} unread={r.section !== 'done' && route.item !== r.key && r.updated_at > (seen[r.key] ?? r.created_at)} />)}
+                {!closed && !filter && older > 0 && (
+                  <button class="link older" onClick={() => setShowOlder(!showOlder)}>
+                    {showOlder ? 'Hide older' : `Show ${older} older`}
+                  </button>
+                )}
+              </section>
+            );
+          })}
+        </div>
+        {canNotify && (
+          <button class="link notify" onClick={() => void Notification.requestPermission().then(() => setNow(Date.now()))}>
+            Notify me when something needs me
+          </button>
+        )}
+        <button class="primary new" onClick={() => setDialog('new')}>
+          New item <Kbd k="N" />
+        </button>
+      </aside>
+      <div class="resizer" onMouseDown={startResize} />
+      <main>
+        {route.item ? (
+          detail ? (
+            <>
+              {(() => {
+                // UI-26: after you have dealt with this one, the next thing that needs you is one step away
+                const others = yourMove.filter((r) => r.key !== route.item);
+                if (!others.length || detail.attention) return null;
+                return (
+                  <a class="next-up" href={`#/${others[0].key}`}>
+                    <span class="count you">{others.length}</span>
+                    <span>
+                      {others.length === 1 ? 'One other item needs you' : `${others.length} other items need you`}. Next: <b>{others[0].title}</b>
+                    </span>
+                    <span class="spacer" />
+                    <Kbd k="Ctrl Shift Y" />
+                  </a>
+                );
+              })()}
+              <ItemView d={detail} state={state} tab={route.tab ?? 'overview'} session={route.session} now={now} since={since.current.ts} reload={() => void load()} />
+            </>
+          ) : (
+            <div class="page">{missing ? <div class="empty"><div class="empty-t">Can't open {route.item}</div><div class="empty-s">{missing}</div><a class="btn" href="#/">Back to Today</a></div> : <div class="muted">Loading…</div>}</div>
+          )
+        ) : state ? (
+          <Home state={state} now={now} reload={() => void load()} seenAt={since.current.ts} />
+        ) : (
+          <div class="page"><div class="muted">{up ? 'Loading…' : 'Waiting for tcb…'}</div></div>
+        )}
+      </main>
+      {dialog === 'new' && state && <NewItem state={state} onClose={() => setDialog(null)} />}
+      {dialog === 'palette' && <Palette cmds={cmds} onClose={() => setDialog(null)} />}
+      {dialog === 'help' && <Help onClose={() => setDialog(null)} />}
+      <Toasts />
+    </div>
+  );
+}
+
+render(<App />, document.getElementById('app') as HTMLElement);

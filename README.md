@@ -5,18 +5,9 @@
 <h1 align="center">Towercab</h1>
 
 <p align="center">
-  <strong>From intent to production.</strong><br>
-  Spec, plan, code, deploy, live test and rollback, orchestrated around Claude Code on your own
-  machine.<br>
-  <sub>Inspired by Anthropic's AI-Native SDLC Playbook. Not affiliated with or endorsed by Anthropic.</sub>
-</p>
-
-<p align="center">
-  <a href="https://github.com/MajidBabaeifar/towercab/actions/workflows/ci.yml"><img src="https://github.com/MajidBabaeifar/towercab/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4338ca" alt="License: AGPL-3.0-only"></a>
-  <img src="https://img.shields.io/badge/node-%E2%89%A5%2022.18-4338ca" alt="Node.js 22.18 or newer">
-  <img src="https://img.shields.io/badge/TypeScript-no%20build%20step-4338ca" alt="TypeScript, no build step">
-  <img src="https://img.shields.io/badge/status-early-f59e0b" alt="Status: early">
+  <strong>Run a team of coding agents from one page.</strong><br>
+  You describe the work. Agents build, review and ship it through the flow you wrote, and come to
+  you only for the decisions that are yours.
 </p>
 
 <p align="center">
@@ -28,175 +19,171 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.png">
-  <img src="docs/assets/overview-light.png" alt="The Towercab overview: four things need the owner, an airspace strip shows each intent moving from gate through spec, plan and code to landed, and a code review card has a Merge PR button.">
+  <img src="docs/assets/overview-light.png" alt="Towercab's Today page: three things need you, each as a card you can answer in place. A question from an agent with three options to pick from, a blocked item with a Try again button, and an approval. The rail on the left lists every item by who has to act.">
 </picture>
 
 ## What it is
 
-Towercab is an orchestrator for Claude Code that runs on your own machine. You describe a change as
-an *intent*: a short Markdown file saying what the problem is, what outcome you want, and how urgent
-and important it is. Towercab picks the most important one, has Claude Code turn it into a spec, a
-plan and the code, checks the result in code (sandboxed checks, a red→green test proof, CI and a
-review), and opens pull requests you review on GitHub. After the merge it follows the change to
-production: it waits until your platform has deployed it, runs end-to-end tests against the live app,
-and when they fail, rolls back to the last good version and fixes forward. How much it does without
-you depends on the autonomy level you give each intent.
+Towercab runs AI coding agents on your own machine and keeps you in charge of them. You write a
+*flow* in one YAML file: the stages a piece of work goes through, which agents, scripts and people
+do each step, and where it waits for you. Towercab runs every item through it, each in its own git
+worktree, and brings you one page that answers three questions: what needs me, what is moving, and
+what happened while I was away.
 
-It is inspired by Anthropic's AI-Native SDLC Playbook and follows its structure.
-Towercab is not affiliated with or endorsed by Anthropic.
+It is built for one person running many agents. You do not read terminals to stay in control. An
+agent's question arrives as a card with its options; an approval shows what was done, what the
+reviewer said and the changes; you answer where you are asked. The terminals are still there, one
+click away, and you can type into any of them.
 
-The website is [towercab.com](https://towercab.com).
+The command is `tcb`. The website is [towercab.com](https://towercab.com).
 
 ## How it works
 
-Every intent becomes three pull requests, and merging each one is your approval
-([specs/pipeline.md](specs/pipeline.md)). In a repo that opts in, the merge is followed to production
-([specs/ship.md](specs/ship.md)):
-
 ```mermaid
 flowchart LR
-  I["Intent<br/>a short Markdown file"] --> S["Spec PR<br/>in the target repo"]
-  S -- "you merge" --> P["Plan PR<br/>in the intents repo"]
-  P -- "you merge" --> C["Code PR<br/>in the target repo"]
-  C -- "you merge, or Towercab at a4+" --> D["Deploy<br/>by your platform"]
-  D --> E["Live e2e tests<br/>against the app"]
-  E -- "green" --> L(["Live"])
-  E -- "red" --> R["Rollback<br/>to the last good version"]
-  R --> F["Fix PR<br/>through the same gates"]
-  F --> D
+  I["An item<br/>one line, or a ticket"] --> Q["Details<br/>a short form, only if needed"]
+  Q --> B["Build<br/>an agent in its own worktree"]
+  B --> R["Review<br/>another agent, read-only"]
+  R -- "fail" --> B
+  R -- "pass" --> G{"Your approval<br/>by autonomy level"}
+  G -- "rework" --> B
+  G -- "approve" --> M(["Pull request, checks, merge"])
 ```
 
-1. **Spec PR** in the target repo: the requirements the change adds or alters, in plain sentences.
-2. **Plan PR** in your intents repo: the approach and why, the steps, the risks, and a checklist of
-   the access the worker expects to need (network domains, protected files). Untick what you refuse.
-3. **Code PR** in the target repo: written test-first, checked locally and in CI, reviewed by a
-   separate Claude session, with a description that says what it does, why, and what to check.
-
-4. **Ship**, for a repo with a `live` block in its `TOWERCAB.md`: Towercab waits until your platform
-   says the merge commit is live, then runs the repo's end-to-end suites against the live URL. Every
-   change has to bring e2e tests for what it adds. When a suite fails twice, Towercab asks the
-   platform for the last good version, runs the smoke suites against it, and has the worker fix the
-   cause in a new PR that ships the same way. Two failed fixes and it reverts the change and hands the
-   intent back to you. Your platform does the deploys; Towercab only asks it to deploy the last good
-   version or a revert, as the [deploy contract](docs/deploy-contract.md) describes. Without a `live`
-   block, merged means done.
-
-You steer with ordinary GitHub actions. Merge to approve, close to drop, comment or request changes
-to send it back with your notes, and reply to a question to answer it. `/retry` starts over. A local
-web page shows what needs you, what is stuck, what is moving and what it costs
-([specs/ui.md](specs/ui.md)), and Telegram tells you when something waits on you. A webhook (Slack, Mattermost, Teams) can get the same messages, by default with only a count and a link, no titles ([specs/loop.md](specs/loop.md), LOOP-146..149). With `[shadow] enabled` you can also talk to Towercab there: ask what is going on, think something through and have it act within limits you set ([specs/shadow.md](specs/shadow.md)).
+1. **You describe the work.** One line is enough: type it in the app, run `tcb create`, or let a
+   plugin bring in tickets from your tracker. If the flow needs something the item lacks, such as
+   which repository or what done means, you fill in a short form before work starts.
+2. **Agents work through your flow.** Each step is an agent, a script or a person. The example flow
+   builds, has a second agent review, opens a pull request and follows its checks. An agent that
+   needs you asks once, with the options and a recommendation, and keeps working on the rest.
+3. **You answer where you are asked.** The Today page shows every question and approval as a card:
+   buttons for a decision, a reply field for a question. An approval shows what was done, the
+   review's verdict and the changes. Your answer goes straight to the agent that asked.
+4. **You stay oriented.** Every item shows where it stands, what happened since you last looked,
+   its history in plain sentences, how long its agents worked and how many tokens they wrote. One
+   key takes you to the next item that needs you.
 
 <table>
   <tr>
-    <td width="50%" valign="top">
+    <td width="50%">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/intent-dark.png">
-        <img src="docs/assets/intent-light.png" alt="An intent waiting for plan review: its spec PR is merged, its plan PR is open, and the card lists the network domains and files the worker may reach before you merge.">
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/item-dark.png">
+        <img src="docs/assets/item-light.png" alt="An item waiting for approval: its stages with Build, Review and Checks done, and a card asking to approve the merge that shows what was done, the review's verdict, the pull request and Approve and Rework buttons.">
       </picture>
-      <p><strong>Review a plan.</strong> Each intent's page shows its three PRs and what the worker
-      wants to reach beyond the repo, so you know what you approve when you merge.</p>
     </td>
-    <td width="50%" valign="top">
+    <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/assets/question-dark.png">
-        <img src="docs/assets/question-light.png" alt="Towercab asks what the CSV totals row should do with several currencies, offers three options and recommends one totals row per currency.">
+        <img src="docs/assets/question-light.png" alt="An agent's question on its item: three numbered options offered as quick replies, a reply field, and a link to the agent's terminal.">
       </picture>
-      <p><strong>Answer a question.</strong> When the worker is unsure, it asks with options and a
-      recommendation, and goes on as soon as you reply here or on GitHub.</p>
     </td>
   </tr>
 </table>
 
-## Requirements
+The words Towercab uses:
 
-- Linux with systemd (`towercab up` installs a user service)
-- Node.js 22.18 or newer
-- `bwrap` (bubblewrap), the sandbox for checks and Claude Code runs
-- `git`, and `gh` 2.46 or newer, logged in as you
-- the Claude Code CLI (`claude`), logged in
-- a GitHub App for Towercab, made from [ops/github-app.json](ops/github-app.json)
-
-## Quickstart
-
-1. Clone and install:
-
-   ```bash
-   git clone https://github.com/MajidBabaeifar/towercab.git && cd towercab && npm ci && npm run build:ui
-   ```
-
-2. Register the GitHub App from `ops/github-app.json`, install it on your intents repo and every
-   repo Towercab should work in, and save its private key as `~/.config/towercab/app.pem` (mode 600).
-3. Copy [config.example.toml](config.example.toml) to `~/.config/towercab/config.toml` and replace its
-   placeholders (it lists every setting with a comment). The smallest working file is:
-
-   ```toml
-   [intents]
-   remote = "https://github.com/<you>/intents.git"
-
-   [github]
-   app_id = 123456
-   me = "<your login>"
-   ```
-
-4. Check the setup with `bin/towercab doctor`, add a repo with `bin/towercab repo add <you>/web` (it
-   checks the App can reach it, takes its default branch and clones it), then start the service with
-   `bin/towercab up` and open the page with `bin/towercab ui`. More repos can be added later from the
-   page or with `repo add`, without a restart.
-5. Add an intent with the page's "New intent" form, with `bin/towercab add "web: Log in with a magic link" u3 i4`
-   (at a terminal both first check for intents that overlap yours), or with the `/intent` Claude Code skill
-   (`./install.sh` links it).
-6. Optional, for plans that need a secret in a SOPS file ([specs/ship.md](specs/ship.md), SHIP-33..36):
-   install `sops` (a version with `set --value-stdin`) and make the age key readable by the Towercab
-   service only (`SOPS_AGE_KEY_FILE` in its environment). Towercab never passes it to a worker.
+| Term | Meaning |
+|---|---|
+| Item | One piece of work (`WI-<n>`): active, blocked, done, dropped or cancelled. |
+| Flow | Your `workflow.yaml`: sources, actors, routes, stages, autonomy levels. |
+| Stage | Runs its steps in order, then its gate, then follows an edge chosen by the outcome. |
+| Step | An agent, a script, a person, several in parallel, or a wait that polls. |
+| Gate | What must hold after the steps: a check, a verdict, your approval. |
+| Autonomy level | Defined in the flow: a description and which approvals it passes on its own. |
+| Coordinator | An agent that knows one item. It runs only when you start it, to talk an item through or act on your word. |
 
 ## Safety
 
-Towercab's work arrives as pull requests, and code decides whether they may merge: at a1–a3 you merge
-every change yourself, and at a4–a5 Towercab merges only what passes every check and its risk rules allow.
-Each run is sandboxed and can't touch your keys, other repos or protected files.
+Towercab runs on your machine and listens only on 127.0.0.1. By default an agent cannot push, use
+the network or see your secrets: it works in its own worktree and its result reaches you as a
+change to approve. Your flow file opens each of these per agent, and your autonomy levels decide
+which approvals wait for you. Permission prompts are only ever answered by you.
 
-| Layer | What it does |
-| --- | --- |
-| **Sandbox** | Every check and every Claude Code run is sandboxed: no access to your keys, tokens or other repos, and a worker reaches only the network domains it is granted. |
-| **Guard** | A hook stops the worker from writing protected files (CI, `CLAUDE.md`, `AGENTS.md`, `REVIEW.md`, `TOWERCAB.md`, and paths you list) unless its plan grants them, and from editing tests it already pushed during repairs. |
-| **Gates** | Code, not a model, decides whether a PR may merge: green CI, an approving review, a test that fails without the change, and a risk level with a floor set in code. |
-| **Ship** | In a repo that opts in, a change counts as done only once its e2e tests pass against the live app. A failure rolls back to the last good version and checks it with smoke tests; a rollback that fails freezes the repo until you look. |
-| **Autonomy** | At a1–a3 you merge everything. At a4 Towercab merges the plan and the code itself when every check passes, the build stayed within the plan, and an independent risk check rates the change low. At a5 (only for intents you wrote; an intent without a level counts as a5) medium risk goes ahead too, and only high risk waits for you ([specs/autonomy.md](specs/autonomy.md)). |
+| | Default | Opened by |
+|---|---|---|
+| Pushing | Blocked for every session by git config and a hook | `push: true` on an actor |
+| Network and remote tools (`gh`, `curl`, `ssh`, …) | Denied | `network: true` on an actor |
+| Secrets in the environment | Filtered out | `secrets: true`, or named with `keep_env` |
+| Commands | Read-only ones run; the rest follow the item's command mode | `commands` and `security.agent_allowed_commands` in the flow |
+| Edits | Per actor: read-only, edits, or runs on its own with Claude's safety check | `permissions` on an actor |
+| Acting for you | An agent quotes your recent words, or its action becomes a proposal you confirm | — |
+
+The full rules are in [specs/safety.md](specs/safety.md).
 
 ## Status
 
-Early, and built for one person: it runs on one machine, for one owner, and is used daily by its
-author. Version 1 (Rust) is on branch `rust`.
+Early. It works day to day for its author on Linux; expect rough edges and breaking changes.
+Towercab is free. Agents run through your own Claude Code, so their usage counts against your own
+subscription or API key; Towercab shows the time and tokens each item used, not money.
+Version 4 replaced the earlier pipeline (spec, plan and code pull requests with live deploy checks);
+that code is on the [`v3`](https://github.com/MajidBabaeifar/towercab/tree/v3) branch.
 
-Cost: Towercab itself is free; the Claude Code runs it starts use your own Claude subscription or API
-key, and the web page shows what each intent cost.
+## Requirements
+
+- Linux (macOS should work but is untested), Node.js 24 or newer, git.
+- [Claude Code](https://claude.com/claude-code) signed in (`claude`), for real agents. The demo
+  needs none: it runs with mock agents.
+- The GitHub CLI signed in (`gh auth login`), when your flow works on GitHub repositories.
+
+## Quickstart
+
+```sh
+git clone https://github.com/MajidBabaeifar/towercab && cd towercab
+npm ci && npm run build
+npm link
+```
+
+`npm link` puts the `tcb` command on your PATH. Then see the demo flow run with mock agents, which
+call no model:
+
+```sh
+node examples/delivery/tools/make-demo-repo.mjs
+tcb --home examples/delivery app --adapter-override '*=mock' --time-scale 20
+tcb --home examples/delivery load tracker
+```
+
+`app` opens the page in its own window; use `start` instead to run without one, and it prints the
+address to open in a browser. `tcb doctor` says whether the machine is ready and what to do about
+anything missing.
+
+For your own work, put a `workflow.yaml` in a folder of its own (start from
+[`examples/delivery/workflow.yaml`](examples/delivery/workflow.yaml)), point `tcb --home` or
+`TCB_HOME` at it, and run `tcb validate`.
+
+## Headless, and from a Claude session
+
+Everything the page does is a command: `tcb items`, `tcb show WI-3`, `tcb answer WI-3 "text"`,
+`tcb approve WI-3`, `tcb interview WI-3 repo=shop`, `tcb screen WI-3` (what an agent's terminal
+shows), `tcb wait --for your_move`. `tcb skill install` writes `tcb guide` as a Claude Code skill,
+so a plain Claude session on the machine can drive Towercab when you ask it to.
+
+## Towercab and your flow
+
+Towercab is the engine. You bring the work: your flow file, the prompts and scripts your steps run,
+and plugins that bring in tickets from your tracker. Towercab ships no tracker and no house flow;
+[`examples/delivery/`](examples/delivery) is a demo to learn from, and your own flow belongs in
+your own repository. [`specs/README.md`](specs/README.md) says how to tell which side a change
+belongs to.
 
 ## Docs
 
-| Spec | What it covers |
-| --- | --- |
-| [specs/README.md](specs/README.md) | How the specs work |
-| [specs/intents.md](specs/intents.md) | Intent files and the intents repo |
-| [specs/priority.md](specs/priority.md) | Scores and order |
-| [specs/autonomy.md](specs/autonomy.md) | Gates and access |
-| [specs/loop.md](specs/loop.md) | The program |
-| [specs/pipeline.md](specs/pipeline.md) | From intent to merged PR |
-| [specs/ship.md](specs/ship.md) | After the merge: deploy, e2e, rollback |
-| [specs/repo.md](specs/repo.md) | What Towercab reads from a target repo |
-| [specs/ui.md](specs/ui.md) | The local web page |
-| [specs/metrics.md](specs/metrics.md) | Cost and time |
-| [specs/public.md](specs/public.md) | What this repo shows |
-| [specs/gitlab.md](specs/gitlab.md) | Projects hosted on GitLab |
-| [specs/jira.md](specs/jira.md) | Tickets from Jira as intents, linked back |
-| [specs/shadow.md](specs/shadow.md) | The owner's shadow assistant on Telegram |
-| [specs/telegram.md](specs/telegram.md) | Buttons, replies and commands in Telegram |
-| [specs/users.md](specs/users.md) | Several people with roles |
-| [specs/observer.md](specs/observer.md) | An agent that watches how Towercab runs and proposes improvements |
-| [specs/frame.md](specs/frame.md) | The page's frame: intents in a sidebar |
-| [specs/chat.md](specs/chat.md) | Each intent as a chat you can write into |
-| [specs/fast.md](specs/fast.md) | The fast lane for urgent intents |
+- [`specs/`](specs/README.md): what Towercab does, requirement by requirement. The specs are the
+  source of truth; the code follows them.
+- [`specs/ui.md`](specs/ui.md) the page, [`specs/workflow.md`](specs/workflow.md) the flow file,
+  [`specs/engine.md`](specs/engine.md) how items move, [`specs/agents.md`](specs/agents.md) agents
+  and the coordinator, [`specs/cli.md`](specs/cli.md) the command.
 
-Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md); everyone taking part follows the
-[code of conduct](CODE_OF_CONDUCT.md).
+## Development
 
-<p align="center"><sub>Copyright (c) 2026 The Towercab authors · <a href="LICENSE">AGPL-3.0-only</a> · <a href="SECURITY.md">Report a vulnerability</a></sub></p>
+```sh
+npm run typecheck
+npm test          # unit and integration tests
+npm run test:e2e  # the delivery example driven to its end with mock agents
+```
+
+- `src/config/` reads and validates the flow file. `src/engine/` is the engine, the operator
+  actions and the agents' tools. `src/server/` is the local HTTP and WebSocket API. `src/cli/` is
+  the `tcb` command. `ui/` is the page (Preact). `desktop/` is the window of `tcb app`.
+
+Inspired by Anthropic's AI-Native SDLC Playbook. Towercab is not affiliated with or endorsed by
+Anthropic.

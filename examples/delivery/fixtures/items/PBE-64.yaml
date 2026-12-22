@@ -1,0 +1,8 @@
+# demo fixture
+ref: "PBE-64"
+key: "PBE-64"
+title: "document the orders API"
+description: "Write API docs for orders."
+labels: ["ai-a3", "type-docs"]
+state: "Ready to Start"
+ai_compliant: true

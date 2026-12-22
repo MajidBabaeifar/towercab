@@ -1,0 +1,10 @@
+# demo fixture
+ref: "PBE-69"
+key: "PBE-69"
+title: "discount codes"
+description: "Support discount codes."
+labels: ["ai-a3"]
+state: "Ready to Start"
+ai_compliant: true
+mock_mr: ["comments", "pass"]
+mr_comments: "Please rename applyCode to redeem."

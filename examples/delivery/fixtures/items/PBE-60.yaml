@@ -1,0 +1,8 @@
+# demo fixture
+ref: "PBE-60"
+key: "PBE-60"
+title: "orders paging"
+description: "Add paging to the orders list endpoint."
+labels: ["ai-a3"]
+state: "Ready to Start"
+ai_compliant: true

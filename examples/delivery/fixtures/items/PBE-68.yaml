@@ -1,0 +1,9 @@
+# demo fixture
+ref: "PBE-68"
+key: "PBE-68"
+title: "inventory sync"
+description: "Sync inventory nightly."
+labels: ["ai-a3"]
+state: "Ready to Start"
+ai_compliant: true
+mock_pipeline: ["red", "pass"]

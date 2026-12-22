@@ -1,0 +1,8 @@
+# demo fixture
+ref: "PBE-82"
+key: "PBE-82"
+title: "legal pages"
+description: "Already being worked on."
+labels: ["ai-a3"]
+state: "In Progress"
+ai_compliant: true

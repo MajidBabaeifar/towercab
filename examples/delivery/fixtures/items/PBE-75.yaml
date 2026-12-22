@@ -1,0 +1,8 @@
+# demo fixture
+ref: "PBE-75"
+key: "PBE-75"
+title: "slow product page"
+description: "The product page takes 3 s to load."
+labels: ["ai-a1"]
+state: "Ready to Start"
+ai_compliant: true

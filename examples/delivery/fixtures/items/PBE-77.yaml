@@ -1,0 +1,9 @@
+# demo fixture
+ref: "PBE-77"
+key: "PBE-77"
+title: "gift cards"
+description: "Sell gift cards."
+labels: ["ai-a4"]
+state: "Ready to Start"
+ai_compliant: true
+mock: {"review": [{"outputs": {"verdict": {"verdict": "fail", "notes": "edge case: zero balance"}}}, {}]}

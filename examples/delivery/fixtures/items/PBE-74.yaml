@@ -1,0 +1,8 @@
+# demo fixture
+ref: "PBE-74"
+key: "PBE-74"
+title: "order notes field"
+description: "Let staff add notes to orders."
+labels: ["ai-a2"]
+state: "Ready to Start"
+ai_compliant: true

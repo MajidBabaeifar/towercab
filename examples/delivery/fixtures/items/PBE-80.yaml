@@ -1,0 +1,8 @@
+# demo fixture
+ref: "PBE-80"
+key: "PBE-80"
+title: "rewrite billing"
+description: "Touches payment data; not AI-compliant."
+labels: ["ai-a1"]
+state: "Ready to Start"
+ai_compliant: false

@@ -1,0 +1,9 @@
+# demo fixture
+ref: "PBE-72"
+key: "PBE-72"
+title: "merge two carts"
+description: "Merge a guest cart into a user cart."
+labels: ["ai-a3"]
+state: "Ready to Start"
+ai_compliant: true
+mock: {"make": [{"outcome": "scope_grew", "outputs": {"report": {"summary": "needs account merge too"}}}, {}]}

@@ -1,0 +1,196 @@
+# CLI
+
+Status: Live
+Prefix: CLI
+
+## Purpose
+
+`tcb` runs the server and does everything the UI does from a shell.
+
+## Requirements
+
+### CLI-1 · Shape and exit codes
+
+Every command shares the same global options and exit codes.
+
+- `tcb [--home dir] [--json] <command>`. Exit 0 ok, 1 server error, 2 usage, 3 no server running.
+- Verified by: `cli: usage error exits 2`, `cli: no server exits 3`
+
+### CLI-2 · Commands
+
+The CLI covers serving, checking, listing, creating, attaching and deciding.
+
+- `serve [--port] [--open] [--time-scale f] [--adapter-override a=mock] [--workflow f]`,
+  `validate [--workflow f]`, `doctor [--workflow f]` (CLI-8), `reload`, `status`, `items [--section] [--stage] [--status] [--all]` (CLI-13),
+  `show <item>`, `create --title T [...]` / `create --line "a3 KEY title"`, `load <source> [--repo name]` (CLI-6),
+  `attach <item|session> [--child step] [--ro]` (Ctrl-] detaches),
+  `answer <item> "text" [--decision n]` (to the agent that asked, else the one working, UI-16),
+  `interview <item> field=value ...` (what an item needs before work starts, ENG-16),
+  `send <target> "text" [--child step] [--no-submit]`, `approve`, `reject --comment`,
+  `decide <choice>`, `done`, `op <item> <action> ... --reason r`, `op --all upgrade --reason r` (CLI-12), `log <item> [-f]`,
+  `diff <item> [--attempt] [--stat]`, `purge <item> --yes`, `mcp` (stdio MCP server for agents).
+- `serve` prints `http://127.0.0.1:<port>/?token=<t>`; default port 7420.
+- Verified by: `cli: serve, create, items and approve end to end`
+
+### CLI-3 · Headless control
+
+tcb runs without the UI, and any shell or Claude session can see and steer it with commands.
+
+- `start [serve options]` runs the server in the background (log in `run/server.log`) and returns
+  once it answers; `stop` stops it. `wait [item] [--for your_move|done|blocked] [--timeout PT30M]`
+  returns when an item (or any item) gets there and prints it; exit 4 on timeout.
+  `screen <item|session> [--child step] [--lines n]` prints what a session's terminal shows now, as
+  plain text, rendered with `@xterm/headless` from its replay log.
+- With `--json` every command prints JSON.
+- Verified by: `cli: start, wait and stop run tcb headless`, `cli: screen prints a session's terminal as text`
+
+### CLI-4 · A guide for Claude sessions
+
+A plain Claude Code session can learn to drive tcb without extra setup.
+
+- `guide` prints how to drive tcb from the CLI (what items, stages and decisions are, the commands,
+  and the owner's-word rule: act only on what the person asked). `skill install [--dir d]` writes it
+  as a Claude Code skill to `<d>/tcb/SKILL.md` (default `~/.claude/skills`), so any session on the
+  machine can use it.
+- Verified by: `cli: skill install writes the guide as a Claude Code skill`
+
+### CLI-5 · A ticket's own refusal reason
+
+`tcb load` says, next to each ticket it refused, why that ticket was refused.
+
+- A source's `accept_reason` may name fields of the ticket as `{item.<field>}` (for example
+  `accept_reason: "{item.refuse_reason}"`, quoted because YAML reads a bare `{...}` as a mapping), so
+  the flow's plugin can put a reason on each ticket it returns. tcb only fills the template; the
+  reasons come from the plugin. The same reason is used when `require_autonomy` refuses a ticket.
+- An `accept_reason` that names no field is a fixed sentence, used as written for every ticket, as
+  before. With no `accept_reason`, or when a field it names is missing or empty on the ticket, the
+  reason is tcb's own: `does not match <source>.accept`, or `<source> items need an autonomy level`
+  for `require_autonomy`.
+- `tcb load` prints `refused <ref>: <reason>` for each refused ticket; `--json` returns them in
+  `refused: [{ref, reason}]`.
+- Verified by: `sources: a refused ticket gives its own reason`, `cli: load prints why each ticket was refused`
+
+### CLI-6 · Loading one repository's tickets
+
+`tcb load <source> --repo <name>` loads only the tickets for that repository and leaves the rest alone.
+
+- A ticket matches when its `repo` (or, without one, the source's then the flow's default `repo`) is
+  `<name>` as written, or resolves (REPO-1) to the same repository: the same `<host>:<owner>/<name>`
+  or the same folder. So `--repo shop` matches a ticket that says
+  `github:acme/shop` when the flow's `repos` maps one to the other.
+- Other tickets, and tickets with no repo at all, are skipped silently: no item, no refusal. The
+  report (`POST /api/load`, `{ source, repo }`) counts them in `other_repos`, and the CLI's summary
+  line ends with `other repos <n>`. A matching ticket keeps its repo as written.
+- Verified by: `sources: --repo loads only that repo's tickets`
+
+### CLI-7 · Old server, new code
+
+tcb says so when the running server was started from older code than the checkout, so a flow
+that `tcb validate` accepts but `tcb reload` rejects is not mistaken for a bug in the flow file.
+
+- At start the server records the git commit (`HEAD`) of its own code; `tcb status` shows it as
+  `commit` (`/api/status`). A copy of tcb that is not the top of a git repository (no `.git`, or
+  only a folder inside another repository) records no commit (`null`) and never warns.
+- `tcb status`, `tcb reload` and `tcb validate` compare that commit with the commit of the CLI's
+  own code and, when they differ, print to stderr
+  `tcb: the server runs <commit>, the code is <commit>: restart it (tcb stop && tcb start)`
+  (commits shortened to 7 characters). The exit code does not change. `validate` without a
+  running server says nothing.
+- The UI shows the same sentence as a small notice at the top of the sidebar (`stale` in
+  `/api/state`, the checkout's commit looked up at most every 5 s).
+- Verified by: `cli: status, reload and validate say when the server runs older code`,
+  `cli: a copy without git shows no commit and no warning`, `manual: the sidebar notice after a new commit`
+
+### CLI-8 · A doctor for the machine
+
+`tcb doctor` tells you, before you start items, whether this machine can run them, and what to do
+about anything that is missing; it never installs, signs in or changes anything.
+
+- `doctor [--workflow f]` runs these checks, each with a 5-second limit and side by side, so it
+  finishes in a few seconds:
+  - `node`: Node is version 24 or newer (the `engines` floor in `package.json`). From 22.18, which
+    runs `.ts` files without flags, up to 24 it is `warn`; older fails.
+  - `git`: `git --version` runs.
+  - `claude`: `claude --version` runs; the version is printed.
+  - `gh`: `gh auth status --hostname <h>` succeeds for every GitHub host of a repository the flow
+    names (in `repos`, `defaults.repo` or a source's `defaults.repo`). When the flow names none, it
+    checks `github.com` and reports a problem as `warn`, which does not fail the doctor.
+  - `tcb`: an executable `tcb` is on PATH; otherwise it says to run `npm link` in the tcb checkout.
+  - `flow`: the home's workflow file (`workflow.yaml` or `--workflow`) is valid; otherwise it prints
+    the first error and points to `tcb validate`.
+  - `server`: the home's server answers `/api/status`; otherwise it says to run `tcb start`.
+- Each check prints one line: `ok`, `warn` or `FAIL`, its name, what it found and, when not ok,
+  `→` what to do. The last line is `ready` or how many checks failed. With `--json` it prints
+  `{ ok, checks: [{ name, state, detail, fix? }] }`. Exit 0 when no check fails, otherwise 1.
+- Verified by: `cli: doctor says ready when every check passes`,
+  `cli: doctor says what to do and exits 1 when a check fails`
+
+### CLI-9 · Age and level in the list
+
+Each row of `tcb items` shows the item's autonomy level and how long it has been in its current
+section, so stale items and items that may merge on their own stand out, still on one line per item.
+
+- Row: `WI-3   ▓░░·   a2  your_move     3 h     <name>  — <reason>`. The age is rounded down:
+  `<1 min`, `12 min`, `3 h`, `2 d`. With `--json` (and in `GET /api/items` and the item detail) each
+  item has `autonomy` and `section_since` (epoch ms).
+- The server keeps the section each item was last in and since when (`item_sections` table). The hub
+  checks open items about once a second, and every read checks too, so a change of section (ENG-14)
+  restarts the clock even when nobody is looking. An item first seen without a record (from before
+  this row) counts from its current stage entry, or from its last update when it is done.
+- Verified by: `cli: items shows how long an item has been in its section`,
+  `sections: an item remembers since when it is in its section`,
+  `cli: serve, create, items and approve end to end`
+
+### CLI-11 · Restart in one step
+
+`tcb restart` stops the server and starts it again on the same port with the same options, so the
+app keeps its address and nobody has to remember how it was started.
+
+- `serve` records the options it was started with in `run/server.json` next to its port and pid:
+  `{ port, pid, args }`, where `args` holds `--time-scale`, `--adapter-override` and `--workflow` as
+  given (`--open` is not kept). The port is the one it bound, so a server started with `--port 0`
+  comes back on the port it got.
+- `restart` reads that file, stops the server as `stop` does, starts it as `start` does with
+  `--port <port>` and the recorded options, and returns once the new server answers. It prints
+  `restarted: <url>`; with `--json` `{ url, pid }`. The token is kept (SAF-1), so the URL is the same.
+- With no server answering it exits 3 and says to use `tcb start`. A `server.json` from before this
+  row has no `args`; the server then comes back on its port with default options.
+- Items and agents are treated as after any restart (ENG-13, WF-10): an interrupted try is
+  resumed in its own conversation.
+- Verified by: `cli: restart starts the server again on the same port with the same options`
+
+### CLI-12 · Upgrade every item at once
+
+After a fix to the flow, one command moves every active item to the latest flow version and says,
+item by item, what happened.
+
+- `tcb op --all upgrade --reason r` runs `upgrade` (ENG-15) on every item whose status is `active`,
+  in item order, each with the same reason and its own `op` event. It prints one line per item:
+  `WI-3   upgraded to flow version 7 · build`, `WI-4   already on the latest flow version`, or
+  `WI-5   not upgraded: <why>` (for example `the latest flow has no ship/verify: use reroute or goto`).
+  An item that cannot be upgraded is left as it was and does not stop the others. Blocked and
+  finished items are not touched. With no active items it prints `(no active items)`.
+- Over HTTP: `POST /api/ops {action: "upgrade", reason}` returns `[{item, result, detail}]`, `result`
+  one of `upgraded`, `latest`, `refused`; `--json` prints that list. Exit 0 even when some items were
+  refused, since each line says why.
+- Only `upgrade` takes `--all`: any other action with `--all` is a usage error (exit 2), and the API
+  answers 400.
+- Verified by: `ops: upgrade all moves every active item and says why not for the rest`,
+  `cli: op --all upgrade prints one line per item`
+
+### CLI-13 · Cancelled items out of the way
+
+`tcb items` leaves out items that were cancelled or dropped more than a day ago, so they don't sit
+between the items that still matter; `tcb items --all` shows them. The sidebar's Done section does
+the same, with a "show older" link. Nothing is deleted.
+
+- An item is *older* when its status is `cancelled` or `dropped` and it has been in the Done section
+  (`section_since`, CLI-9) for more than 24 hours. Items finished as `done` always show.
+- `GET /api/items` leaves older items out unless the query has `all=1` or a `status` filter (asking
+  for `--status cancelled` is asking for them). `tcb items --all` sends `all=1`; `tcb wait` always
+  does, so it still finds an older item by its key. Each row carries `old: true|false`.
+- `GET /api/state` keeps every item in the Done section, each with `old`. The sidebar hides the older
+  ones, counts only the shown ones, and ends the section with `show older (n)`; clicking it shows them
+  and turns the link into `hide older`.
+- Verified by: `api: items leaves out cancelled items older than a day unless asked`,
+  `cli: items --all shows older cancelled items`, `manual: show older in the sidebar's Done section`

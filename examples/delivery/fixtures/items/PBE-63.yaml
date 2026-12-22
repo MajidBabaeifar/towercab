@@ -1,0 +1,8 @@
+# demo fixture
+ref: "PBE-63"
+key: "PBE-63"
+title: "fix rounding in totals"
+description: "Totals are off by one cent on some carts."
+labels: ["ai-a4"]
+state: "Ready to Start"
+ai_compliant: true
