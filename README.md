@@ -186,4 +186,4 @@ npm run test:e2e  # the delivery example driven to its end with mock agents
   the `tcb` command. `ui/` is the page (Preact). `desktop/` is the window of `tcb app`.
 
 Inspired by Anthropic's AI-Native SDLC Playbook. Towercab is not affiliated with or endorsed by
-Anthropic.
+Anthropic. Licensed under the [MIT License](LICENSE).
