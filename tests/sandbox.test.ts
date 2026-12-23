@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { doctor } from '../src/cli/doctor.ts';
@@ -36,7 +36,7 @@ test('sandbox: the flow file turns it on for every agent or for one', () => {
 });
 
 test('sandbox: secrets are hidden, and git hooks and Claude settings stay read-only', () => {
-  const root = scratch();
+  const root = mkdtempSync(join(tmpdir(), 'tcb-test-sb-')); // only the command line is checked, nothing runs
   try {
     const home = join(root, 'home');
     const flowHome = join(root, 'flow');
@@ -143,6 +143,18 @@ test('sandbox: an agent that must be sandboxed does not start without one', asyn
     await b.close();
     if (prev === undefined) delete process.env.TCB_BWRAP;
     else process.env.TCB_BWRAP = prev;
+  }
+});
+
+test('sandbox: a home folder that cannot be written fails the test with a sentence', () => {
+  const prev = process.env.HOME;
+  process.env.HOME = '/nonexistent/home';
+  try {
+    const p = probeSandbox('/usr/bin/bwrap', 'linux');
+    assert.equal(p.ok, false);
+    assert.match(p.why, /cannot make a folder under your home folder/);
+  } finally {
+    process.env.HOME = prev;
   }
 });
 

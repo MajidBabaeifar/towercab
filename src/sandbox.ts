@@ -193,7 +193,12 @@ export function probeSandbox(bwrap: string | null = findBwrap(), platform: strin
   if (!bwrap) return { ok: false, why: NO_BWRAP };
   // not under /tmp: the sandbox has a /tmp of its own, so nothing there would be tested
   const cache = join(homedir(), '.cache');
-  const root = mkdtempSync(join(existsSync(cache) ? cache : homedir(), 'tcb-probe-'));
+  let root: string;
+  try {
+    root = mkdtempSync(join(existsSync(cache) ? cache : homedir(), 'tcb-probe-'));
+  } catch (e) {
+    return { ok: false, why: `The sandbox cannot be tested, because tcb cannot make a folder under your home folder (${(e as Error).message}). Make it writable for tcb.` };
+  }
   try {
     const home = join(root, 'home');
     const ws = join(root, 'ws');
