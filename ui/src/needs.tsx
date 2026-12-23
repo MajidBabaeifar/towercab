@@ -235,6 +235,13 @@ export function NeedsCard({ d, now, home, onDone }: { d: Detail; now: number; ho
         </div>
       )}
 
+      {a.kind === 'talk' && (
+        <div class="needs-actions">
+          <a class="btn primary" href={`#${terminal}`}>
+            Talk in its terminal
+          </a>
+        </div>
+      )}
       {a.reply && (
         <div class="needs-reply">
           {options.length > 0 && (

@@ -200,3 +200,12 @@ test('workflow: needs without an interview actor is an error', () => {
   assert.ok(w?.stages['@interview']);
   assert.equal(load(wf(`${ACTORS}stages: [{ id: a }]\n`)).workflow?.interview, undefined);
 });
+
+test('workflow: a manual source says how New item offers it', () => {
+  const y = (src: string) => loadWorkflowText(`version: 2\nname: t\nsources:\n  manual: ${src}\ncoordinator: { actor: agent, prompt: prompts/p.md }\ndefaults: { session: { context: fresh } }\nactors: { agent: { adapter: mock } }\nstages: [{ id: a }]\n`, tmpHome(''));
+  const plain = y('{ kind: manual }').workflow?.sources.manual;
+  assert.deepEqual([plain?.title, plain?.choose], [undefined, ['repo', 'autonomy']]);
+  const named = y('{ kind: manual, title: Brainstorm, description: Talk it through., choose: [] }').workflow?.sources.manual;
+  assert.deepEqual([named?.title, named?.description, named?.choose], ['Brainstorm', 'Talk it through.', []]);
+  assert.ok(y('{ kind: manual, choose: [colour] }').diagnostics.some((d) => /'colour' is not repo or autonomy/.test(d.message)));
+});

@@ -338,6 +338,9 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: a
 .term-bar { display: flex; align-items: center; gap: 10px; padding: 7px 14px; font-size: 12.5px; background: #12151b; color: #9aa3b2; border-bottom: 1px solid #1f242e; }
 .term-name { color: #e6e9ef; font-weight: 600; }
 .term-bar button { background: #1c2029; border-color: #343b4a; color: #e6e9ef; }
+.agent-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.agent-ask { flex: none; max-height: 50%; overflow-y: auto; padding: 12px; border-bottom: 1px solid var(--line); }
+.agent-ask .needs { margin: 0; }
 .term { flex: 1; min-height: 0; padding: 8px 4px 4px 12px; }
 .term .xterm { height: 100%; }
 

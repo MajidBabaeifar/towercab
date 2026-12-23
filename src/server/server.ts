@@ -351,7 +351,7 @@ export class WfServer {
         queued: e.admission.queue.length,
         polls: e.poller.view(),
         repos: g ? Object.keys(g.repos) : [],
-        sources: g ? Object.entries(g.sources).map(([id, x]) => ({ id, kind: x.kind })) : [],
+        sources: g ? Object.entries(g.sources).map(([id, x]) => ({ id, kind: x.kind, title: x.title ?? id, description: x.description ?? null, choose: x.choose })) : [],
         routes: g ? g.workflows.map((w) => ({ id: w.id, title: w.title ?? w.id })) : [],
       },
       sections,

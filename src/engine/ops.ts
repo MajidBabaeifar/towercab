@@ -292,6 +292,9 @@ export async function upgradeAll(e: Engine, reason: string, by = 'owner'): Promi
   return rows;
 }
 
+/** ENG-24: how long a talking agent's terminal is still before it counts as your turn (real time). */
+export const TALK_QUIET_MS = 5000;
+
 export type Section = 'your_move' | 'agent_working' | 'waiting' | 'done';
 export const SECTION_TITLES: Record<Section, string> = {
   your_move: 'Needs you',
@@ -326,9 +329,11 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false): { sec
     // ENG-18: the coordinator leads the interview in its own terminal
     if (r.stage === INTERVIEW_STAGE && (s?.role === 'coordinator' || r.session_id === coordinatorId(item.id)))
       return { section: 'your_move', reason: s && e.sessions.get(s.id) ? 'the coordinator interviews you before work starts' : 'a few details are needed before work starts' };
-    if (step?.session?.talk === 'required' && !s?.last_input_at && r.status === 'running') return { section: 'your_move', reason: `talk to ${r.step}: it wants to go through this with you` };
     const patterns = (s?.flags.prompt_patterns as string[] | undefined) ?? [];
     if (live && waitsForPerson(live.tail, patterns)) return { section: 'your_move', reason: withAsk(`${r.step} waits for a permission`, live.screen()) };
+    // ENG-24: before your first word, and again each time the agent has stopped writing
+    if (step?.session?.talk === 'required' && r.status === 'running' && (!s?.last_input_at || (live && Date.now() - live.lastOutputAt > TALK_QUIET_MS)))
+      return { section: 'your_move', reason: `talk to ${r.step}: ${s?.last_input_at ? 'it waits for your reply in its terminal' : 'it wants to go through this with you'}` };
     const idle = e.clock.ms(step?.idle_timeout ?? e.global().defaults.idle_timeout);
     if (live && r.status === 'running' && step?.kind === 'agent' && e.now() - live.lastOutputAt > idle) return { section: 'your_move', reason: `${r.step} seems idle` };
   }

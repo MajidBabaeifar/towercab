@@ -765,6 +765,9 @@ function buildSources(ctx: Ctx, v: unknown, levels: string[]): Record<string, So
     }
     keys(ctx, p, s, [
       'kind',
+      'title',
+      'description',
+      'choose',
       'path',
       'module',
       'options',
@@ -790,6 +793,9 @@ function buildSources(ctx: Ctx, v: unknown, levels: string[]): Record<string, So
     }
     if (kind !== 'schedule')
       for (const k of ['every', 'start', 'days', 'at', 'item']) if (s[k] !== undefined) ctx.err([...p, k], 'E103', `only a schedule source has '${k}'`);
+    if (kind !== 'manual' && s.choose !== undefined) ctx.err([...p, 'choose'], 'E103', "only a manual source has 'choose'");
+    const choose = s.choose === undefined ? ['repo', 'autonomy'] : strList(ctx, [...p, 'choose'], s.choose);
+    for (const c of choose) if (c !== 'repo' && c !== 'autonomy') ctx.err([...p, 'choose'], 'E103', `'${c}' is not repo or autonomy`);
     if (kind === 'mock' && typeof s.path !== 'string') ctx.err([...p, 'path'], 'E102', 'a mock source needs a path glob');
     if (kind === 'plugin' && typeof s.module !== 'string') ctx.err([...p, 'module'], 'E102', 'a plugin source needs a module');
     const poll = s.poll === undefined ? undefined : dur(ctx, [...p, 'poll'], s.poll, '');
@@ -806,6 +812,9 @@ function buildSources(ctx: Ctx, v: unknown, levels: string[]): Record<string, So
     out[id] = {
       id,
       kind,
+      title: str(ctx, [...p, 'title'], s.title),
+      description: str(ctx, [...p, 'description'], s.description),
+      choose: choose as SourceDef['choose'],
       path: kind === 'mock' ? homePath(ctx, [...p, 'path'], s.path) : undefined,
       module: kind === 'plugin' ? homePath(ctx, [...p, 'module'], s.module) : undefined,
       options: isObj(s.options) ? s.options : undefined,

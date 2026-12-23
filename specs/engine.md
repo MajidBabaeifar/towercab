@@ -351,6 +351,18 @@ missed.
   `schedule: a restart neither repeats a run nor catches up more than one interval`,
   `schedule: a refused run is noted once and tried again`, `schedule: tcb status shows the next run`
 
+### ENG-24 · Talking a step through in its terminal
+
+A step with `talk: required` is a conversation between you and its agent, held in the agent's
+terminal.
+
+- The agent is told that you read this terminal: it asks there in plain text, one question at a
+  time with the answer it suggests, and does not use `tcb_ask`, whose text the terminal folds away.
+- The item is under Needs you until you have written to the agent, and again whenever its terminal
+  has been still for 5 seconds while the step runs; the card (`talk`, UI-11) opens the terminal.
+  While it waits for you the step's time limit stands still (ENG-19).
+- Verified by: `talk: a step that must talk with you holds the conversation in its terminal`
+
 ## Out of scope
 
 - Several people; items move between workflow versions.
