@@ -127,7 +127,8 @@ agent starts, so it does not depend on the agent or its CLI following a rule.
 - Network and remote tools are not changed by the sandbox: SAF-3 and SAF-6 still decide them.
 - A sandboxed agent starts inside the sandbox or not at all. Before the first one starts, tcb runs
   a small test under the real rules (a planted key is unreadable, a file outside and a git hook
-  cannot be written, the workspace can). When bubblewrap is missing, the test fails or the machine
+  cannot be written, the workspace can). When bubblewrap is missing, the test fails or cannot run
+  (the home folder is read-only, as it is for tcb inside its own sandbox), or the machine
   is not Linux, the step fails with a sentence that says why and what to do (install bubblewrap,
   allow it to create user namespaces, or set `sandbox: false`), and no session runs. A pass is
   kept while tcb runs; a failure is tried again after a minute. `$TCB_BWRAP` names the `bwrap` to
@@ -140,6 +141,7 @@ agent starts, so it does not depend on the agent or its CLI following a rule.
   `sandbox: inside it a secret cannot be read and nothing outside the workspace can be written`,
   `sandbox: a sandboxed agent works with tcb as before`,
   `sandbox: an agent that must be sandboxed does not start without one`,
+  `sandbox: a home folder that cannot be written fails the test with a sentence`,
   `sandbox: doctor checks it only for a flow that uses it`
 
 ## Out of scope
