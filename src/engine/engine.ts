@@ -20,7 +20,7 @@ import { computeName, exprEnv, fillReason, itemView, renderTemplate, resolveRef 
 import { Poller } from './poller.ts';
 import { Scheduler } from './scheduler.ts';
 import { claudeAllowRules, HARMLESS, type CommandPolicy } from '../commands.ts';
-import { waitsForPerson } from './ops.ts';
+import { TALK_QUIET_MS, waitsForPerson } from './ops.ts';
 
 const Ajv = ((AjvMod as unknown as { default?: unknown }).default ?? AjvMod) as new (o: object) => {
   compile(s: object): ((d: unknown) => boolean) & { errors?: { instancePath: string; message?: string }[] | null };
@@ -1154,7 +1154,12 @@ export class Engine extends EventEmitter {
         (outs.length ? ` with outputs ${outs.join(', ')}` : '') +
         (step.outcomes ? ` and an outcome (${step.outcomes.join(' | ')})` : '') +
         `. ${reachNote(step.actor ? wf.actors[step.actor] : undefined)}`,
-      ...(this.global().coordinator && stage.id !== INTERVIEW_STAGE
+      ...(step.session?.talk === 'required'
+        ? [
+            // ENG-24: questions typed out here are what the owner reads; a tcb_ask shows only as a folded tool call
+            'The owner talks with you in this terminal and reads what you write here. Ask your questions here as plain text, one at a time, each with the answer you suggest, then stop and wait for the reply. Do not use tcb_ask for them.',
+          ]
+        : this.global().coordinator && stage.id !== INTERVIEW_STAGE
         ? [
             'The owner does not watch this terminal. If you need the owner (a decision, or a command tcb refuses), ask once with tcb_ask: one message with the context, the options as a numbered list and the one you recommend. Then keep working on whatever does not depend on the answer; the answer is typed in here.',
           ]
@@ -1220,6 +1225,9 @@ export class Engine extends EventEmitter {
     const open = this.store.openDecisions(itemId);
     if (open.some((d) => (d.kind === 'question' && d.data.from === sid) || ['approval', 'person', 'proposal', 'held', 'complete', 'talk'].includes(d.kind))) return true;
     const live = this.sessions.get(sid);
+    // ENG-24: an agent that talks with the owner and has stopped writing waits for a reply
+    const row = this.store.session(sid);
+    if (live && row?.flags.talk === 'required' && Date.now() - live.lastOutputAt > TALK_QUIET_MS) return true;
     return !!live && waitsForPerson(live.tail, (this.store.session(sid)?.flags.prompt_patterns as string[] | undefined) ?? []);
   }
 

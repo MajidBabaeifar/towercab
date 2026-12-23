@@ -150,7 +150,7 @@ export type State = {
     queued: number;
     polls: { source: string; every: string; last_at: number | null; next_at: number | null; error: string | null }[];
     repos: string[];
-    sources: { id: string; kind: string }[];
+    sources: { id: string; kind: string; title: string; description: string | null; choose: string[] }[];
     routes: { id: string; title: string }[];
   };
 };

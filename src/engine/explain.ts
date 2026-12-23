@@ -163,7 +163,7 @@ export function attentionOf(a: AttentionInput): Attention | null {
   if (a.interview?.length)
     return { ...base, kind: 'interview', what: 'A few details before work starts', who: 'the flow', why: null, session: coord?.id ?? null, fields: a.interview };
   const talk = a.running.find((r) => r.talk);
-  if (talk && a.reason.startsWith('talk to')) return { ...base, kind: 'talk', what: `${talk.step} wants to talk it through with you`, who: talk.step, why: 'It does not finish until you have talked to it. Reply here, or open its terminal.', session: talk.session, reply: true };
+  if (talk && a.reason.startsWith('talk to')) return { ...base, kind: 'talk', what: a.reason.includes('waits for your reply') ? `${talk.step} waits for your reply` : `${talk.step} wants to talk it through with you`, who: talk.step, why: 'The conversation is in its terminal: read its question there and type your answer.', session: talk.session };
   if (a.reason.endsWith('seems idle')) {
     const r = a.running.find((x) => a.reason.startsWith(x.step)) ?? a.running[0];
     return { ...base, kind: 'idle', what: `${r?.step ?? 'An agent'} has gone quiet`, who: r?.step ?? 'an agent', why: 'It is still running but has not written anything for a while. Tell it to carry on, or look at its terminal.', session: r?.session ?? null, reply: true };

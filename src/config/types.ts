@@ -4,6 +4,10 @@ export type Command = string[] | string;
 
 export interface SourceDef {
   id: string;
+  /** UI-3: how New item names a manual source, says what it does, and what it asks for besides the request */
+  title?: string;
+  description?: string;
+  choose: ('repo' | 'autonomy')[];
   kind: 'manual' | 'mock' | 'plugin' | 'schedule';
   path?: string;
   module?: string;
