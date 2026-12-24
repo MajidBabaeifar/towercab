@@ -97,13 +97,16 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Boots Towercab on the flow with mock agents and the fake GitHub. The agents run outside the
  * sandbox here: it needs bubblewrap, which a test machine may not have, and has tests of its own. */
-async function start(h: Home, o: { scale?: number; github?: GhCli } = {}): Promise<Booted> {
+async function start(h: Home, o: { scale?: number; github?: GhCli; githubUrl?: string; gitTimeoutMs?: number } = {}): Promise<Booted> {
   for (const a of ['builder', 'reviewer', 'coordinator']) {
     const f = join(h.home, 'agents', `${a}.md`);
     const text = readFileSync(f, 'utf8');
     if (!text.includes('sandbox: false')) writeFileSync(f, text.replace(/^---\n/, '---\nsandbox: false\n'));
   }
-  return boot(h.home, { scale: o.scale, engine: { ...h.engine, ...(o.github ? { github: o.github } : {}) } });
+  return boot(h.home, {
+    scale: o.scale,
+    engine: { ...h.engine, ...(o.github ? { github: o.github } : {}), ...(o.githubUrl ? { githubUrl: o.githubUrl } : {}), ...(o.gitTimeoutMs ? { gitTimeoutMs: o.gitTimeoutMs } : {}) },
+  });
 }
 
 /** Changes an agent's instructions and reloads, so `upgrade` has a new flow version to move to. */
@@ -748,20 +751,130 @@ test('v3: merge takes only the commit that was checked and approved', async () =
   } finally {
     await b.close();
   }
-  // checks the person skipped never passed, so their commit is not merged either
-  const flow = readFileSync(join(FIXTURE, 'workflow.yaml'), 'utf8').replace('    on_fail: build ', '   ');
-  const h2 = v3Home({ 'workflow.yaml': flow }, { checks: RED });
+  // a merge reached without the checks passing and without the person skipping them is refused
+  const h2 = v3Home({}, { checks: PENDING });
   const b2 = await start(h2);
   try {
     const it = create(b2, { level: 'hands_off' });
-    const x = await until(() => b2.store.openDecisions(it.id).find((y) => y.ref === 'your call'), 20_000, 'checks say no');
-    assert.match(x.prompt ?? '', /^"checks" said no/);
-    b2.e.decide(x.id, 'skip');
-    const x2 = await until(() => b2.store.openDecisions(it.id).find((y) => y.ref === 'your call' && y.id !== x.id), 20_000, 'merge refuses');
-    assert.match(x2.prompt ?? '', /^"merge" ran into a problem 4 times: The checks have not passed on \w{7}, the commit Towercab pushed last, so Towercab does not merge it\./);
+    await until(() => b2.store.stepRuns(it.id).some((r) => r.stage === 'checks' && r.status === 'running'), 20_000, 'checks');
+    await runOp(b2.e, it.id, { action: 'goto', args: ['merge'], reason: 'hurry' });
+    const x = await until(() => b2.store.openDecisions(it.id).find((y) => y.ref === 'your call'), 20_000, 'merge refuses');
+    assert.match(x.prompt ?? '', /^"merge" ran into a problem 4 times: The checks have not passed on \w{7}, the commit Towercab pushed last, and nobody skipped them, so Towercab does not merge it\./);
     assert.equal(h2.state().prs[0].state, 'OPEN');
   } finally {
     await b2.close();
+  }
+});
+
+test('v3: skipped checks let exactly that commit merge, after the person approves it', async () => {
+  const flow = readFileSync(join(FIXTURE, 'workflow.yaml'), 'utf8').replace('    on_fail: build ', '   ');
+  const h = v3Home({ 'workflow.yaml': flow }, { checks: RED });
+  const b = await start(h);
+  try {
+    // hands_off asks nothing, but a merge without passing checks always asks
+    const it = create(b, { level: 'hands_off' });
+    const x = await until(() => b.store.openDecisions(it.id).find((y) => y.ref === 'your call'), 20_000, 'checks say no');
+    b.e.decide(x.id, 'skip');
+    const d = await until(() => b.store.openDecisions(it.id).find((y) => y.ref === 'merge'), 20_000, 'the approval before merge');
+    assert.match(d.prompt ?? '', /^You skipped the checks for \w{7}, so Towercab is about to merge it without passing checks\./);
+    assert.equal(h.state().prs[0].state, 'OPEN');
+    b.e.decide(d.id, 'approve');
+    await until(() => b.e.mustItem(it.id).status === 'done', 20_000, 'merged');
+    const pr = h.state().prs[0];
+    assert.equal(pr.state, 'MERGED');
+    assert.equal(pr.mergedHead, b.e.lastOutput(b.e.mustItem(it.id), 'pushed'));
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: a pull request already merged at the pushed commit passes', async () => {
+  const h = v3Home({}, { checks: PENDING });
+  const b = await start(h);
+  try {
+    const it = create(b, { level: 'hands_off' });
+    await until(() => b.store.stepRuns(it.id).some((r) => r.stage === 'checks' && r.status === 'running'), 20_000, 'checks');
+    // the owner merged it by hand on GitHub
+    const pushed = b.e.lastOutput(b.e.mustItem(it.id), 'pushed');
+    h.set({ prs: h.state().prs.map((p: Record<string, unknown>) => ({ ...p, state: 'MERGED', mergedHead: pushed })) });
+    await runOp(b.e, it.id, { action: 'goto', args: ['merge'], reason: 'merged by hand' });
+    await until(() => b.e.mustItem(it.id).status === 'done', 20_000, 'done');
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: a clone that hangs gives up, and cancel stops it at once', async () => {
+  const { createServer } = await import('node:net');
+  const sockets = new Set<import('node:net').Socket>();
+  // accepts the connection and never answers, as a lost network can look
+  const server = createServer((sock) => {
+    sockets.add(sock);
+    sock.on('error', () => {});
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const h = v3Home();
+    const b = await start(h, { githubUrl: url, gitTimeoutMs: 300 });
+    try {
+      const it = create(b, { level: 'hands_off' });
+      const blocked = await until(() => (b.e.mustItem(it.id).status === 'blocked' ? b.e.mustItem(it.id) : null), 20_000, 'blocked');
+      assert.match(blocked.blocked_reason ?? '', /could not get repository github:me\/shop: the git host did not answer within 1 second/);
+    } finally {
+      await b.close();
+    }
+    const h2 = v3Home();
+    const b2 = await start(h2, { githubUrl: url });
+    try {
+      const it = create(b2, { level: 'hands_off' });
+      await until(() => b2.store.events(it.id).some((e) => e.type === 'repo_sync'), 10_000, 'the clone starts');
+      await sleep(200);
+      const t0 = Date.now();
+      await runOp(b2.e, it.id, { action: 'cancel', reason: 'not now' });
+      assert.ok(Date.now() - t0 < 3000, `cancel took ${Date.now() - t0} ms`);
+      assert.equal(b2.e.mustItem(it.id).status, 'cancelled');
+    } finally {
+      await b2.close();
+    }
+  } finally {
+    for (const x of sockets) x.destroy();
+    server.close();
+  }
+});
+
+test('v3: the coordinator cannot pick the level of a task held on an unknown one', async () => {
+  const h = v3Home();
+  const b = await start(h);
+  try {
+    const it = create(b, { level: 'turbo' });
+    await until(() => b.store.openDecisions(it.id).find((x) => x.ref.startsWith('level:')), 10_000, 'asks for a level');
+    await b.hub.startCoordinator(it.id);
+    await b.hub.tool(b.hub.coordId(it.id), 'tcb_op', { action: 'set_autonomy', args: ['hands_off'], reason: 'faster' }).catch(() => null);
+    assert.equal(b.e.mustItem(it.id).autonomy, 'turbo');
+    assert.ok(b.store.openDecisions(it.id).find((x) => x.ref.startsWith('level:')), 'still waits for the person');
+    assert.equal(b.store.stepRuns(it.id).length, 0);
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: an escalation made while an approved step runs survives a restart', async () => {
+  const flow = readFileSync(join(FIXTURE, 'workflow.yaml'), 'utf8').replace('  careful:\n    ask_me_before:\n      - open pull request\n', '  careful:\n    ask_me_before:\n      - build\n');
+  const h = v3Home({ 'workflow.yaml': flow });
+  let b = await start(h);
+  try {
+    const it = create(b, { level: 'careful', mock: { build: [[{ sleep: 800_000 }, { submit: BUILT.outputs }]] } });
+    const d = await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'build'), 10_000, 'the approval before build');
+    b.e.decide(d.id, 'approve');
+    await until(() => b.store.stepRuns(it.id).some((r) => r.stage === 'build' && r.status === 'running'), 10_000, 'build runs');
+    await runOp(b.e, it.id, { action: 'escalate', reason: 'show me the next step' });
+    await b.close();
+    b = await start(h);
+    const next = await until(() => b.store.openDecisions(it.id).find((x) => x.kind === 'approval' && x.ref !== 'build'), 20_000, 'the next approval');
+    assert.equal(next.ref, 'review');
+  } finally {
+    await b.close();
   }
 });
 
@@ -903,13 +1016,27 @@ test('v3: a repository name that matches nothing is asked for again', async () =
     assert.equal(at.repo, null);
     assert.equal(at.status, 'active');
     assert.match(b.e.interviewPrompt(at), /The task named the repository 'shpo', but no repository your GitHub sign-in reaches is called that\./);
+    assert.equal(b.hub.describe(at).attention?.why, "No repository your GitHub sign-in reaches is called 'shpo'. Give its full name, like github:<owner>/<name>, or the name as it is on GitHub.");
     await until(() => b.e.answerInterview(b.e.mustItem(it.id), { repo: 'shop' }).ok, 10_000, 'the answer is taken');
     const { item } = await drive(b, it.id);
     assert.equal(item.status, 'done', item.blocked_reason ?? '');
+    // the same wrong name, three times: the task waits for its repository, without a workspace
+    const it3 = create(b, { level: 'hands_off', repo: 'shpo' });
+    for (let i = 0; i < 3; i++) {
+      await until(() => b.e.mustItem(it3.id).stage === '@interview' && b.e.answerInterview(b.e.mustItem(it3.id), { repo: 'shpo' }).ok, 20_000, `form ${i + 1}`);
+      await until(() => b.e.mustItem(it3.id).status === 'blocked' || b.store.visits(it3.id, '@interview') > i + 1, 20_000, `after form ${i + 1}`);
+    }
+    const stuck = b.e.mustItem(it3.id);
+    assert.equal(stuck.status, 'blocked');
+    assert.equal(stuck.workspace, null);
+    assert.equal(stuck.blocked_reason, `The form was asked 3 times and the task still has no repository Towercab can find ('shpo' matched none). Give it one with \`tcb op WI-${it3.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`);
+    await runOp(b.e, it3.id, { action: 'set_repo', args: ['shop'], reason: 'typo' });
+    const fixed3 = await drive(b, it3.id);
+    assert.equal(fixed3.item.status, 'done', fixed3.item.blocked_reason ?? '');
     // a flow that does not ask for the repository stops with a way to set it
     const it2 = b.e.create({ title: 'An idea', source: 'brainstorm', repo: 'intnets' });
     const blocked = await until(() => (b.e.mustItem(it2.id).status === 'blocked' ? b.e.mustItem(it2.id) : null), 20_000, 'blocked');
-    assert.equal(blocked.blocked_reason, `No repository called 'intnets' is among those your GitHub sign-in can reach. Give the task its repository (github:<owner>/<name>) with \`tcb op WI-${it2.id} set_repo <repository>\`, or ask its coordinator to; Towercab then carries on.`);
+    assert.equal(blocked.blocked_reason, `No repository called 'intnets' is among those your GitHub sign-in can reach. Give the task its repository (github:<owner>/<name>) with \`tcb op WI-${it2.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`);
     await runOp(b.e, it2.id, { action: 'set_repo', args: ['intents'], reason: 'typo' });
     const fixed = await until(() => (b.e.mustItem(it2.id).workspace ? b.e.mustItem(it2.id) : null), 20_000, 'works in its repository');
     assert.equal(fixed.status, 'active');
@@ -1311,6 +1438,29 @@ test('v3: the plain example runs with mock agents', async () => {
 });
 
 // ------------------------------------------------------------ version 2 stays (WF-19)
+
+test('v2: resume after a block from a step outcome goes on', async () => {
+  const { tmpHome, wf } = await import('./helpers.ts');
+  const home = tmpHome(
+    wf(`actors:
+  agent: { adapter: claude }
+stages:
+  - id: build
+    steps:
+      - { id: make, actor: agent, prompt: prompts/p.md, output: { report: schemas/report.json }, outcomes: [pass, fail] }
+`),
+  );
+  const b = await boot(home);
+  try {
+    const it = b.e.create({ title: 't', fields: { mock: { make: { outcome: 'fail' } } } });
+    const blocked = await until(() => (b.e.mustItem(it.id).status === 'blocked' ? b.e.mustItem(it.id) : null), 10_000, 'blocked');
+    assert.match(blocked.blocked_reason ?? '', /unhandled outcome 'fail'/);
+    await runOp(b.e, it.id, { action: 'resume', reason: 'looked into it' });
+    await until(() => b.e.mustItem(it.id).status === 'done', 10_000, 'done');
+  } finally {
+    await b.close();
+  }
+});
 
 test('v3: a version 2 flow still loads and runs as before', async () => {
   const { tmpHome, wf } = await import('./helpers.ts');

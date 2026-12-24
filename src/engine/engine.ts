@@ -59,6 +59,8 @@ export interface EngineOpts {
   github?: GitHubApi;
   /** where GitHub repositories are cloned from (default https://github.com; tests use local folders) */
   githubUrl?: string;
+  /** how long one clone or fetch may take (ENG-28; default 10 minutes) */
+  gitTimeoutMs?: number;
 }
 
 export interface CreateInput {
@@ -172,6 +174,7 @@ export class Engine extends EventEmitter {
   /** ENG-30 */
   github: GitHubApi;
   githubUrl?: string;
+  gitTimeoutMs?: number;
   latest?: { id: number; wf: Workflow };
   invalid: Diagnostic[] | null = null;
   admission: Admission;
@@ -200,6 +203,7 @@ export class Engine extends EventEmitter {
     this.token = o.token ?? '';
     this.github = o.github ?? new GhCli();
     this.githubUrl = o.githubUrl ?? process.env.TCB_GITHUB_URL;
+    this.gitTimeoutMs = o.gitTimeoutMs;
     this.admission = new Admission(4);
     this.poller = new Poller(this);
     this.scheduler = new Scheduler(this);
@@ -553,7 +557,7 @@ export class Engine extends EventEmitter {
       }
       this.block(
         item.id,
-        `No repository called '${repo}' is among those your GitHub sign-in can reach. Give the task its repository (github:<owner>/<name>) with \`tcb op WI-${item.id} set_repo <repository>\`, or ask its coordinator to; Towercab then carries on.`,
+        `No repository called '${repo}' is among those your GitHub sign-in can reach. Give the task its repository (github:<owner>/<name>) with \`tcb op WI-${item.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`,
       );
       return null;
     }
@@ -576,6 +580,13 @@ export class Engine extends EventEmitter {
   private async ensureWorkspace(item: Item, signal: AbortSignal): Promise<boolean | 'again'> {
     const wf = this.flow(item.version_id);
     const dir = join(this.runDir, 'ws', `WI-${item.id}`);
+    // WF-27: a task whose flow needs a repository, and has none, is asked for one; it never works in
+    // a plain folder instead
+    if (wf.version === 3 && !item.repo && wf.interview && 'repo' in this.missingNeeds(item)) {
+      this.event(item.id, 'interview', { missing: Object.keys(this.interviewMissing(item)) });
+      this.enterStage(item, INTERVIEW_STAGE, 'the task has no repository');
+      return 'again';
+    }
     if (wf.defaults.workspace !== 'worktree' || !item.repo) {
       mkdirSync(dir, { recursive: true });
       this.store.patchItem(item.id, { workspace: dir }, this.now());
@@ -596,7 +607,8 @@ export class Engine extends EventEmitter {
       let base = item.base_branch;
       if (r.kind === 'remote') {
         this.event(item.id, 'repo_sync', { repo: `${r.host.id}:${r.name}` });
-        const how = wf.version === 3 ? await this.retried(() => syncRepo(r), signal) : await syncRepo(r);
+        const sync = () => syncRepo(r, { signal, timeoutMs: this.gitTimeoutMs });
+        const how = wf.version === 3 ? await this.retried(sync, signal) : await sync();
         this.event(item.id, how === 'cloned' ? 'repo_cloned' : 'repo_fetched', { repo: `${r.host.id}:${r.name}` });
         repo = r.cache;
         base = `origin/${item.base_branch}`;
@@ -647,6 +659,18 @@ export class Engine extends EventEmitter {
     const def = wf.stages[stage];
     const count = this.store.visits(item.id, stage) + 1;
     if (def.max_visits !== 'unbounded' && count > def.max_visits) {
+      // WF-27: the form asked often enough; the task waits with a way to give it its repository
+      if (wf.version === 3 && stage === INTERVIEW_STAGE) {
+        const missing = Object.keys(this.interviewMissing(item));
+        const notFound = typeof item.carried.repo_not_found === 'string' ? ` ('${item.carried.repo_not_found}' matched none)` : '';
+        this.block(
+          item.id,
+          missing.includes('repo')
+            ? `The form was asked ${def.max_visits} times and the task still has no repository Towercab can find${notFound}. Give it one with \`tcb op WI-${item.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`
+            : `The form was asked ${def.max_visits} times and the task still lacks ${missing.join(', ')}. Fill it in with \`tcb interview WI-${item.id} <field>=<value>\` after resuming.`,
+        );
+        return 'blocked';
+      }
       // ENG-29: version 3 asks the person instead: try again, skip this step, or drop
       if (wf.version === 3) {
         this.store.addTrail(item.id, stage, count - 1, `max_tries ${def.max_visits} reached`, this.now());
@@ -758,9 +782,14 @@ export class Engine extends EventEmitter {
       const it = this.mustItem(item.id);
       if (outcome === 'drop') return this.goTo(it, 'dropped', 'you dropped it');
       if (outcome === 'skip') {
-        this.event(item.id, 'skipped', { stage: at });
+        // ENG-30: skipping the checks is the person's decision for the commit pushed now, and that
+        // commit only; its merge still asks them first
+        const skipped = this.flow(item.version_id).stages[at]?.steps[0]?.github?.action === 'wait_for_checks' ? this.lastOutput(it, 'pushed') : null;
+        if (skipped) this.store.patchItem(item.id, { carried: { ...it.carried, checks_skipped: skipped } }, this.now());
+        this.event(item.id, 'skipped', { stage: at, ...(skipped ? { commit: skipped } : {}) });
         const n = next(at);
-        return n ? this.enterStage(it, n, `you skipped ${at}`) : this.goTo(it, 'done', `you skipped ${at}`);
+        const cur = this.mustItem(item.id);
+        return n ? this.enterStage(cur, n, `you skipped ${at}`) : this.goTo(cur, 'done', `you skipped ${at}`);
       }
       // try again: the step, and the steps after it, get their full number of tries back
       return this.enterStage(it, at, `you asked to try ${at} again`, [at, ...line.slice(line.indexOf(at) + 1)]);
@@ -805,9 +834,18 @@ export class Engine extends EventEmitter {
   asksBefore(item: Item, stage: string): boolean {
     const wf = this.flow(item.version_id);
     if (wf.version !== 3 || stage.startsWith('@')) return false;
-    if (item.escalate > 0) return true;
+    if (item.escalate > 0 || this.uncheckedMerge(item, stage)) return true;
     const def = wf.autonomy.defs[item.autonomy];
     return !def || (def.ask_before ?? []).includes(stage);
+  }
+
+  /** ENG-30: the commit a merge step would take without passing checks, because the person skipped
+   * the checks for exactly that commit; null when its checks passed or nobody skipped them. */
+  uncheckedMerge(item: Item, stage: string): string | null {
+    if (this.flow(item.version_id).stages[stage]?.steps[0]?.github?.action !== 'merge') return null;
+    const pushed = this.lastOutput(item, 'pushed');
+    if (!pushed || this.lastOutput(item, 'checked') === pushed) return null;
+    return item.carried.checks_skipped === pushed ? pushed : null;
   }
 
   /** WF-20: approve, or send back with a comment; each time the item gets to the step. */
@@ -816,17 +854,22 @@ export class Engine extends EventEmitter {
     // after a restart, or one an upgrade closed unanswered, is asked again (WF-20)
     const asked = this.store.findDecision(item.id, 'approval', item.entry, stage.id);
     if (!asked && !this.asksBefore(item, stage.id)) return 'pass';
+    // an answer given before (this visit, before a restart) does not use up a later escalation
+    const waits = !asked || asked.status === 'open' || asked.choice == null;
+    const unchecked = this.uncheckedMerge(item, stage.id);
     const d = this.openDecision(
       item,
       'approval',
       stage.id,
-      `Towercab is about to run the step "${stage.title}". Approve it, or send the work back with a comment that says what to change.`,
+      unchecked
+        ? `You skipped the checks for ${unchecked.slice(0, 7)}, so Towercab is about to merge it without passing checks. Approve the merge, or send the work back with a comment that says what to change.`
+        : `Towercab is about to run the step "${stage.title}". Approve it, or send the work back with a comment that says what to change.`,
       ['approve', 'send_back'],
       { comment: { required_if: ['send_back'] }, map: { send_back: 'fail' } },
     );
     const closed = await this.waitDecision(d, signal);
-    // an escalation is used up only once the person answered
-    if (this.mustItem(item.id).escalate > 0) this.store.patchItem(item.id, { escalate: 0 }, this.now());
+    // an escalation is used up only by the person answering now
+    if (waits && this.mustItem(item.id).escalate > 0) this.store.patchItem(item.id, { escalate: 0 }, this.now());
     return closed.choice === 'approve' ? 'pass' : 'fail';
   }
 
@@ -912,7 +955,8 @@ export class Engine extends EventEmitter {
         await this.pickLevel(item, signal);
         continue;
       }
-      if (!item.workspace && item.stage !== INTERVIEW_STAGE) {
+      // Towercab's own stages (the interview, "Your call") need no workspace
+      if (!item.workspace && !item.stage.startsWith('@')) {
         const ws = await this.ensureWorkspace(item, signal);
         if (ws === 'again') continue;
         if (!ws) return;
@@ -944,12 +988,14 @@ export class Engine extends EventEmitter {
           outcome = 'error';
           break;
         }
-        // a step that said anything but pass keeps step_idx, so a restart reads its outcome again (ENG-28)
+        // version 3: a step that said anything but pass keeps step_idx, so a restart reads its outcome
+        // again (ENG-28); version 2 moves on as it always did, so resume after a block goes on
+        if (!v3) this.store.patchItem(id, { step_idx: i + 1 }, this.now());
         if (r.outcome && r.outcome !== 'pass') {
           outcome = r.outcome;
           break;
         }
-        this.store.patchItem(id, { step_idx: i + 1 }, this.now());
+        if (v3) this.store.patchItem(id, { step_idx: i + 1 }, this.now());
       }
       if (!outcome) {
         const g = await this.runGate(this.mustItem(id), stage, visit, signal);
@@ -1322,12 +1368,13 @@ export class Engine extends EventEmitter {
         const wf = this.flow(item.version_id);
         const checks = this.line(item).some((s) => wf.stages[s]?.steps[0]?.github?.action === 'wait_for_checks');
         const checked = this.lastOutput(item, 'checked');
-        if (checks && checked !== pushed)
-          return {
-            ok: false,
-            error: `The checks have not passed on ${pushed.slice(0, 7)}, the commit Towercab pushed last, so Towercab does not merge it. Send the task through its checks again, or drop it.`,
-          };
-        r = await mergePullRequest(env, gh.method, pushed);
+        const unchecked = this.uncheckedMerge(item, item.stage);
+        const approved = this.store.findDecision(item.id, 'approval', item.entry, item.stage)?.choice === 'approve';
+        const refuse =
+          !checks || checked === pushed || (unchecked === pushed && approved)
+            ? null
+            : `The checks have not passed on ${pushed.slice(0, 7)}, the commit Towercab pushed last, and nobody skipped them, so Towercab does not merge it. Send the task through its checks again (\`tcb op WI-${item.id} goto <checks step> --reason "<why>"\`), or drop it.`;
+        r = await mergePullRequest(env, gh.method, pushed, refuse);
       }
     }
     this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, ...r.outputs } });

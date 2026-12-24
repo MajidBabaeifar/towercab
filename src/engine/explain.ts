@@ -121,6 +121,8 @@ export interface AttentionInput {
   sessions: { id: string; role: string; name: string; glyph: string }[];
   /** ENG-16: what the interview still needs, when the item is in it */
   interview?: InterviewField[];
+  /** WF-27: why the form asks again, for example a repository name that matched nothing */
+  interview_note?: string | null;
   /** the steps running now, with their sessions */
   running: { step: string; session: string | null; talk: boolean }[];
 }
@@ -165,7 +167,7 @@ export function attentionOf(a: AttentionInput): Attention | null {
   if (a.ask) return { ...base, kind: 'ask', what: 'The coordinator has a question', who: 'the coordinator', why: a.ask, session: a.sessions.find((s) => s.role === 'coordinator')?.id ?? null, reply: true };
   const coord = a.sessions.find((s) => s.role === 'coordinator');
   if (a.interview?.length)
-    return { ...base, kind: 'interview', what: 'A few details before work starts', who: 'the flow', why: null, session: coord?.id ?? null, fields: a.interview };
+    return { ...base, kind: 'interview', what: 'A few details before work starts', who: 'the flow', why: a.interview_note ?? null, session: coord?.id ?? null, fields: a.interview };
   const talk = a.running.find((r) => r.talk);
   if (talk && a.reason.startsWith('talk to')) return { ...base, kind: 'talk', what: a.reason.includes('waits for your reply') ? `${talk.step} waits for your reply` : `${talk.step} wants to talk it through with you`, who: talk.step, why: 'The conversation is in its terminal: read its question there and type your answer.', session: talk.session };
   if (a.reason.endsWith('seems idle')) {

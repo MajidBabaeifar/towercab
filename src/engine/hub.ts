@@ -517,6 +517,10 @@ export class Hub {
         open,
         sessions,
         interview: item.stage === INTERVIEW_STAGE && item.status === 'active' ? this.interviewFields(item) : [],
+        interview_note:
+          typeof item.carried.repo_not_found === 'string'
+            ? `No repository your GitHub sign-in reaches is called '${item.carried.repo_not_found}'. Give its full name, like github:<owner>/<name>, or the name as it is on GitHub.`
+            : null,
         running: runs
           .filter((r) => r.status === 'running' && r.entry === item.entry)
           .map((r) => ({ step: r.step, session: r.session_id, talk: wf.stages[r.stage]?.steps.find((x) => x.id === r.step)?.session?.talk === 'required' })),
@@ -903,7 +907,8 @@ export class Hub {
         const wf = this.e.flow(item.version_id);
         const lv = wf.autonomy.levels;
         // ENG-29: version 3 levels may be listed in any order: a level that asks at least as much is harmless
-        if (wf.version === 3) return lv.includes(opArgs[0]) && stepsNoLongerAsked(wf, item, opArgs[0]).length === 0;
+        // a task held on a level the flow does not have waits for the person's pick, never the coordinator's
+        if (wf.version === 3) return lv.includes(opArgs[0]) && (item.autonomy === '' || lv.includes(item.autonomy)) && stepsNoLongerAsked(wf, item, opArgs[0]).length === 0;
         return lv.indexOf(opArgs[0]) >= 0 && lv.indexOf(opArgs[0]) < lv.indexOf(item.autonomy);
       }
       return true;

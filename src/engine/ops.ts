@@ -274,6 +274,12 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
       await e.restartItem(id, () => {
         e.store.patchItem(id, { repo, base_branch: wf.version === 3 ? '' : item.base_branch, ...(item.status === 'blocked' ? { status: 'active' as const, blocked_reason: null } : {}) }, now());
         log({ repo });
+        // a task stopped at the form goes on: to the form again only if something else is missing
+        const it = e.mustItem(id);
+        if (it.stage === INTERVIEW_STAGE) {
+          e.store.resetVisits(id, [INTERVIEW_STAGE]);
+          e.enterStage(it, Object.keys(e.interviewMissing(it)).length ? INTERVIEW_STAGE : e.line(it)[0], 'repository set');
+        }
       });
       break;
     }

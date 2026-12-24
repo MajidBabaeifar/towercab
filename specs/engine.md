@@ -385,15 +385,19 @@ and then asks the person. It never goes to `on_fail` (WF-21).
   repository, and looking it up on GitHub, are tried again the same way before the item is blocked.
 - Every call to GitHub or git in a GitHub step gives up after a time limit (2 minutes; 10 for a
   push or a fetch), which counts as a technical problem, and stops at once when the item is
-  cancelled, upgraded or Towercab shuts down.
+  cancelled, upgraded or Towercab shuts down. So does cloning or fetching the item's repository
+  before work starts (10 minutes); a clone that did not finish is removed, so the next try clones
+  again.
 - A step's result is only used while its item is still running: one that arrives after the item
-  was stopped is dropped and the step runs again. A step that said anything but pass leaves the
-  item at that step until the outcome is acted on, so a restart in between reads the outcome
-  again instead of passing over it.
+  was stopped is dropped and the step runs again. In version 3 a step that said anything but pass
+  leaves the item at that step until the outcome is acted on, so a restart in between reads the
+  outcome again instead of passing over it. Version 2 moves past the step as before, so `resume`
+  after a block that came from a step's outcome goes on.
 - Verified by: `v3: a technical problem retries with growing pauses, then asks the person, never on_fail`,
   `v3: a closed pull request and checks past give_up_after are technical problems`,
   `v3: an upgrade while checks report red does not lose the red`, `v3: a failed clone is tried again before the task is blocked`,
-  `v3: a GitHub call that hangs gives up, and a cancelled task is not merged`
+  `v3: a GitHub call that hangs gives up, and a cancelled task is not merged`,
+  `v3: a clone that hangs gives up, and cancel stops it at once`, `v2: resume after a block from a step outcome goes on`
 
 ### ENG-29 · "Your call": try again, skip or drop
 
@@ -420,12 +424,14 @@ know and for changing an item's level.
   would no longer ask about.
 - The coordinator may change a level on its own only to one that asks at least as much, compared
   this way and not by the order the levels are written in; anything else needs the owner's words
-  or becomes a proposal (AGT-8).
+  or becomes a proposal (AGT-8). For a task held on a level the flow does not have, picking one is
+  always the person's: the coordinator needs their words.
 - Verified by: `v3: max_tries asks the person to try again, skip or drop`,
   `v3: a task naming a level the flow does not have is held until the person picks one`,
   `v3: once work has started a level only changes to one that asks at least as much`,
   `v3: a level picked before an upgrade that removed it is asked again`, `v3: the interview is not started work for a level change`,
-  `v3: the coordinator may only tighten a level on its own, whatever the order of levels`
+  `v3: the coordinator may only tighten a level on its own, whatever the order of levels`,
+  `v3: the coordinator cannot pick the level of a task held on an unknown one`
 
 ### ENG-30 · Towercab does the GitHub steps itself
 
@@ -435,8 +441,8 @@ its place later.
 
 - `src/github.ts`: the steps use only the `GitHubApi` interface; `GhCli` answers it with `gh`.
 - Towercab records the commit it pushes for the item. It never merges a commit other than that one
-  once its checks passed and the person approved what came before, and it never overwrites a
-  commit it did not push itself.
+  once its checks passed (or the person skipped them for that commit) and the person approved what
+  came before, and it never overwrites a commit it did not push itself.
 - `open_pull_request` pushes the item's branch. A push that only moves the branch forward is a
   plain push. When the branch on GitHub is exactly the commit Towercab pushed last and the
   workspace no longer builds on it (a rebase), it pushes with `--force-with-lease` against that
@@ -456,9 +462,13 @@ its place later.
   workflows is a technical problem, never a pass. A conflict with the base is a "no", with the base
   fetched first, so `origin/<base>` is ready to rebase onto.
 - `merge` merges with `method` (`squash` by default) and deletes the branch. It merges only the
-  pushed commit, and only when the item's last passing checks were of that commit; it tells GitHub
-  so (`--match-head-commit`), and a head GitHub still shows otherwise after a minute is someone
-  else's push. It waits up to a minute for GitHub to know whether it can merge, tries again up to four times when GitHub says the
+  pushed commit; it tells GitHub so (`--match-head-commit`), and a head GitHub still shows
+  otherwise after a minute is someone else's push. A pull request already merged at that commit
+  passes. Otherwise it merges only when the item's last passing checks were of that commit, or the
+  person explicitly skipped the checks step at "Your call" while that commit was the one pushed:
+  their decision for that commit only, and the merge then always asks them first, at every level
+  ("You skipped the checks for <commit> …"). Any other case (for example `goto merge` past running
+  checks) is refused as a technical problem. It waits up to a minute for GitHub to know whether it can merge, tries again up to four times when GitHub says the
   base branch was just modified, and passes only when GitHub says the pull request is merged. A
   conflict is a "no", with the base fetched first.
 - Verified by: `v3: a task runs to merged at the careful level`, `v3: a task runs to merged at the normal level`,
@@ -472,7 +482,9 @@ its place later.
   `v3: a commit someone else pushed to the branch is never overwritten`, `v3: checks wait until GitHub shows the pushed commit`,
   `v3: merge takes only the commit that was checked and approved`,
   `v3: GitHub failing to say whether there are workflows is a technical problem`,
-  `v3: a pull request closed on GitHub is not replaced by a new one`
+  `v3: a pull request closed on GitHub is not replaced by a new one`,
+  `v3: skipped checks let exactly that commit merge, after the person approves it`,
+  `v3: a pull request already merged at the pushed commit passes`
 
 ## Out of scope
 

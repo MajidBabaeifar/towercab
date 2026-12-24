@@ -356,11 +356,12 @@ export function logTail(log: string): string {
   return lines.slice(Math.max(0, end - 200), end).join('\n').trimEnd();
 }
 
-/** Merges `expected`, the commit whose checks passed and that the person approved, and passes only
- * when GitHub says the pull request is merged. GitHub refuses when the branch's head is another
+/** Merges `expected`, the commit whose checks passed (or whose checks the person skipped) and that
+ * the person approved, and passes only when GitHub says the pull request is merged. `refuse` says
+ * why Towercab may not merge it; a pull request already merged at `expected` still passes. GitHub refuses when the branch's head is another
  * commit. Waits for GitHub to know whether it can merge, tries again when the base just changed,
  * and a conflict is a "no". */
-export async function mergePullRequest(env: StepEnv, method: 'squash' | 'merge' | 'rebase', expected: string): Promise<GitHubResult> {
+export async function mergePullRequest(env: StepEnv, method: 'squash' | 'merge' | 'rebase', expected: string, refuse: string | null = null): Promise<GitHubResult> {
   const stale = { at: null as number | null };
   const view = async () => {
     const pr = await env.api.pullRequest(env.repo, env.branch, env.signal);
@@ -388,7 +389,11 @@ export async function mergePullRequest(env: StepEnv, method: 'squash' | 'merge' 
     await env.git(['fetch', 'origin', pr.baseRefName]);
     return { outcome: 'fail', why: conflict(pr), outputs: { conflict: true } };
   };
-  let pr = await settle(await view());
+  // a pull request already merged at this commit passes, even when Towercab itself would not merge it
+  let pr = await view();
+  if (pr.state === 'MERGED') return merged(pr);
+  if (refuse) throw new Error(refuse);
+  pr = await settle(pr);
   if (pr.state === 'MERGED') return merged(pr);
   if (pr.state !== 'OPEN') throw new Error(`${pr.url} was closed on GitHub. Reopen it there and try again, or drop the task.`);
   if (pr.mergeable === 'CONFLICTING') return conflicted(pr);

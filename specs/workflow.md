@@ -268,14 +268,16 @@ level waits for the person's approval, every time it gets there.
   back goes). It opens each time the item reaches the step, including after the work came back.
   Once asked, it is answered: an approval still open when Towercab restarts keeps waiting, and one
   an upgrade closed is asked again, even if the level (or a used-up escalation) would no longer ask.
-  An escalation is used up only when the person answers.
+  An escalation is used up only when the person answers that approval then: an approval answered
+  earlier on the same visit (before a restart) does not use up an escalation made since.
 - The page describes each level from its list: "Asks you before: open pull request and merge",
   "Never asks you before a step".
 - Verified by: `v3: ask_me_before naming no step is an error naming the level`, `v3: two default levels are an error`,
   `v3: without a default level a task without one is asked before every step`,
   `v3: the approval asks again each time the task gets to the step`, `v3: the page describes levels from ask_me_before`,
   `v3: send back needs a comment and goes to on_fail with it`,
-  `v3: an open approval survives a restart and an upgrade, also when escalated`
+  `v3: an open approval survives a restart and an upgrade, also when escalated`,
+  `v3: an escalation made while an approved step runs survives a restart`
 
 ### WF-21 · Flows are steps that say yes or no
 
@@ -362,9 +364,12 @@ name, without a list in the flow.
 - An item's `repo` is `github:<owner>/<name>`, or a bare name looked up among the repositories the
   GitHub sign-in owns or reaches through its organisations; the main branch comes from GitHub. A
   bare name that matches two asks the person which. One that matches none is asked for again in the
-  flow's form when the flow `needs` a repo, saying which name matched nothing; otherwise the item
-  is blocked with a sentence that says how to give it one (`set_repo`, ENG-15), after which it
-  carries on. An absolute folder is used as it is.
+  flow's form when the flow `needs` a repo, and the form's card says which name matched nothing;
+  otherwise the item is blocked with a sentence that says how to give it one (`set_repo`, ENG-15,
+  with its `--reason`), after which it carries on. After the form's visit limit (3) the item is
+  blocked the same way, and `set_repo` takes it on to its first step. A task whose flow needs a
+  repository never works in a plain folder instead, and Towercab's own stages (the form, "Your
+  call") get no workspace. An absolute folder is used as it is.
 - Verified by: `v3: a source starts the flow that names it, and New item asks what ask_for says`,
   `v3: a plugin ticket carries its level and a refuse_reason keeps it out`, `v3: a flow with needs asks for what a task does not have`,
   `v3: a bare repository name is looked up with the GitHub sign-in`,
