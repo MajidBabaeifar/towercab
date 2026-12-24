@@ -1,4 +1,4 @@
-// The tcb command (CLI-1..CLI-4, CLI-7, CLI-8, CLI-11, CLI-12). Exit codes: 0 ok, 1 server error, 2 usage, 3 no server running, 4 wait timed out.
+// The tcb command (CLI-1..CLI-4, CLI-7, CLI-8, CLI-11, CLI-12, CLI-14). Exit codes: 0 ok, 1 server error, 2 usage, 3 no server running, 4 wait timed out.
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -15,6 +15,7 @@ import { Clock } from '../util/clock.ts';
 import { codeCommit, staleNotice } from '../util/commit.ts';
 import { formatAge, parseDuration } from '../util/duration.ts';
 import { doctor, formatChecks } from './doctor.ts';
+import { githubAnnotation, githubSummary } from './github.ts';
 import { GUIDE, installSkill, matches, restartServer, type Row, screenText, startServer, stopServer, type WaitFor } from './headless.ts';
 
 class Usage extends Error {}
@@ -62,7 +63,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   serve [--port 7420] [--open] [--time-scale f] [--adapter-override a=mock] [--workflow f]
   start [serve options] | stop | restart                  (the server in the background)
   app [serve options]                                     (the desktop app; starts the server)
-  validate [--workflow f]
+  validate [--workflow f] [--format github]              (github: problems as pull request annotations)
   doctor [--workflow f]                                   (is this machine ready? changes nothing)
   reload | status
   items [--section s] [--stage s] [--status s] [--all]    (--all: also items cancelled over a day ago)
@@ -332,7 +333,15 @@ export async function main(argv: string[]): Promise<number> {
       await serve(a, home);
       return -1; // keep running
     case 'validate': {
+      const format = a.flags.format === undefined ? 'text' : String(a.flags.format);
+      if (format !== 'text' && format !== 'github') throw new Usage(`--format takes text or github, not '${format}'`);
       const r = loadWorkflowFile(home, (a.flags.workflow as string) ?? 'workflow.yaml');
+      if (format === 'github') {
+        // CLI-14: for a CI job, so no server lookup and no git: only the flow's files are read.
+        for (const d of r.diagnostics) console.log(githubAnnotation(d, process.cwd()));
+        console.log(githubSummary(r.diagnostics, !!r.workflow));
+        return r.workflow ? 0 : 1;
+      }
       if (a.flags.json) console.log(JSON.stringify({ ok: !!r.workflow, diagnostics: r.diagnostics }, null, 2));
       else {
         for (const d of r.diagnostics) console.log(formatDiagnostic(d));

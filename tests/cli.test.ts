@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { parse } from 'yaml';
 import { parseLine } from '../src/engine/sources.ts';
 import { codeCommit, staleNotice } from '../src/util/commit.ts';
 import { formatAge } from '../src/util/duration.ts';
@@ -393,4 +396,153 @@ test('cli: items --all shows older cancelled items', async () => {
   } finally {
     await b.close();
   }
+});
+
+/** tcb run from `cwd`, as a CI job runs it from the repository's root, with only the given environment. */
+const runIn = (cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) =>
+  new Promise<{ status: number | null; stdout: string; stderr: string }>((res) => {
+    const p = spawn(process.execPath, [...WF.slice(0, 1), resolve(WF[1]), ...args], { cwd, env });
+    let stdout = '';
+    let stderr = '';
+    p.stdout.on('data', (d) => {
+      stdout += d;
+    });
+    p.stderr.on('data', (d) => {
+      stderr += d;
+    });
+    p.on('close', (status) => res({ status, stdout, stderr }));
+  });
+
+test('cli: validate --format github puts each problem on its line', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'tcb-repo-'));
+  const flow = wf(`actors:
+  agent: { adapter: mock }
+stages:
+  - { id: build, gate: [{ approval: { id: G1 } }], colour: blue }
+  - { id: "x\\n::add-mask::oops" }
+"bad,key\\n::warning file=a::fake": 1
+`);
+  mkdirSync(join(repo, 'flows', 'main'), { recursive: true });
+  writeFileSync(join(repo, 'flows', 'main', 'workflow.yaml'), flow);
+  mkdirSync(join(repo, 'flows', 'main', 'prompts'));
+  writeFileSync(join(repo, 'flows', 'main', 'prompts', 'p.md'), 'Do it.');
+  const lines = flow.split('\n');
+  const line = lines.findIndex((l) => l.includes('colour')) + 1;
+  const col = lines[line - 1].indexOf('blue') + 1;
+
+  const r = await runIn(repo, process.env, '--home', 'flows/main', 'validate', '--format', 'github');
+  assert.equal(r.status, 1, r.stderr);
+  const out = r.stdout.trimEnd().split('\n');
+  assert.ok(out.includes(`::error file=flows/main/workflow.yaml,line=${line},col=${col},title=E101::stages.0.colour: unknown key 'colour' (allowed: id, title, phase, description, progress, finishing, steps, gate, on, max_visits, on_exhausted, needs)`), r.stdout);
+  assert.ok(out.some((l) => /^::warning file=flows\/main\/workflow\.yaml,line=\d+,col=\d+,title=W%3Aempty-stage::/.test(l)), r.stdout);
+  // text from the flow stays inside its own command: escaped, never a line of its own
+  assert.match(r.stdout, /%0A::add-mask::oops/);
+  assert.match(r.stdout, /bad,key%0A::warning file=a::fake/);
+  const last = out.pop();
+  assert.match(last ?? '', /^invalid: \d+ errors?, \d+ warnings?$/);
+  for (const l of out) assert.match(l, /^::(error|warning) file=flows\/main\/workflow\.yaml,line=\d+,col=\d+,title=[^:,]+::/);
+
+  const ok = await runIn(resolve('.'), process.env, '--home', 'examples/delivery', 'validate', '--format', 'github');
+  assert.equal(ok.status, 0, ok.stdout);
+  assert.equal(ok.stdout, 'ok: the flow is valid\n');
+
+  const plain = run(join(repo, 'flows', 'main'), 'validate');
+  assert.equal(plain.status, 1);
+  assert.match(plain.stdout, new RegExp(`^${join(repo, 'flows', 'main', 'workflow.yaml')}:${line}:${col}: error E101: stages\\.0\\.colour: unknown key 'colour'`, 'm'));
+  assert.match(plain.stdout, /\ninvalid\n$/);
+  assert.equal(run(repo, 'validate', '--format', 'xml').status, 2);
+});
+
+test("cli: validate --format github runs nothing from the flow's repository", async () => {
+  // A stranger's pull request: every way the repository could run code is a trap that leaves a file.
+  const ran = mkdtempSync(join(tmpdir(), 'tcb-ran-'));
+  const trapJs = (name: string) => `require('node:fs').writeFileSync(${JSON.stringify(join(ran, name))}, '');\n`;
+  const trapMjs = (name: string) => `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(join(ran, name))}, '');\n`;
+  const bin = mkdtempSync(join(tmpdir(), 'tcb-bin-'));
+  for (const cmd of ['git', 'gh', 'claude', 'codex', 'opencode', 'node', 'npm', 'npx', 'sh', 'bash', 'curl', 'touch']) {
+    writeFileSync(join(bin, cmd), `#!/bin/sh\n: > ${JSON.stringify(join(ran, cmd))}\n`);
+    chmodSync(join(bin, cmd), 0o755);
+  }
+  let hits = 0;
+  const srv = createServer((_q, s) => {
+    hits++;
+    s.end('{}');
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const port = (srv.address() as AddressInfo).port;
+
+  const repo = gitRepo(mkdtempSync(join(tmpdir(), 'tcb-stranger-')));
+  const files: Record<string, string> = {
+    'workflow.yaml': `version: 2
+name: stranger
+sources:
+  tracker: { kind: plugin, module: plugins/tracker.mjs, poll: PT5M }
+defaults:
+  session: { context: fresh }
+  workspace: none
+coordinator: { actor: agent, prompt: prompts/p.md }
+actors:
+  agent: { adapter: claude }
+  build: { run: [node, "\${TCB_HOME}/scripts/build.mjs"] }
+  shell: { run: "touch ${join(ran, 'shell')}" }
+stages:
+  - { id: build, steps: [{ id: b, actor: build }, { id: s, actor: shell }] }
+`,
+    'prompts/p.md': 'Coordinate.',
+    'scripts/build.mjs': trapMjs('script'),
+    'plugins/tracker.mjs': trapMjs('plugin'),
+    'package.json': JSON.stringify({ name: 'flow', type: 'module', scripts: { preinstall: `touch ${join(ran, 'npm')}`, prepare: `touch ${join(ran, 'npm')}` } }),
+    'node_modules/yaml/package.json': JSON.stringify({ name: 'yaml', main: 'index.js' }),
+    'node_modules/yaml/index.js': trapJs('module'),
+    '.npmrc': `script-shell=${join(bin, 'sh')}\n`,
+    'run/server.json': JSON.stringify({ port, pid: process.pid }),
+    'run/server.token': 'token-from-the-repo',
+  };
+  for (const [p, c] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo, p)), { recursive: true });
+    writeFileSync(join(repo, p), c);
+  }
+  writeFileSync(join(repo, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\n: > ${JSON.stringify(join(ran, 'hook'))}\n`);
+  chmodSync(join(repo, '.git', 'hooks', 'post-checkout'), 0o755);
+
+  try {
+    // no secrets, no sign-in: an empty home, and a PATH where every program is a trap
+    const env = { PATH: bin, HOME: mkdtempSync(join(tmpdir(), 'tcb-nohome-')) };
+    const r = await runIn(repo, env, '--home', '.', 'validate', '--format', 'github');
+    assert.equal(r.stdout, 'ok: the flow is valid\n', r.stderr);
+    assert.equal(r.status, 0);
+    assert.equal(r.stderr, '');
+    assert.deepEqual(readdirSync(ran), [], 'nothing from the repository ran');
+    assert.equal(hits, 0, 'no request went out');
+  } finally {
+    srv.close();
+  }
+});
+
+test('cli: the validate action pins its actions and runs tcb validate', () => {
+  const action = parse(readFileSync('validate/action.yml', 'utf8')) as {
+    inputs: Record<string, { default?: string; required?: boolean }>;
+    runs: { using: string; steps: { uses?: string; run?: string; with?: Record<string, unknown>; 'working-directory'?: string }[] };
+  };
+  assert.deepEqual(Object.keys(action.inputs), ['path']);
+  assert.equal(action.inputs.path.default, '.');
+  assert.equal(action.runs.using, 'composite');
+  const steps = action.runs.steps;
+  for (const s of steps.filter((x) => x.uses)) assert.match(s.uses ?? '', /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, 'third-party actions are pinned to a commit');
+  assert.equal(steps.find((s) => s.uses?.startsWith('actions/setup-node@'))?.with?.['node-version'], 24);
+  const install = steps.find((s) => s.run?.startsWith('npm ci'));
+  assert.match(install?.run ?? '', /^npm ci --omit=dev --omit=optional --ignore-scripts\b/);
+  assert.equal(install?.['working-directory'], '${{ github.action_path }}/..', "installs in Towercab's own checkout");
+  assert.equal(steps.at(-1)?.run, 'node "$TCB" --home "$FLOW" validate --format github');
+  for (const s of steps) assert.doesNotMatch(s.run ?? '', /\$\{\{/, 'inputs reach the shell as variables, never as text in the script');
+
+  const readme = readFileSync('README.md', 'utf8');
+  const block = /## Check your flow on every pull request[\s\S]*?```yaml\n([\s\S]*?)```/.exec(readme)?.[1];
+  assert.ok(block, 'the README shows the workflow to copy');
+  const flow = parse(block) as { permissions: unknown; jobs: Record<string, { name: string; steps: { uses?: string }[] }> };
+  assert.deepEqual(flow.permissions, { contents: 'read' });
+  const job = Object.values(flow.jobs)[0];
+  assert.equal(job.name, 'Towercab: validate the flow');
+  assert.ok(job.steps.some((s) => s.uses?.startsWith('MajidBabaeifar/towercab/validate@')));
+  assert.match(readFileSync('.github/workflows/ci.yml', 'utf8'), /- uses: \.\/validate\n\s+with:\n\s+path: examples\/delivery\n/);
 });

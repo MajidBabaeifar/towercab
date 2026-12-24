@@ -50,10 +50,25 @@ jobs:
       - run: npm test
       - run: npm run test:e2e
 
+  validate:
+    name: "Towercab: validate examples/delivery with the validate action"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # CLI-14: the action as others use it, so a broken action shows here
+      - uses: ./validate
+        with:
+          path: examples/delivery
+
   ci-ok:
     name: All required checks passed
     if: always()
-    needs: [checks, sast, check]
+    needs: [checks, sast, check, validate]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}

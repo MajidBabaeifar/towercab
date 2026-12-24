@@ -21,7 +21,7 @@ Every command shares the same global options and exit codes.
 The CLI covers serving, checking, listing, creating, attaching and deciding.
 
 - `serve [--port] [--open] [--time-scale f] [--adapter-override a=mock] [--workflow f]`,
-  `validate [--workflow f]`, `doctor [--workflow f]` (CLI-8), `reload`, `status`, `items [--section] [--stage] [--status] [--all]` (CLI-13),
+  `validate [--workflow f] [--format github]` (CLI-14), `doctor [--workflow f]` (CLI-8), `reload`, `status`, `items [--section] [--stage] [--status] [--all]` (CLI-13),
   `show <item>`, `create --title T [...]` / `create --line "a3 KEY title"`, `load <source> [--repo name]` (CLI-6),
   `attach <item|session> [--child step] [--ro]` (Ctrl-] detaches),
   `answer <item> "text" [--decision n]` (to the agent that asked, else the one working, UI-16),
@@ -196,3 +196,33 @@ the same, with a "show older" link. Nothing is deleted.
   and turns the link into `hide older`.
 - Verified by: `api: items leaves out cancelled items older than a day unless asked`,
   `cli: items --all shows older cancelled items`, `manual: show older in the sidebar's Done section`
+
+### CLI-14 · The flow checked on every pull request
+
+Anyone who keeps a Towercab flow in a GitHub repository can have it checked on every pull request
+with a few lines, and each problem shows on its line in the pull request. The check is `tcb validate`
+itself, so nothing is validated twice in two places.
+
+- `tcb validate --format github` prints each problem in GitHub's workflow-command notation:
+  `::error file=<path>,line=<l>,col=<c>,title=<code>::<message>`, warnings as `::warning`. The path
+  is relative to the current folder (the repository's root in a GitHub job), with `/` as separator.
+  Properties escape `%`, CR, LF, `:` and `,`, and messages `%`, CR and LF, so text from the flow
+  cannot start a line of its own or inject another workflow command. The last line is
+  `ok: the flow is valid` (with `(<w> warnings)` when there are some) or
+  `invalid: <e> errors, <w> warnings`, with no text taken from the flow. Exit codes are those of `validate`. The plain output and `--json` are
+  unchanged; another `--format` is a usage error (exit 2).
+- In this format `validate` does not look for a running server and does not run git (CLI-7's
+  notice is for a person at a terminal), so it reads only the flow's files.
+- The composite action `validate/action.yml` in this repository (`uses:
+  MajidBabaeifar/towercab/validate@<ref>` after `actions/checkout`) sets up Node 24, runs
+  `npm ci --omit=dev --omit=optional --ignore-scripts` in its own checkout, and runs
+  `tcb --home <path> validate --format github` from the repository's root. Its one input, `path`,
+  is the folder with the flow, default `.`. Actions it uses are pinned to a commit.
+- Validation needs no secrets, sign-in or network, and runs nothing from the flow's repository: its
+  scripts, plugins, prompts and packages are read at most, never executed, so a pull request from a
+  stranger is safe to check. The README shows the workflow to copy (job "Towercab: validate the
+  flow", `permissions: contents: read`), and this repository's CI runs the action on
+  `examples/delivery`.
+- Verified by: `cli: validate --format github puts each problem on its line`,
+  `cli: validate --format github runs nothing from the flow's repository`,
+  `cli: the validate action pins its actions and runs tcb validate`
