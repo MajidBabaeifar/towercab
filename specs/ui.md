@@ -43,9 +43,12 @@ autonomy level.
 
 - Opened by the button, the `N` key or the palette. Fields: the request (one line is enough),
   how to start when the flow has more than one manual source (each with its own `title` and
-  `description`, WF-5), a repository from the flow's `repos`, and an autonomy level with its
-  description. A source's `choose` says which of the last two are asked; with `choose: []` the
-  agent asks for everything. Ctrl+Enter creates it and opens the item, or its agent's terminal
+  `description`, WF-5), a repository (typed, with the flow's `repos` as suggestions; any
+  `github:<owner>/<name>` or a bare name, WF-27), and an autonomy level with its description (the
+  empty choice says which level is the default, or that none is and the item is asked before every
+  step, WF-20). A source's `choose` (`ask_for` in version 3) says which of the last two are asked;
+  with `choose: []` the agent asks for everything. The item's level pill says "no level" for an
+  item without one. Ctrl+Enter creates it and opens the item, or its agent's terminal
   when nothing was asked.
 - `tcb create --line "[<level>] [<KEY>] <title>"` still creates one from a single line.
 - Verified by: `cli: create line parses level, key and title`

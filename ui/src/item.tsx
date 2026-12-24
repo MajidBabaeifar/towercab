@@ -124,8 +124,8 @@ function Header({ d, state, reload, now }: { d: Detail; state: State | null; rel
           {final ? `ended ${ago(d.section_since, now)}` : `${d.stage_title}${d.visit > 1 ? `, visit ${d.visit}${d.max_visits !== 'unbounded' ? ` of ${d.max_visits}` : ''}` : ''}${d.attention ? '' : ` · ${d.reason}`}`}
         </span>
         {d.repo && <span class="pill">{repoName(d.repo)}</span>}
-        <span class="pill" title={note ? `Autonomy ${d.autonomy}: ${note}` : 'Autonomy level'}>
-          {d.autonomy}
+        <span class="pill" title={note ? `Level ${d.autonomy}: ${note}` : d.autonomy ? 'Level' : 'No level: asks you before every step'}>
+          {d.autonomy || 'no level'}
         </span>
         {d.commands.mode && <span class="pill" title={d.commands.modes[d.commands.mode]}>commands: {d.commands.mode}</span>}
         {d.links.map((l) => (

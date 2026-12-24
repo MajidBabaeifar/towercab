@@ -325,7 +325,7 @@ export class WfServer {
     const live = [...e.sessions.live.keys()].map((id) => e.store.session(id));
     const g = e.latest ? e.global() : null;
     return {
-      workflow: e.latest ? { name: e.latest.wf.name, version: e.latest.id, levels: e.latest.wf.autonomy.levels, level_notes: Object.fromEntries(Object.entries(e.latest.wf.autonomy.defs).map(([k, d]) => [k, d.description ?? ''])) } : null,
+      workflow: e.latest ? { name: e.latest.wf.name, version: e.latest.id, levels: e.latest.wf.autonomy.levels, default_level: e.latest.wf.autonomy.default, level_notes: Object.fromEntries(Object.entries(e.latest.wf.autonomy.defs).map(([k, d]) => [k, d.description ?? ''])) } : null,
       invalid: e.invalid?.map(formatDiagnostic) ?? null,
       stale: staleNotice(this.commit, this.checkout()),
       counts: { working: rows.filter((r) => r.section === 'agent_working').length },
