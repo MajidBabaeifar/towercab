@@ -52,22 +52,24 @@ export interface GitHubApi {
   gitAuth(url: string): string[];
 }
 
-/** The person's `gh` sign-in. `bin` is the gh command (tests use a fake). */
+/** The person's `gh` sign-in. `bin` is the gh command, or a command and its first arguments (tests
+ * run a fake with their own node, so nothing depends on PATH). */
 export class GhCli implements GitHubApi {
-  bin: string;
+  bin: string | string[];
   /** how long one gh call may take before it counts as GitHub being unreachable */
   timeoutMs: number;
-  constructor(bin = 'gh', opts: { timeoutMs?: number } = {}) {
+  constructor(bin: string | string[] = 'gh', opts: { timeoutMs?: number } = {}) {
     this.bin = bin;
     this.timeoutMs = opts.timeoutMs ?? 120_000;
   }
 
   run(args: string[], signal?: AbortSignal): Promise<string> {
     signal?.throwIfAborted();
+    const [cmd, ...first] = typeof this.bin === 'string' ? [this.bin] : this.bin;
     return new Promise((ok, fail) => {
       execFile(
-        this.bin,
-        args,
+        cmd,
+        [...first, ...args],
         { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: this.timeoutMs, killSignal: 'SIGKILL', signal, env: { ...process.env, GH_PROMPT_DISABLED: '1' } },
         (err, stdout, stderr) => {
           if (signal?.aborted) return fail(signal.reason);
@@ -136,7 +138,7 @@ export class GhCli implements GitHubApi {
   }
 
   gitAuth(url: string): string[] {
-    return url.startsWith('https://') ? ['-c', 'credential.helper=', '-c', `credential.helper=!${this.bin} auth git-credential`] : [];
+    return url.startsWith('https://') ? ['-c', 'credential.helper=', '-c', `credential.helper=!${typeof this.bin === 'string' ? this.bin : this.bin.join(' ')} auth git-credential`] : [];
   }
 }
 

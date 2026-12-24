@@ -283,6 +283,12 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
       case 'level_picked':
         add('you', `picked the level ${str('to')}`, 'you');
         break;
+      case 'repo_lookup':
+        add('tcb', `Looking up the repository ${str('name')} on GitHub`);
+        break;
+      case 'repo_lookup_failed':
+        add('tcb', `Could not ask GitHub about ${str('name')} (try ${str('try')} of ${str('tries')})`, 'bad', str('error') || null);
+        break;
       case 'repo_found':
         add('tcb', `Found ${str('name')} on GitHub: ${str('repo').replace(/^github:/, '')}, main branch ${str('base')}`);
         break;

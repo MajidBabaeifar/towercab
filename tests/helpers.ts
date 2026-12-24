@@ -11,6 +11,10 @@ import { Sessions } from '../src/sessions.ts';
 import { Store } from '../src/store.ts';
 import { Clock } from '../src/util/clock.ts';
 
+// Tests are hermetic: git settings the runner inherited (a Towercab session's no-push config, a git
+// hook's GIT_DIR) must not reach the local repositories the tests make and push to.
+for (const k of Object.keys(process.env)) if (/^GIT_(CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)|DIR|WORK_TREE|INDEX_FILE|NAMESPACE)$/.test(k)) delete process.env[k];
+
 export const REPORT_SCHEMA = JSON.stringify({ type: 'object', required: ['summary'], properties: { summary: { type: 'string' } } });
 export const VERDICT_SCHEMA = JSON.stringify({ type: 'object', required: ['verdict'], properties: { verdict: { enum: ['pass', 'fail'] } } });
 

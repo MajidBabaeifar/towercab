@@ -64,7 +64,7 @@ function v3Home(files: Record<string, string> = {}, state: Record<string, unknow
     home,
     remotes,
     file,
-    engine: { github: new GhCli(FAKE_GH), githubUrl: `file://${remotes}` },
+    engine: { github: new GhCli([process.execPath, FAKE_GH]), githubUrl: `file://${remotes}` },
     state: () => JSON.parse(readFileSync(file, 'utf8')),
     set(patch) {
       writeFileSync(file, JSON.stringify({ ...this.state(), ...patch }));
@@ -1034,7 +1034,7 @@ test('v3: a pull request closed on GitHub is not replaced by a new one', async (
 
 test('v3: a GitHub call that hangs gives up, and a cancelled task is not merged', async () => {
   const h = v3Home({}, { slow: { view: 5000 } });
-  const b = await start(h, { github: new GhCli(FAKE_GH, { timeoutMs: 200 }) });
+  const b = await start(h, { github: new GhCli([process.execPath, FAKE_GH], { timeoutMs: 200 }) });
   try {
     const it = create(b, { level: 'hands_off' });
     const asked = await until(() => b.store.openDecisions(it.id).find((d) => d.ref === 'your call'), 20_000, 'asks the person');
@@ -1354,6 +1354,24 @@ test('v3: a bare name matching two repositories is asked, and one matching none 
     assert.equal(h.state().prs[0].repo, 'other/shop');
     const none = create(b, { level: 'hands_off', repo: 'nowhere' });
     await until(() => b.store.events(none.id).some((e) => e.type === 'repo_not_found' && (e.data as { name: string }).name === 'nowhere'), 10_000, 'says none matched');
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: a repository lookup shows in the history from its first failed try', async () => {
+  // GitHub does not answer the first two times
+  const h = v3Home({}, { down: 2 });
+  const b = await start(h);
+  try {
+    const it = create(b, { level: 'hands_off' });
+    await until(() => b.store.events(it.id).some((e) => e.type === 'repo_found'), 10_000, 'the repository is found');
+    const seen = b.store.events(it.id).filter((e) => e.type.startsWith('repo_')).map((e) => (e.type === 'repo_lookup_failed' ? `${e.type} ${(e.data as { try: number }).try}` : e.type));
+    assert.deepEqual(seen.slice(0, 4), ['repo_lookup', 'repo_lookup_failed 1', 'repo_lookup_failed 2', 'repo_found']);
+    const { activityOf } = await import('../src/engine/explain.ts');
+    const lines = activityOf(b.e.wf, b.store.events(it.id), (x) => x).map((a) => a.text);
+    assert.ok(lines.includes('Looking up the repository shop on GitHub'), lines.join('\n'));
+    assert.ok(lines.includes('Could not ask GitHub about shop (try 1 of 4)'), lines.join('\n'));
   } finally {
     await b.close();
   }

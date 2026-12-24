@@ -531,13 +531,17 @@ export class Engine extends EventEmitter {
     if (repo.startsWith('github:') && item.base_branch) return item;
     let found: Awaited<ReturnType<typeof findRepo>> | undefined;
     let problem = '';
+    // WF-27: the item's history says what Towercab is doing, and each failed try, from the first one
+    this.event(item.id, 'repo_lookup', { name: repo });
     for (let i = 0; i <= RETRIES && !found; i++) {
       try {
         found = await findRepo(this.github, repo, signal);
       } catch (e) {
         if (signal.aborted) throw new Aborted();
         problem = (e as Error).message;
-        if (i < RETRIES) await this.clock.sleep(this.clock.ms('PT10S') * 2 ** i, signal);
+        const pause = i < RETRIES ? this.clock.ms('PT10S') * 2 ** i : 0;
+        this.event(item.id, 'repo_lookup_failed', { name: repo, error: problem, try: i + 1, tries: RETRIES + 1 });
+        if (pause) await this.clock.sleep(pause, signal);
       }
     }
     if (!found) {

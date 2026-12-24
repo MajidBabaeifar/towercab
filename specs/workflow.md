@@ -363,7 +363,8 @@ name, without a list in the flow.
   and `refuse_reason` (non-empty keeps it out and is shown, CLI-5); neither needs a line in the flow.
 - An item's `repo` is `github:<owner>/<name>`, or a bare name looked up among the repositories the
   GitHub sign-in owns or reaches through its organisations; the main branch comes from GitHub. A
-  bare name that matches two asks the person which. One that matches none is asked for again in the
+  bare name that matches two asks the person which. The item's history says when Towercab looks a
+  name up, and each try that fails, from the first one, so a slow or failing lookup is never silent. One that matches none is asked for again in the
   flow's form when the flow `needs` a repo, and the form's card says which name matched nothing;
   otherwise the item is blocked with a sentence that says how to give it one (`set_repo`, ENG-15,
   with its `--reason`), after which it carries on. After the form's visit limit (3) the item is
@@ -375,7 +376,8 @@ name, without a list in the flow.
   `v3: a bare repository name is looked up with the GitHub sign-in`,
   `v3: a bare name matching two repositories is asked, and one matching none says so`,
   `v3: a full github name works without the lookup and gets its main branch from GitHub`,
-  `v3: a repository name that matches nothing is asked for again`, `v3: a blank or null level from a plugin gets the default`
+  `v3: a repository name that matches nothing is asked for again`, `v3: a blank or null level from a plugin gets the default`,
+  `v3: a repository lookup shows in the history from its first failed try`
 
 ### WF-28 · Limits, commands and versions in version 3
 
