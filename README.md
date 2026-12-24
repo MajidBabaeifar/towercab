@@ -173,6 +173,9 @@ that code is on the [`v3`](https://github.com/MajidBabaeifar/towercab/tree/v3) b
 - [Claude Code](https://claude.com/claude-code) signed in (`claude`), for real agents. The demo
   needs none: it runs with mock agents.
 - The GitHub CLI signed in (`gh auth login`), when your flow works on GitHub repositories.
+- [bubblewrap](https://github.com/containers/bubblewrap) (`sudo apt install bubblewrap`): agents run
+  in a sandbox unless their file says `sandbox: false`, and the sandbox needs it. It is Linux only,
+  so on macOS every agent needs `sandbox: false`. `tcb doctor` checks it.
 
 ## Quickstart
 
@@ -193,10 +196,11 @@ Click New item, pick a level and describe a change. `app` opens the page in its 
 `start` instead to run without one, and it prints the address to open in a browser. `tcb doctor`
 says whether the machine is ready and what to do about anything missing.
 
-For your own work, copy [`examples/plain`](examples/plain) to a folder of its own, set
-`runs_on: claude` (or leave it out) in its agents, point `tcb --home` or `TCB_HOME` at it, and run
-`tcb validate`. Repositories need no list: a task names `github:<owner>/<name>`, or just the name,
-which Towercab finds among the repositories your `gh` sign-in reaches.
+For your own work, copy [`examples/plain`](examples/plain) to a folder of its own, and in each of
+its agents set `runs_on: claude` (or leave it out) and remove the `sandbox: false` line, which is
+there only because the mock agents run no model. Then point `tcb --home` or `TCB_HOME` at it, and
+run `tcb validate`. Repositories need no list: a task names `github:<owner>/<name>`, or just the
+name, which Towercab finds among the repositories your `gh` sign-in reaches.
 
 A larger flow in version 2, with spec and plan stages, verifier loops and person gates:
 
