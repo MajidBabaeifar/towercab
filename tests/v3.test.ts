@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -30,11 +30,15 @@ const PENDING = [{ __typename: 'CheckRun', workflowName: 'CI', name: 'test', sta
 interface Home {
   home: string;
   remotes: string;
+  /** the fake GitHub's state file; a slow call writes `<file>.<name>` when it starts */
+  file: string;
   engine: { github: GhCli; githubUrl: string };
   state(): Record<string, any>;
   set(patch: Record<string, unknown>): void;
   /** a commit on the remote's main branch, as another merge would make */
   advanceMain(): string;
+  /** a commit someone else pushes onto a branch of me/shop on GitHub */
+  pushForeign(branch: string, message: string): string;
 }
 
 /** A flow home with the agreed files, a fake GitHub that reaches me/shop and me/intents, and their remotes. */
@@ -54,11 +58,12 @@ function v3Home(files: Record<string, string> = {}, state: Record<string, unknow
     execFileSync('git', ['clone', '-q', '--bare', src, join(remotes, `${name}.git`)]);
   }
   const file = join(root, 'gh.json');
-  writeFileSync(file, JSON.stringify({ repos: [{ name: 'me/shop', base: 'main' }, { name: 'me/intents', base: 'main' }], checks: PASS, workflows: true, logs: { 12: '2026-01-01T00:00:00.0Z Run tests\n##[error]expected 2, got 3\ncleanup' }, ...state }));
+  writeFileSync(file, JSON.stringify({ remotes, repos: [{ name: 'me/shop', base: 'main' }, { name: 'me/intents', base: 'main' }], checks: PASS, workflows: true, logs: { 12: '2026-01-01T00:00:00.0Z Run tests\n##[error]expected 2, got 3\ncleanup' }, ...state }));
   process.env.FAKE_GH_STATE = file;
   return {
     home,
     remotes,
+    file,
     engine: { github: new GhCli(FAKE_GH), githubUrl: `file://${remotes}` },
     state: () => JSON.parse(readFileSync(file, 'utf8')),
     set(patch) {
@@ -74,17 +79,38 @@ function v3Home(files: Record<string, string> = {}, state: Record<string, unknow
       execFileSync('git', ['push', '-q', 'origin', 'HEAD:main'], { cwd: w });
       return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: w, encoding: 'utf8' }).trim();
     },
+    pushForeign(branch, message) {
+      const w = join(root, 'foreign-work');
+      rmSync(w, { recursive: true, force: true });
+      execFileSync('git', ['clone', '-q', '--branch', branch, join(remotes, 'me/shop.git'), w]);
+      writeFileSync(join(w, 'foreign.txt'), `${message}\n`);
+      execFileSync('git', ['add', '.'], { cwd: w });
+      execFileSync('git', ['-c', 'user.name=o', '-c', 'user.email=o@example.invalid', 'commit', '-q', '-m', message], { cwd: w });
+      execFileSync('git', ['push', '-q', 'origin', `HEAD:${branch}`], { cwd: w });
+      return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: w, encoding: 'utf8' }).trim();
+    },
   };
 }
 
+const remoteHead = (h: Home, branch: string, format = '%s') => execFileSync('git', ['--git-dir', join(h.remotes, 'me/shop.git'), 'log', '-1', `--format=${format}`, branch], { encoding: 'utf8' }).trim();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 /** Boots Towercab on the flow with mock agents and the fake GitHub. The agents run outside the
  * sandbox here: it needs bubblewrap, which a test machine may not have, and has tests of its own. */
-async function start(h: Home): Promise<Booted> {
+async function start(h: Home, o: { scale?: number; github?: GhCli } = {}): Promise<Booted> {
   for (const a of ['builder', 'reviewer', 'coordinator']) {
     const f = join(h.home, 'agents', `${a}.md`);
-    writeFileSync(f, readFileSync(f, 'utf8').replace(/^---\n/, '---\nsandbox: false\n'));
+    const text = readFileSync(f, 'utf8');
+    if (!text.includes('sandbox: false')) writeFileSync(f, text.replace(/^---\n/, '---\nsandbox: false\n'));
   }
-  return boot(h.home, { engine: h.engine });
+  return boot(h.home, { scale: o.scale, engine: { ...h.engine, ...(o.github ? { github: o.github } : {}) } });
+}
+
+/** Changes an agent's instructions and reloads, so `upgrade` has a new flow version to move to. */
+async function newVersion(b: Booted, h: Home) {
+  const f = join(h.home, 'agents', 'reviewer.md');
+  writeFileSync(f, `${readFileSync(f, 'utf8')}\nOne more line.\n`);
+  assert.equal(b.e.reload().ok, true);
 }
 
 const BUILT = { outputs: { report: { summary: 'Built the widget.', title: 'feat: widget', body: 'Adds the widget, because people asked.' } } };
@@ -245,7 +271,7 @@ test('v3: the coordinator is the named agent, hears everything and never edits',
   const wf = loadWorkflowFile(v3Home().home).workflow!;
   assert.equal(wf.coordinator?.actor, 'coordinator');
   assert.equal(wf.coordinator?.edits, 'never');
-  assert.deepEqual(wf.coordinator?.inform, ['gate_opened', 'blocked', 'step_failed', 'verdict', 'child_question', 'talk_required', 'done']);
+  assert.deepEqual(wf.coordinator?.inform, ['gate_opened', 'blocked', 'step_failed', 'verdict', 'child_question', 'talk_required', 'done', 'sent_back', 'asks_you', 'dropped', 'cancelled']);
   assert.match(wf.coordinator?.prompt_text ?? '', /You help the owner with this task/);
 });
 
@@ -576,25 +602,24 @@ test('v3: max_tries asks the person to try again, skip or drop', async () => {
     const d = await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'your call'), 20_000, 'asks the person');
     assert.match(d.prompt ?? '', /^"build" has run 2 times, the most this flow allows \(max_tries\)\./);
     assert.deepEqual(d.choices, ['try_again', 'skip', 'drop']);
-    // try again: build gets its tries back, and review is now over its own
+    // try again: build and the steps after it get their tries back, so one more attempt asks nothing more
     b.e.decide(d.id, 'try_again');
-    const d2 = await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'your call' && x.id !== d.id), 20_000, 'asks again');
-    assert.match(d2.prompt ?? '', /^"review" has run 2 times/);
-    assert.equal(b.store.visits(it.id, 'build'), 1);
-    // skip: on to the next step
-    b.e.decide(d2.id, 'skip');
     const { item } = await drive(b, it.id);
     assert.equal(item.status, 'done', item.blocked_reason ?? '');
-    assert.equal(b.store.stepRuns(it.id).filter((r) => r.stage === 'review').length, 2);
+    assert.equal(b.store.decisions(it.id).filter((x) => x.ref === 'your call').length, 1);
   } finally {
     await b.close();
   }
+  // skip goes on to the next step; drop drops the task
   const h2 = v3Home({ 'workflow.yaml': flow });
   const b2 = await start(h2);
   try {
     const it2 = create(b2, { level: 'hands_off', mock: { review: [fail] } });
     const x = await until(() => b2.store.openDecisions(it2.id).find((y) => y.ref === 'your call'), 20_000, 'asks the person');
-    b2.e.decide(x.id, 'drop');
+    b2.e.decide(x.id, 'skip');
+    const x2 = await until(() => b2.store.openDecisions(it2.id).find((y) => y.ref === 'your call' && y.id !== x.id), 20_000, 'asks about review');
+    assert.match(x2.prompt ?? '', /^"review" has run 2 times/);
+    b2.e.decide(x2.id, 'drop');
     await until(() => b2.e.mustItem(it2.id).status === 'dropped');
   } finally {
     await b2.close();
@@ -623,24 +648,407 @@ test('v3: open_pull_request reuses the open pull request and pushes a rebased br
   const b = await start(h);
   try {
     const it = create(b, { level: 'hands_off', mock: { build: BUILT } });
-    await until(() => b.store.stepRuns(it.id).some((r) => r.stage === 'checks' && r.status === 'running'), 20_000, 'checks');
+    const checksRunning = (n: number) => until(() => b.store.stepRuns(it.id).filter((r) => r.stage === 'checks').length === n && b.store.stepRuns(it.id).some((r) => r.stage === 'checks' && r.status === 'running'), 20_000, `checks ${n}`);
+    await checksRunning(1);
     const ws = b.e.mustItem(it.id).workspace as string;
-    // the builder rewrote history (a rebase): the next push must replace the branch
+    const branch = b.e.mustItem(it.id).branch as string;
     const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { cwd: ws, encoding: 'utf8' }).trim();
     writeFileSync(join(ws, 'a.txt'), 'one\n');
     g('add', '.');
     g('commit', '-q', '-m', 'one');
     h.set({ checks: RED });
     await until(() => b.store.visits(it.id, 'build') === 2, 20_000, 'back to build');
+    h.set({ checks: PENDING });
+    await checksRunning(2);
+    // 'one' is on GitHub now; the builder rebases it (rewrites it), so the next push replaces the branch
+    assert.equal(remoteHead(h, branch), 'one');
     g('commit', '-q', '--amend', '-m', 'one, again');
+    h.set({ checks: RED });
+    await until(() => b.store.visits(it.id, 'build') === 3, 20_000, 'back to build again');
     h.set({ checks: PASS });
     const { item } = await drive(b, it.id);
     assert.equal(item.status, 'done', item.blocked_reason ?? '');
+    assert.equal(remoteHead(h, branch), 'one, again');
+    // one pull request, whose text was updated through the REST API (gh 2.46's `pr edit` fails)
     const prs = h.state().prs;
     assert.equal(prs.length, 1);
-    assert.ok(prs[0].edits >= 1);
-    const remoteHead = execFileSync('git', ['--git-dir', join(h.remotes, 'me/shop.git'), 'log', '-1', '--format=%s', item.branch as string], { encoding: 'utf8' }).trim();
-    assert.equal(remoteHead, 'one, again');
+    assert.equal(prs[0].edits, 2);
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: a commit someone else pushed to the branch is never overwritten', async () => {
+  const h = v3Home({}, { checks: PENDING });
+  const b = await start(h);
+  try {
+    // the second build takes a moment (400 ms here)
+    const it = create(b, { level: 'hands_off', mock: { build: [BUILT, [{ sleep: 400_000 }, { submit: BUILT.outputs }]] } });
+    await until(() => b.store.stepRuns(it.id).some((r) => r.stage === 'checks' && r.status === 'running'), 20_000, 'checks');
+    h.set({ checks: RED });
+    await until(() => b.store.stepRuns(it.id).some((r) => r.stage === 'build' && r.status === 'running' && r.attempt === 1 && r.visit === 2), 20_000, 'building again');
+    const cur = b.e.mustItem(it.id);
+    const branch = cur.branch as string;
+    // while it builds, the owner pushes a fix on GitHub, and another task on the same repository
+    // fetches it into the shared clone; the builder's commit does not build on it
+    const fix = h.pushForeign(branch, 'OWNER FIX');
+    execFileSync('git', ['--git-dir', cur.repo as string, 'fetch', '-q', 'origin']);
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'mine'], { cwd: cur.workspace as string });
+    const asked = await until(() => b.store.openDecisions(it.id).find((d) => d.ref === 'your call'), 20_000, 'asks the person');
+    assert.match(asked.prompt ?? '', /^"open pull request" ran into a problem 4 times: The branch .* on GitHub has a commit Towercab did not push \(\w{7}\), and this workspace does not build on it\. Towercab does not overwrite it/);
+    assert.equal(remoteHead(h, branch, '%H'), fix);
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: checks wait until GitHub shows the pushed commit', async () => {
+  const old = 'f'.repeat(40);
+  const h = v3Home({}, { checks: PASS, headOverride: old });
+  const b = await start(h, { scale: 100 });
+  try {
+    const it = create(b, { level: 'hands_off' });
+    // GitHub still shows the commit before the push, with green checks: that is not a pass
+    await until(() => b.store.stepRuns(it.id).find((r) => r.stage === 'checks' && r.outputs.last === 'waiting for GitHub to show the pushed commit'), 20_000, 'waits');
+    assert.equal(b.store.stepRuns(it.id).filter((r) => r.stage === 'checks' && r.status === 'passed').length, 0);
+    h.set({ headOverride: null });
+    const { item } = await drive(b, it.id);
+    assert.equal(item.status, 'done', item.blocked_reason ?? '');
+    const checked = b.store.stepRuns(it.id).find((r) => r.stage === 'checks' && r.status === 'passed');
+    assert.equal(checked?.outputs.checked, remoteHead(h, item.branch as string, '%H'));
+  } finally {
+    await b.close();
+  }
+  // a head that stays another commit is someone else's push: a technical problem, never a pass
+  const h2 = v3Home({}, { checks: PASS, headOverride: old });
+  const b2 = await start(h2);
+  try {
+    const it = create(b2, { level: 'hands_off' });
+    const asked = await until(() => b2.store.openDecisions(it.id).find((d) => d.ref === 'your call'), 20_000, 'asks the person');
+    assert.match(asked.prompt ?? '', /^"checks" ran into a problem 4 times: GitHub shows fffffff as the head of .*someone else pushed to the branch/);
+    assert.equal(h2.state().prs[0].state, 'OPEN');
+  } finally {
+    await b2.close();
+  }
+});
+
+test('v3: merge takes only the commit that was checked and approved', async () => {
+  const h = v3Home();
+  const b = await start(h);
+  try {
+    const it = create(b, { level: 'normal' });
+    const d = await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'merge'), 20_000, 'the approval before merge');
+    const branch = b.e.mustItem(it.id).branch as string;
+    // while the item waits for the person, someone pushes to the branch on GitHub
+    h.pushForeign(branch, 'a bot was here');
+    b.e.decide(d.id, 'approve');
+    const asked = await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'your call'), 20_000, 'asks the person');
+    assert.match(asked.prompt ?? '', /^"merge" ran into a problem 4 times: GitHub shows \w{7} as the head of .*someone else pushed to the branch/);
+    assert.equal(h.state().prs[0].state, 'OPEN');
+  } finally {
+    await b.close();
+  }
+  // checks the person skipped never passed, so their commit is not merged either
+  const flow = readFileSync(join(FIXTURE, 'workflow.yaml'), 'utf8').replace('    on_fail: build ', '   ');
+  const h2 = v3Home({ 'workflow.yaml': flow }, { checks: RED });
+  const b2 = await start(h2);
+  try {
+    const it = create(b2, { level: 'hands_off' });
+    const x = await until(() => b2.store.openDecisions(it.id).find((y) => y.ref === 'your call'), 20_000, 'checks say no');
+    assert.match(x.prompt ?? '', /^"checks" said no/);
+    b2.e.decide(x.id, 'skip');
+    const x2 = await until(() => b2.store.openDecisions(it.id).find((y) => y.ref === 'your call' && y.id !== x.id), 20_000, 'merge refuses');
+    assert.match(x2.prompt ?? '', /^"merge" ran into a problem 4 times: The checks have not passed on \w{7}, the commit Towercab pushed last, so Towercab does not merge it\./);
+    assert.equal(h2.state().prs[0].state, 'OPEN');
+  } finally {
+    await b2.close();
+  }
+});
+
+test('v3: an upgrade while checks report red does not lose the red', async () => {
+  const h = v3Home({}, { checks: PENDING });
+  const b = await start(h);
+  try {
+    const it = create(b, { level: 'hands_off' });
+    await until(() => b.store.stepRuns(it.id).some((r) => r.stage === 'checks' && r.status === 'running'), 20_000, 'checks');
+    // the red result is being read (its log tails downloaded) when the item is upgraded
+    h.set({ checks: RED, slow: { logs: 1500 } });
+    await until(() => existsSync(`${h.file}.logs`), 20_000, 'reading the logs');
+    await newVersion(b, h);
+    await runOp(b.e, it.id, { action: 'upgrade', reason: 'flow fix' });
+    h.set({ slow: {} });
+    await until(() => b.store.visits(it.id, 'build') === 2, 20_000, 'back to build');
+    await sleep(1600);
+    assert.equal(h.state().prs[0].state, 'OPEN');
+    assert.ok(!b.store.trail(it.id).some((t) => t.stage === 'merge'));
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: an open approval survives a restart and an upgrade, also when escalated', async () => {
+  const h = v3Home({}, { checks: PENDING });
+  let b = await start(h);
+  try {
+    const it = create(b, { level: 'hands_off' });
+    await until(() => b.store.stepRuns(it.id).some((r) => r.stage === 'checks' && r.status === 'running'), 20_000, 'checks');
+    // hands_off asks nothing, but the person escalated it: the next step waits for them
+    await runOp(b.e, it.id, { action: 'escalate', reason: 'I want to see this one' });
+    h.set({ checks: PASS });
+    await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'merge'), 20_000, 'the approval before merge');
+    await b.close();
+    b = await start(h);
+    await sleep(300);
+    assert.ok(b.store.openDecisions(it.id).find((x) => x.ref === 'merge'), 'still waits after a restart');
+    assert.equal(h.state().prs[0].state, 'OPEN');
+    await newVersion(b, h);
+    await runOp(b.e, it.id, { action: 'upgrade', reason: 'flow fix' });
+    const d = await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'merge'), 10_000, 'still waits after an upgrade');
+    await sleep(300);
+    assert.equal(h.state().prs[0].state, 'OPEN');
+    b.e.decide(d.id, 'approve');
+    const { item } = await drive(b, it.id);
+    assert.equal(item.status, 'done', item.blocked_reason ?? '');
+    assert.equal(h.state().prs[0].state, 'MERGED');
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: GitHub failing to say whether there are workflows is a technical problem', async () => {
+  const h = v3Home({}, { checks: [], workflowsError: 'HTTP 502: Bad Gateway (https://api.github.com/repos/me/shop/contents/.github/workflows)' });
+  const b = await start(h);
+  try {
+    const it = create(b, { level: 'hands_off' });
+    const asked = await until(() => b.store.openDecisions(it.id).find((d) => d.ref === 'your call'), 20_000, 'asks the person');
+    assert.match(asked.prompt ?? '', /^"checks" ran into a problem 4 times: .*HTTP 502/);
+    assert.equal(h.state().prs[0].state, 'OPEN');
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: a pull request closed on GitHub is not replaced by a new one', async () => {
+  const h = v3Home({}, { checks: PENDING });
+  const b = await start(h);
+  try {
+    const it = create(b, { level: 'hands_off' });
+    await until(() => b.store.stepRuns(it.id).some((r) => r.stage === 'checks' && r.status === 'running'), 20_000, 'checks');
+    h.set({ checks: RED });
+    await until(() => b.store.visits(it.id, 'build') === 2, 20_000, 'back to build');
+    // the owner closes the pull request to stop this change
+    h.set({ prs: h.state().prs.map((p: Record<string, unknown>) => ({ ...p, state: 'CLOSED' })) });
+    const asked = await until(() => b.store.openDecisions(it.id).find((d) => d.ref === 'your call'), 20_000, 'asks the person');
+    assert.match(asked.prompt ?? '', /^"open pull request" ran into a problem 4 times: https:\/\/github\.com\/me\/shop\/pull\/1 was closed on GitHub\. Reopen it there and try again, or drop the task\./);
+    assert.equal(h.state().prs.length, 1);
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: a GitHub call that hangs gives up, and a cancelled task is not merged', async () => {
+  const h = v3Home({}, { slow: { view: 5000 } });
+  const b = await start(h, { github: new GhCli(FAKE_GH, { timeoutMs: 200 }) });
+  try {
+    const it = create(b, { level: 'hands_off' });
+    const asked = await until(() => b.store.openDecisions(it.id).find((d) => d.ref === 'your call'), 20_000, 'asks the person');
+    assert.match(asked.prompt ?? '', /^"open pull request" ran into a problem 4 times: gh pr view: GitHub did not answer within 1 second/);
+  } finally {
+    await b.close();
+  }
+  const h2 = v3Home();
+  const b2 = await start(h2);
+  try {
+    const it = create(b2, { level: 'normal' });
+    const d = await until(() => b2.store.openDecisions(it.id).find((x) => x.ref === 'merge'), 20_000, 'the approval before merge');
+    h2.set({ slow: { view: 1500 } });
+    b2.e.decide(d.id, 'approve');
+    await until(() => existsSync(`${h2.file}.view`), 20_000, 'merge looks at the pull request');
+    await runOp(b2.e, it.id, { action: 'cancel', reason: 'not now' });
+    await sleep(2500);
+    assert.equal(b2.e.mustItem(it.id).status, 'cancelled');
+    assert.equal(h2.state().prs[0].state, 'OPEN');
+  } finally {
+    await b2.close();
+  }
+});
+
+test('v3: force on an approval before a step approves or sends back, never skips', async () => {
+  const h = v3Home();
+  const b = await start(h);
+  try {
+    const it = create(b, { level: 'normal' });
+    await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'merge'), 20_000, 'the approval before merge');
+    await assert.rejects(runOp(b.e, it.id, { action: 'force', args: ['done'], reason: 't' }), /force pass approves it and force fail sends the work back/);
+    await runOp(b.e, it.id, { action: 'force', args: ['pass'], reason: 'go' });
+    await until(() => b.e.mustItem(it.id).status === 'done', 20_000, 'done');
+    assert.equal(h.state().prs[0].state, 'MERGED');
+    const it2 = create(b, { level: 'careful' });
+    await until(() => b.store.openDecisions(it2.id).find((x) => x.ref === 'open pull request'), 20_000, 'the approval before open pull request');
+    await runOp(b.e, it2.id, { action: 'force', args: ['fail'], reason: 'Say why in the body.' });
+    const back = await until(() => (b.store.visits(it2.id, 'build') === 2 ? b.e.mustItem(it2.id) : null), 20_000, 'back to build');
+    assert.equal(back.carried.feedback, 'You sent this back before the step "open pull request": Say why in the body.');
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: a repository name that matches nothing is asked for again', async () => {
+  const h = v3Home();
+  const b = await start(h);
+  try {
+    // ship a change needs a repo: the task goes back to the form, which says why
+    const it = create(b, { level: 'hands_off', repo: 'shpo' });
+    const at = await until(() => (b.e.mustItem(it.id).stage === '@interview' ? b.e.mustItem(it.id) : null), 20_000, 'the interview');
+    assert.equal(at.repo, null);
+    assert.equal(at.status, 'active');
+    assert.match(b.e.interviewPrompt(at), /The task named the repository 'shpo', but no repository your GitHub sign-in reaches is called that\./);
+    await until(() => b.e.answerInterview(b.e.mustItem(it.id), { repo: 'shop' }).ok, 10_000, 'the answer is taken');
+    const { item } = await drive(b, it.id);
+    assert.equal(item.status, 'done', item.blocked_reason ?? '');
+    // a flow that does not ask for the repository stops with a way to set it
+    const it2 = b.e.create({ title: 'An idea', source: 'brainstorm', repo: 'intnets' });
+    const blocked = await until(() => (b.e.mustItem(it2.id).status === 'blocked' ? b.e.mustItem(it2.id) : null), 20_000, 'blocked');
+    assert.equal(blocked.blocked_reason, `No repository called 'intnets' is among those your GitHub sign-in can reach. Give the task its repository (github:<owner>/<name>) with \`tcb op WI-${it2.id} set_repo <repository>\`, or ask its coordinator to; Towercab then carries on.`);
+    await runOp(b.e, it2.id, { action: 'set_repo', args: ['intents'], reason: 'typo' });
+    const fixed = await until(() => (b.e.mustItem(it2.id).workspace ? b.e.mustItem(it2.id) : null), 20_000, 'works in its repository');
+    assert.equal(fixed.status, 'active');
+    assert.equal(b.store.events(it2.id).find((e) => e.type === 'repo_found')?.data && (b.store.events(it2.id).find((e) => e.type === 'repo_found')?.data as { repo: string }).repo, 'github:me/intents');
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: a level picked before an upgrade that removed it is asked again', async () => {
+  const h = v3Home();
+  const b = await start(h);
+  try {
+    const it = create(b, { level: 'turbo', mock: { build: [[{ sleep: 600_000 }]] } });
+    const d = await until(() => b.store.openDecisions(it.id).find((x) => x.ref.startsWith('level:')), 10_000, 'asks for a level');
+    b.e.decide(d.id, 'careful');
+    await until(() => b.store.stepRuns(it.id).some((r) => r.stage === 'build' && r.status === 'running'), 10_000, 'build runs');
+    const flow = readFileSync(join(h.home, 'workflow.yaml'), 'utf8').replace('  careful:\n', '  very careful:\n');
+    writeFileSync(join(h.home, 'workflow.yaml'), flow);
+    assert.equal(b.e.reload().ok, true);
+    await runOp(b.e, it.id, { action: 'upgrade', reason: 'renamed levels' });
+    const again = await until(() => b.store.openDecisions(it.id).find((x) => x.ref.startsWith('level:') && x.id !== d.id), 10_000, 'asks again');
+    assert.deepEqual(again.choices, ['very careful', 'normal', 'hands_off']);
+    await sleep(300);
+    assert.ok(b.store.events(it.id).filter((e) => e.type === 'level_picked').length <= 1);
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: an agent file without its closing --- line is an error', () => {
+  const text = readFileSync(join(FIXTURE, 'agents/reviewer.md'), 'utf8').replace(/\n---\n\nReview/, '\n\nReview');
+  const r = loadWorkflowFile(v3Home({ 'agents/reviewer.md': text }).home);
+  assert.equal(r.workflow, undefined);
+  const d = r.diagnostics.find((x) => x.message.startsWith("The agent 'reviewer'"));
+  assert.equal(d?.message, "The agent 'reviewer' has no closing --- line after its settings. Add a line with only --- below them.");
+  assert.equal(d?.line, 1);
+  // a byte order mark and blank lines before the settings are fine
+  const ok = loadWorkflowFile(v3Home({ 'agents/reviewer.md': `\uFEFF\n${readFileSync(join(FIXTURE, 'agents/reviewer.md'), 'utf8')}` }).home);
+  assert.equal((ok.workflow?.actors.reviewer as AgentActor).permissions, 'review');
+});
+
+test('v3: the coordinator hears of work sent back, a stop at Your call and the end', async () => {
+  const flow = readFileSync(join(FIXTURE, 'workflow.yaml'), 'utf8').replace('    on_fail: build ', '   ');
+  const h = v3Home({ 'workflow.yaml': flow });
+  const b = await start(h);
+  try {
+    for (const t of ['sent_back', 'asks_you', 'dropped', 'cancelled']) assert.ok(b.e.wf.coordinator?.inform.includes(t), t);
+    const fail = { outputs: { report: { summary: 'No.' }, verdict: { verdict: 'fail', notes: 'Wrong file.' } } };
+    const it = create(b, { level: 'hands_off', mock: { review: [fail] } });
+    await b.hub.startCoordinator(it.id);
+    await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'your call'), 20_000, 'asks the person');
+    const log = () => readFileSync(b.store.session(b.hub.coordId(it.id))?.log as string, 'utf8');
+    await until(() => /stopped at review and asks the owner to try again, skip the step or drop the task: "review" said no: Wrong file\./.test(log()), 10_000, 'the coordinator hears why');
+    const { informText } = await import('../src/engine/explain.ts');
+    assert.equal(informText(b.e, b.e.mustItem(it.id), 'sent_back', { from: 'review', to: 'build', why: 'No tests.', by: 'review' }), 'review said no and sent the work back to build: No tests.');
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: the coordinator may only tighten a level on its own, whatever the order of levels', async () => {
+  const flow = readFileSync(join(FIXTURE, 'workflow.yaml'), 'utf8').replace(
+    /autonomy:\n[\s\S]*?\n\n# What happens/,
+    'autonomy:\n  hands_off:\n    ask_me_before: []\n  careful:\n    default: true\n    ask_me_before:\n      - build\n      - merge\n\n# What happens',
+  );
+  const h = v3Home({ 'workflow.yaml': flow });
+  const b = await start(h);
+  try {
+    const it = create(b, { level: 'careful' });
+    await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'build'), 10_000, 'the approval before build');
+    await b.hub.startCoordinator(it.id);
+    await b.hub.tool(b.hub.coordId(it.id), 'tcb_op', { action: 'set_autonomy', args: ['hands_off'], reason: 'faster' }).catch(() => null);
+    assert.equal(b.e.mustItem(it.id).autonomy, 'careful');
+    assert.ok(b.store.openDecisions(it.id).some((d) => d.kind === 'proposal'));
+    const it2 = create(b, { level: 'hands_off', mock: { build: [[{ sleep: 600_000 }]] } });
+    await b.hub.startCoordinator(it2.id);
+    await b.hub.tool(b.hub.coordId(it2.id), 'tcb_op', { action: 'set_autonomy', args: ['careful'], reason: 'risky change' });
+    assert.equal(b.e.mustItem(it2.id).autonomy, 'careful');
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: a blank or null level from a plugin gets the default', async () => {
+  const h = v3Home({
+    'tickets.json': JSON.stringify([
+      { ref: 'i-1', title: 'Blank', repo: 'shop', acceptance: 'works', autonomy: '', refuse_reason: '' },
+      { ref: 'i-2', title: 'Null', repo: 'shop', acceptance: 'works', autonomy: null, refuse_reason: '' },
+    ]),
+  });
+  const b = await start(h);
+  try {
+    for (const ref of ['i-1', 'i-2']) {
+      const it = await until(() => b.store.openItemForRef('intents', ref), 10_000, ref);
+      assert.equal(it.autonomy, 'normal', ref);
+    }
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: a failed clone is tried again before the task is blocked', async () => {
+  const h = v3Home();
+  const b = await start(h, { scale: 100 });
+  try {
+    const remote = join(h.remotes, 'me/shop.git');
+    renameSync(remote, `${remote}.away`);
+    const it = create(b, { level: 'hands_off' });
+    await until(() => b.store.events(it.id).some((e) => e.type === 'repo_sync'), 10_000, 'the clone starts');
+    await sleep(150);
+    renameSync(`${remote}.away`, remote);
+    await until(() => b.store.stepRuns(it.id).length > 0 || b.e.mustItem(it.id).status === 'blocked', 20_000, 'the task goes on');
+    assert.equal(b.e.mustItem(it.id).status, 'active', b.e.mustItem(it.id).blocked_reason ?? '');
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: an outcome word from an agent does not stop the task', async () => {
+  const h = v3Home();
+  const b = await start(h);
+  try {
+    const { item } = await drive(b, create(b, { level: 'hands_off', mock: { build: { ...BUILT, outcome: 'done' } } }).id);
+    assert.equal(item.status, 'done', item.blocked_reason ?? '');
+    assert.equal(b.store.decisions(item.id).filter((d) => d.ref === 'your call').length, 0);
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: the interview is not started work for a level change', async () => {
+  const h = v3Home();
+  const b = await start(h);
+  try {
+    const it = b.e.create({ title: 'No acceptance yet', source: 'build now', repo: 'shop', autonomy: 'careful' });
+    await until(() => b.store.stepRuns(it.id).some((r) => r.stage === '@interview'), 10_000, 'the interview');
+    await runOp(b.e, it.id, { action: 'set_autonomy', args: ['hands_off'], reason: 'fine' });
+    assert.equal(b.e.mustItem(it.id).autonomy, 'hands_off');
   } finally {
     await b.close();
   }
@@ -689,7 +1097,7 @@ test('v3: a task naming a level the flow does not have is held until the person 
   const b = await start(h);
   try {
     const it = create(b, { level: 'turbo' });
-    const d = await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'level'), 10_000, 'asks for a level');
+    const d = await until(() => b.store.openDecisions(it.id).find((x) => x.ref.startsWith('level:')), 10_000, 'asks for a level');
     assert.deepEqual(d.choices, ['careful', 'normal', 'hands_off']);
     assert.equal(b.store.stepRuns(it.id).length, 0);
     assert.equal(b.e.mustItem(it.id).autonomy, 'turbo');
@@ -745,8 +1153,7 @@ test('v3: a bare name matching two repositories is asked, and one matching none 
     assert.equal(item.status, 'done', item.blocked_reason ?? '');
     assert.equal(h.state().prs[0].repo, 'other/shop');
     const none = create(b, { level: 'hands_off', repo: 'nowhere' });
-    const blocked = await until(() => (b.e.mustItem(none.id).status === 'blocked' ? b.e.mustItem(none.id) : null));
-    assert.equal(blocked.blocked_reason, "No repository called 'nowhere' is among those your GitHub sign-in can reach. Give the task its repository as github:<owner>/<name>, then resume.");
+    await until(() => b.store.events(none.id).some((e) => e.type === 'repo_not_found' && (e.data as { name: string }).name === 'nowhere'), 10_000, 'says none matched');
   } finally {
     await b.close();
   }
@@ -881,6 +1288,8 @@ test('v3: tcb validate and doctor read version 3', async () => {
   assert.equal(out.trim(), 'ok: majid (7 steps, 2 flows)');
   const { githubHosts } = await import('../src/cli/doctor.ts');
   assert.deepEqual(githubHosts(loadWorkflowFile(h.home).workflow!, h.home), ['github.com']);
+  // the plain example names no repository and has no GitHub step: no sign-in needed
+  assert.deepEqual(githubHosts(loadWorkflowFile(resolve('examples/plain')).workflow!, resolve('examples/plain')), []);
 });
 
 test('v3: the plain example runs with mock agents', async () => {
@@ -895,6 +1304,10 @@ test('v3: the plain example runs with mock agents', async () => {
   } finally {
     await b.close();
   }
+  // a copy for real agents must not keep the example's sandbox: false without being told
+  for (const a of ['builder', 'reviewer', 'coordinator'])
+    for (const line of readFileSync(resolve('examples/plain/agents', `${a}.md`), 'utf8').split('\n').filter((l) => l.startsWith('sandbox:')))
+      assert.match(line, /remove this line when you switch to runs_on: claude/, a);
 });
 
 // ------------------------------------------------------------ version 2 stays (WF-19)

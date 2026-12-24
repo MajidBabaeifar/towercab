@@ -1,14 +1,20 @@
 #!/usr/bin/env node
 // A fake GitHub CLI for hermetic tests (ENG-30). Its whole GitHub is one JSON file, $FAKE_GH_STATE:
+//   remotes: the folder of the local bare repositories (<owner>/<name>.git) that stand for GitHub;
+//            a pull request's head commit is its branch there
 //   repos:   [{ name: 'owner/name', base: 'main' }]   what the sign-in reaches
 //   prs:     pull requests it opened ({ number, repo, head, base, title, body, state, mergeable, url })
 //   checks:  the status rollup every pull request shows
-//   workflows: whether repositories have GitHub Actions workflows
+//   headOverride: a commit every pull request shows as its head instead (GitHub lagging behind a push)
+//   workflows: whether repositories have GitHub Actions workflows; workflowsError: how asking fails
 //   logs:    { <job id>: <log text> }
 //   merge:   what the next `pr merge` calls answer, in order: ok | conflict | base_modified | refuse
 //   down:    how many next calls fail as if GitHub were unreachable
+//   slow:    { view | logs | merge: ms }: that call writes <state>.<name> and then takes this long
 // It writes the file only when something changes, so a test can change it while the fake only reads.
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const file = process.env.FAKE_GH_STATE;
 const s = JSON.parse(readFileSync(file, 'utf8'));
@@ -29,6 +35,21 @@ const out = (text) => {
   process.stdout.write(text);
   process.exit(0);
 };
+const slow = (name) => {
+  const ms = s.slow?.[name];
+  if (!ms) return;
+  writeFileSync(`${file}.${name}`, String(process.pid));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+const headOf = (pr) => {
+  if (pr.state === 'MERGED') return pr.mergedHead;
+  if (s.headOverride) return s.headOverride;
+  try {
+    return execFileSync('git', ['--git-dir', join(s.remotes, `${pr.repo}.git`), 'rev-parse', `refs/heads/${pr.head}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
+};
 
 if (s.down > 0) {
   s.down--;
@@ -43,9 +64,10 @@ const find = (repo, head) => {
 };
 
 if (a === 'pr' && b === 'view') {
+  slow('view');
   const pr = find(opt('-R'), args[2]);
   if (!pr) fail(`no pull requests found for branch "${args[2]}"`);
-  out(JSON.stringify({ number: pr.number, url: pr.url, state: pr.state, mergeable: pr.mergeable, baseRefName: pr.base, statusCheckRollup: s.checks ?? [] }));
+  out(JSON.stringify({ number: pr.number, url: pr.url, state: pr.state, mergeable: pr.mergeable, baseRefName: pr.base, headRefOid: headOf(pr), statusCheckRollup: s.checks ?? [] }));
 }
 if (a === 'pr' && b === 'create') {
   const repo = opt('-R');
@@ -55,18 +77,14 @@ if (a === 'pr' && b === 'create') {
   dirty = true;
   out(`${pr.url}\n`);
 }
-if (a === 'pr' && b === 'edit') {
-  const pr = find(opt('-R'), args[2]);
-  if (!pr) fail('no such pull request');
-  pr.title = opt('--title');
-  pr.body = opt('--body');
-  pr.edits = (pr.edits ?? 0) + 1;
-  dirty = true;
-  out('');
-}
+// gh 2.46 asks for classic projects here, which GitHub has retired
+if (a === 'pr' && b === 'edit') fail('GraphQL: Projects (classic) is being deprecated in favor of the new Projects experience. (repository.pullRequest.projectCards)');
 if (a === 'pr' && b === 'merge') {
   const pr = find(opt('-R'), args[2]);
   if (!pr) fail('no such pull request');
+  slow('merge');
+  const head = headOf(pr);
+  if (opt('--match-head-commit') && opt('--match-head-commit') !== head) fail('GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)');
   const next = (s.merge ?? []).shift() ?? 'ok';
   dirty = true;
   if (next === 'base_modified') fail('GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)');
@@ -76,15 +94,35 @@ if (a === 'pr' && b === 'merge') {
   }
   if (next === 'refuse') fail('GraphQL: Required status check "build" is expected. (mergePullRequest)');
   pr.state = 'MERGED';
+  pr.mergedHead = head;
   pr.method = args.find((x) => ['--squash', '--merge', '--rebase'].includes(x));
   pr.deleted = args.includes('--delete-branch');
   out('');
 }
 if (a === 'api') {
-  const path = args.find((x, i) => i > 0 && !x.startsWith('-') && args[i - 1] !== '--jq');
+  const path = args.find((x, i) => i > 0 && !x.startsWith('-') && !['--jq', '-X', '-f'].includes(args[i - 1]));
+  const edit = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/.exec(path ?? '');
+  if (edit && opt('-X') === 'PATCH') {
+    const pr = find(edit[1], edit[2]);
+    if (!pr) fail('HTTP 404: Not Found');
+    for (const [i, x] of args.entries())
+      if (args[i - 1] === '-f') {
+        const [k, ...v] = x.split('=');
+        pr[k] = v.join('=');
+      }
+    pr.edits = (pr.edits ?? 0) + 1;
+    dirty = true;
+    out('{}');
+  }
   const job = /^repos\/[^/]+\/[^/]+\/actions\/jobs\/(\d+)\/logs$/.exec(path ?? '');
-  if (job) (s.logs?.[job[1]] !== undefined ? out(s.logs[job[1]]) : fail('HTTP 404: Not Found'));
-  if (/\/contents\/\.github\/workflows$/.test(path ?? '')) (s.workflows ? out('[{"name":"ci.yml"}]') : fail('HTTP 404: Not Found'));
+  if (job) {
+    slow('logs');
+    s.logs?.[job[1]] !== undefined ? out(s.logs[job[1]]) : fail('HTTP 404: Not Found');
+  }
+  if (/\/contents\/\.github\/workflows$/.test(path ?? '')) {
+    if (s.workflowsError) fail(s.workflowsError);
+    s.workflows ? out('[{"name":"ci.yml"}]') : fail('HTTP 404: Not Found');
+  }
   if ((path ?? '').startsWith('user/repos')) out((s.repos ?? []).map((r) => `${r.name} ${r.base}`).join('\n') + '\n');
 }
 if (a === 'repo' && b === 'view') {

@@ -1,7 +1,8 @@
 // Operator actions (ENG-15) and sections (ENG-14).
 
-import { joinAnd } from '../config/v3.ts';
 import { INTERVIEW_STAGE } from '../config/load.ts';
+import type { Workflow } from '../config/types.ts';
+import { joinAnd } from '../config/v3.ts';
 import { FINAL, type Item } from '../store.ts';
 import { coordinatorId, type Engine } from './engine.ts';
 import { entryContext } from './explain.ts';
@@ -27,8 +28,20 @@ export const OP_ACTIONS = [
   'reopen',
   'command_mode',
   'allow_command',
+  'set_repo',
 ] as const;
 export type OpAction = (typeof OP_ACTIONS)[number];
+
+/** ENG-29: the steps of the item's flow before which `level` would no longer ask, compared with the
+ * item's level now. An item without a level is asked before every step; one whose level the flow
+ * does not have may take any. Empty: `level` asks at least as much. */
+export function stepsNoLongerAsked(wf: Workflow, item: Item, level: string): string[] {
+  const route = wf.workflows.find((w) => w.id === item.route)?.stages ?? [];
+  const known = wf.autonomy.defs[item.autonomy];
+  const asked = item.autonomy === '' ? route : known ? (known.ask_before ?? []) : [];
+  const next = new Set(wf.autonomy.defs[level]?.ask_before ?? []);
+  return asked.filter((s) => !next.has(s) && route.includes(s));
+}
 
 export interface OpRequest {
   action: OpAction;
@@ -121,18 +134,15 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
       if (wf.version === 3) {
         // ENG-29: once work has started, only to a level that asks at least as much; an item without a
         // level is asked before every step of its flow, and one with an unknown level may take any
-        const route = wf.workflows.find((w) => w.id === item.route)?.stages ?? [];
-        const known = wf.autonomy.defs[item.autonomy];
-        const asked = item.autonomy === '' ? route : (known?.ask_before ?? null);
-        const started = e.store.stepRuns(id).some((r) => r.status !== 'skipped');
-        const next = new Set(wf.autonomy.defs[lv].ask_before ?? []);
-        const lost = (asked ?? []).filter((s) => !next.has(s) && route.includes(s));
-        if (started && asked && lost.length)
+        // Towercab's own stages (the interview, "Your call") are not work on the task
+        const started = e.store.stepRuns(id).some((r) => r.status !== 'skipped' && !r.stage.startsWith('@'));
+        const lost = stepsNoLongerAsked(wf, item, lv);
+        if (started && lost.length)
           throw new OpError(409, `Work on WI-${id} has started, so its level can only change to one that asks you at least as much. '${lv}' does not ask before ${joinAnd(lost)}.`);
         e.store.patchItem(id, { autonomy: lv }, now());
         log({ from: item.autonomy, to: lv });
         // a task waiting for its level to be picked takes this one
-        for (const d of e.store.openDecisions(id)) if (d.kind === 'person' && d.ref === 'level' && d.choices.includes(lv)) e.decide(d.id, lv, 'level changed');
+        for (const d of e.store.openDecisions(id)) if (d.kind === 'person' && d.ref.startsWith('level:') && d.choices.includes(lv)) e.decide(d.id, lv, 'level changed');
         break;
       }
       if (levels.indexOf(lv) > levels.indexOf(item.autonomy) && e.global().autonomy.raise_after_start === 'refuse')
@@ -226,6 +236,15 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
       need(1, '<outcome>');
       const outcome = args[0];
       const open = e.store.openDecisions(id).find((d) => ['approval', 'person', 'wait', 'held', 'complete'].includes(d.kind));
+      // WF-20: a version 3 approval comes before its step: pass approves it, fail sends the work back,
+      // and nothing else skips the step
+      if (open?.kind === 'approval' && wf.version === 3) {
+        const choice = ['pass', 'approve'].includes(outcome) ? 'approve' : ['fail', 'send_back'].includes(outcome) ? 'send_back' : null;
+        if (!choice) throw new OpError(400, `WI-${id} waits for approval before "${open.ref}": force pass approves it and force fail sends the work back. To skip the step, use goto.`);
+        e.decide(open.id, choice, choice === 'send_back' ? req.reason : `forced: ${req.reason}`);
+        log({ forced: outcome });
+        break;
+      }
       if (open) {
         const choice = open.choices.includes(outcome) ? outcome : undefined;
         if (open.kind === 'approval' && !choice) {
@@ -244,6 +263,17 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
         e.store.patchItem(id, { status: 'active', blocked_reason: null }, now());
         e.transition(e.mustItem(id), outcome);
         log({ forced: outcome });
+      });
+      break;
+    }
+    case 'set_repo': {
+      // WF-27: the repository of a task that has not started work in one yet
+      need(1, '<repository>');
+      const repo = args[0].trim();
+      if (item.workspace) throw new OpError(409, `WI-${id} already works in its repository, so it cannot change now; cancel it and create a new task instead`);
+      await e.restartItem(id, () => {
+        e.store.patchItem(id, { repo, base_branch: wf.version === 3 ? '' : item.base_branch, ...(item.status === 'blocked' ? { status: 'active' as const, blocked_reason: null } : {}) }, now());
+        log({ repo });
       });
       break;
     }

@@ -7,7 +7,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { LineCounter, parseDocument } from 'yaml';
 import { V3_ALLOWED } from '../commands.ts';
 import { isDuration, parseDuration, plainDuration } from '../util/duration.ts';
-import { buildDefaults, buildSecurity, Ctx, INFORM_EVENTS, INTERVIEW_STAGE, interviewStage, isObj, type Obj, type Path } from './load.ts';
+import { buildDefaults, buildSecurity, Ctx, INTERVIEW_STAGE, interviewStage, isObj, type Obj, type Path } from './load.ts';
 import type { AgentActor, AgentHostDef, Command, Diagnostic, GateCond, GitHubStepDef, LevelDef, RouteDef, SourceDef, StageDef, StepDef, Workflow } from './types.ts';
 
 /** ENG-29: the stage where an item asks the person: try again, skip this step, or drop. */
@@ -50,6 +50,9 @@ export const BUILTIN_SCHEMAS: Record<string, Record<string, unknown>> = {
   },
 };
 
+/** WF-26: what the coordinator hears of: approvals, problems, results, questions, work sent back, a stop at "Your call", and the end */
+export const V3_INFORM = ['gate_opened', 'blocked', 'step_failed', 'verdict', 'child_question', 'talk_required', 'done', 'sent_back', 'asks_you', 'dropped', 'cancelled'];
+
 const TOP_KEYS = ['version', 'name', 'description', 'autonomy', 'flows'];
 const SETTINGS_KEYS = ['sources', 'coordinator', 'limits', 'allowed_commands'];
 const AGENT_KEYS = ['runs_on', 'model', 'remembers', 'caches', 'read_only', 'talks_to_me', 'network', 'sandbox', 'keep_env', 'allowed_commands', 'may_push'];
@@ -57,7 +60,8 @@ const RUNS_ON = ['claude', 'mock', 'codex', 'opencode'];
 const STEP_KEYS = { agent: ['name', 'agent'], script: ['name', 'script', 'repeat_every', 'give_up_after', 'may_push', 'network'], github: ['name', 'github', 'give_up_after', 'method'] };
 const GITHUB_ACTIONS = ['open_pull_request', 'wait_for_checks', 'merge'];
 const MERGE_METHODS = ['squash', 'merge', 'rebase'];
-const FRONT = /^---[ \t]*\r?\n([\s\S]*?)\r?\n?---[ \t]*(?:\r?\n|$)/;
+/** an agent file's settings: a `---` line, the settings, and a closing `---` on a line of its own */
+const FRONT = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
 export interface V3Result {
   workflow?: Workflow;
@@ -153,9 +157,19 @@ function readAgents(home: string, readers: Reader[], files: string[]): Record<st
     const file = join(dir, f);
     const text = readFileSync(file, 'utf8');
     files.push(`# agents/${f}\n${text}`);
-    const m = FRONT.exec(text);
-    const { r, raw, ok } = readYaml(file, home, m ? m[1] : '', 1);
+    // a byte order mark and blank lines may come before the settings
+    const lead = /^\uFEFF?(?:[ \t]*\r?\n)*/.exec(text)?.[0] ?? '';
+    const rest = text.slice(lead.length);
+    const leadLines = (lead.match(/\n/g) ?? []).length;
+    const m = FRONT.exec(rest);
+    const { r, raw, ok } = readYaml(file, home, m ? (m[1] ?? '') : '', 1 + leadLines);
     readers.push(r);
+    if (!m && /^---[ \t]*(?:\r?\n|$)/.test(rest)) {
+      // without it every setting (read_only, sandbox, …) would silently be read as instructions
+      r.c.lineOffset = leadLines;
+      r.say([], 'E102', `The agent '${name}' has no closing --- line after its settings. Add a line with only --- below them.`);
+      continue;
+    }
     if (!ok) continue;
     const a = raw === undefined || raw === null ? {} : raw;
     const who = `The agent '${name}'`;
@@ -191,7 +205,7 @@ function readAgents(home: string, readers: Reader[], files: string[]): Record<st
         keep_env: r.list(['keep_env'], a.keep_env, `${who}: keep_env`),
         sandbox: r.flag(['sandbox'], a.sandbox, true, `${who}: sandbox`),
         allowed_commands: r.list(['allowed_commands'], a.allowed_commands, `${who}: allowed_commands`),
-        instructions: (m ? text.slice(m[0].length) : text).trim(),
+        instructions: (m ? rest.slice(m[0].length) : text).trim(),
       },
     };
   }
@@ -383,7 +397,7 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
         actor: cn,
         prompt: '',
         prompt_text: a.actor.instructions,
-        inform: INFORM_EVENTS,
+        inform: V3_INFORM,
         debounce: 'PT5S',
         relay_timeout: 'PT5M',
         hibernate_after: 'PT15M',

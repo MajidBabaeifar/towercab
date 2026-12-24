@@ -79,8 +79,14 @@ async function claudeCheck(): Promise<Check> {
 
 /** The GitHub hosts (by hostname) of the repositories the flow names. */
 export function githubHosts(wf: Workflow, home: string): string[] {
-  // WF-27: version 3 finds every repository, and does its GitHub steps, with the GitHub sign-in
-  if (wf.version === 3) return ['github.com'];
+  // WF-29: version 3 finds repositories and does its GitHub steps with the GitHub sign-in, so it
+  // needs one when a flow has a GitHub step or a task can name a repository
+  if (wf.version === 3) {
+    const github = Object.values(wf.stages).some((st) => st.steps.some((x) => x.kind === 'github'));
+    const repos = Object.values(wf.sources).some((src) => src.defaults.repo || src.choose.includes('repo') || src.kind === 'plugin');
+    const needs = Object.values(wf.stages).some((st) => 'repo' in st.needs);
+    return github || repos || needs ? ['github.com'] : [];
+  }
   const values = new Set<string>(Object.keys(wf.repos));
   if (wf.defaults.repo) values.add(wf.defaults.repo);
   for (const s of Object.values(wf.sources)) if (s.defaults.repo) values.add(s.defaults.repo);

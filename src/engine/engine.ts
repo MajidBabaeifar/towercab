@@ -296,7 +296,8 @@ export class Engine extends EventEmitter {
     const labels = [...(source.defaults.labels ?? []), ...(input.labels ?? [])];
     const fields: Record<string, unknown> = { priority: source.defaults.priority, ...(input.fields ?? {}) };
     // autonomy: explicit, else from a label or field, else the default
-    let autonomy = input.autonomy;
+    // ENG-29: a blank level is no level
+    let autonomy = input.autonomy?.trim() || undefined;
     if (!autonomy && source.autonomy_from?.label) {
       const re = new RegExp(source.autonomy_from.label);
       for (const l of labels) {
@@ -307,7 +308,8 @@ export class Engine extends EventEmitter {
         }
       }
     }
-    if (!autonomy && source.autonomy_from?.field && fields[source.autonomy_from.field] !== undefined) autonomy = String(fields[source.autonomy_from.field]);
+    const fromField = source.autonomy_from?.field ? fields[source.autonomy_from.field] : undefined;
+    if (!autonomy && fromField !== undefined && fromField !== null && String(fromField).trim()) autonomy = String(fromField).trim();
     // CLI-5: the reason may name the ticket's own fields; a ticket without them gets the fixed sentence
     const refuse = (fallback: string, view: Record<string, unknown>) =>
       new Error(`refused: ${(source.accept_reason !== undefined && fillReason(source.accept_reason, view)) || fallback}`);
@@ -494,6 +496,19 @@ export class Engine extends EventEmitter {
   }
 
   /** REPO-3, ENG-7: make the item's workspace, cloning or fetching a remote repository first. */
+  /** ENG-28: a call to GitHub tried again three times with growing pauses before it counts as failed. */
+  private async retried<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
+    for (let i = 0; ; i++) {
+      try {
+        return await call();
+      } catch (e) {
+        if (signal.aborted) throw new Aborted();
+        if (i >= RETRIES) throw e;
+        await this.clock.sleep(this.clock.ms('PT10S') * 2 ** i, signal);
+      }
+    }
+  }
+
   /** REPO-1, REPO-2: the flow's repositories and hosts, with GitHub cloned from githubUrl when set. */
   repoConfig(): RepoConfig {
     const g = this.global();
@@ -503,7 +518,7 @@ export class Engine extends EventEmitter {
   /** WF-27: a version 3 item's repository by name: `github:<owner>/<name>`, or a bare name looked up
    * among the repositories the GitHub sign-in reaches, with its main branch from GitHub. Two matches
    * ask the person; none blocks the item and says so. A local folder is used as it is. */
-  private async lookupRepo(item: Item, signal: AbortSignal): Promise<Item | null> {
+  private async lookupRepo(item: Item, signal: AbortSignal): Promise<Item | null | 'again'> {
     const repo = item.repo as string;
     if (isAbsolute(repo) || repo.startsWith('.')) {
       if (!item.base_branch) this.store.patchItem(item.id, { base_branch: 'main' }, this.now());
@@ -514,8 +529,9 @@ export class Engine extends EventEmitter {
     let problem = '';
     for (let i = 0; i <= RETRIES && !found; i++) {
       try {
-        found = await findRepo(this.github, repo);
+        found = await findRepo(this.github, repo, signal);
       } catch (e) {
+        if (signal.aborted) throw new Aborted();
         problem = (e as Error).message;
         if (i < RETRIES) await this.clock.sleep(this.clock.ms('PT10S') * 2 ** i, signal);
       }
@@ -525,7 +541,20 @@ export class Engine extends EventEmitter {
       return null;
     }
     if (found.kind === 'none') {
-      this.block(item.id, `No repository called '${repo}' is among those your GitHub sign-in can reach. Give the task its repository as github:<owner>/<name>, then resume.`);
+      this.event(item.id, 'repo_not_found', { name: repo });
+      // a flow that asks for the repository asks again, saying why
+      const wf = this.flow(item.version_id);
+      const cleared: Item = { ...item, repo: null };
+      if (wf.interview && 'repo' in this.missingNeeds(cleared)) {
+        this.store.patchItem(item.id, { repo: null, base_branch: '', carried: { ...item.carried, repo_not_found: repo } }, this.now());
+        this.event(item.id, 'interview', { missing: Object.keys(this.interviewMissing(this.mustItem(item.id))) });
+        this.enterStage(this.mustItem(item.id), INTERVIEW_STAGE, `no repository called '${repo}'`);
+        return 'again';
+      }
+      this.block(
+        item.id,
+        `No repository called '${repo}' is among those your GitHub sign-in can reach. Give the task its repository (github:<owner>/<name>) with \`tcb op WI-${item.id} set_repo <repository>\`, or ask its coordinator to; Towercab then carries on.`,
+      );
       return null;
     }
     if (found.kind === 'many') {
@@ -534,12 +563,17 @@ export class Engine extends EventEmitter {
       this.store.patchItem(item.id, { repo: closed.choice as string, base_branch: '' }, this.now());
       return this.lookupRepo(this.mustItem(item.id), signal);
     }
+    if (item.carried.repo_not_found !== undefined) {
+      const carried = { ...item.carried };
+      delete carried.repo_not_found;
+      this.store.patchItem(item.id, { carried }, this.now());
+    }
     this.store.patchItem(item.id, { repo: `github:${found.repo}`, base_branch: item.base_branch || found.base }, this.now());
     if (`github:${found.repo}` !== repo) this.event(item.id, 'repo_found', { name: repo, repo: `github:${found.repo}`, base: found.base });
     return this.mustItem(item.id);
   }
 
-  private async ensureWorkspace(item: Item, signal: AbortSignal): Promise<boolean> {
+  private async ensureWorkspace(item: Item, signal: AbortSignal): Promise<boolean | 'again'> {
     const wf = this.flow(item.version_id);
     const dir = join(this.runDir, 'ws', `WI-${item.id}`);
     if (wf.defaults.workspace !== 'worktree' || !item.repo) {
@@ -549,7 +583,7 @@ export class Engine extends EventEmitter {
     }
     if (wf.version === 3) {
       const found = await this.lookupRepo(item, signal);
-      if (!found) return false;
+      if (!found || found === 'again') return found ?? false;
       item = found;
     }
     const setup = this.global().repos[item.repo as string]?.setup;
@@ -562,7 +596,7 @@ export class Engine extends EventEmitter {
       let base = item.base_branch;
       if (r.kind === 'remote') {
         this.event(item.id, 'repo_sync', { repo: `${r.host.id}:${r.name}` });
-        const how = await syncRepo(r);
+        const how = wf.version === 3 ? await this.retried(() => syncRepo(r), signal) : await syncRepo(r);
         this.event(item.id, how === 'cloned' ? 'repo_cloned' : 'repo_fetched', { repo: `${r.host.id}:${r.name}` });
         repo = r.cache;
         base = `origin/${item.base_branch}`;
@@ -728,8 +762,8 @@ export class Engine extends EventEmitter {
         const n = next(at);
         return n ? this.enterStage(it, n, `you skipped ${at}`) : this.goTo(it, 'done', `you skipped ${at}`);
       }
-      // try again: the step gets its full number of tries back
-      return this.enterStage(it, at, `you asked to try ${at} again`, [at]);
+      // try again: the step, and the steps after it, get their full number of tries back
+      return this.enterStage(it, at, `you asked to try ${at} again`, [at, ...line.slice(line.indexOf(at) + 1)]);
     }
     if (outcome === 'pass') {
       const n = next(item.stage);
@@ -778,7 +812,10 @@ export class Engine extends EventEmitter {
 
   /** WF-20: approve, or send back with a comment; each time the item gets to the step. */
   private async approveBefore(item: Item, stage: StageDef, signal: AbortSignal): Promise<'pass' | 'fail'> {
-    if (!this.asksBefore(item, stage.id)) return 'pass';
+    // an approval asked for on this visit is answered, whatever the level says now: one still open
+    // after a restart, or one an upgrade closed unanswered, is asked again (WF-20)
+    const asked = this.store.findDecision(item.id, 'approval', item.entry, stage.id);
+    if (!asked && !this.asksBefore(item, stage.id)) return 'pass';
     const d = this.openDecision(
       item,
       'approval',
@@ -787,15 +824,18 @@ export class Engine extends EventEmitter {
       ['approve', 'send_back'],
       { comment: { required_if: ['send_back'] }, map: { send_back: 'fail' } },
     );
-    if (item.escalate > 0) this.store.patchItem(item.id, { escalate: 0 }, this.now());
     const closed = await this.waitDecision(d, signal);
+    // an escalation is used up only once the person answered
+    if (this.mustItem(item.id).escalate > 0) this.store.patchItem(item.id, { escalate: 0 }, this.now());
     return closed.choice === 'approve' ? 'pass' : 'fail';
   }
 
   /** ENG-29: an item naming a level the flow does not have waits for the person to pick one. */
   private async pickLevel(item: Item, signal: AbortSignal): Promise<void> {
     const levels = this.flow(item.version_id).autonomy.levels;
-    const d = this.openDecision(item, 'person', 'level', `This task asks for the level '${item.autonomy}', which your flow does not have. Pick the level it runs at.`, levels);
+    // the ref names the flow version and the unknown level, so an answer given under another flow
+    // version is never taken again (it may name a level that is gone)
+    const d = this.openDecision(item, 'person', `level:${item.version_id}:${item.autonomy}`, `This task asks for the level '${item.autonomy}', which your flow does not have. Pick the level it runs at.`, levels);
     const closed = await this.waitDecision(d, signal);
     const cur = this.mustItem(item.id);
     if (closed.choice && !levels.includes(cur.autonomy)) {
@@ -873,7 +913,9 @@ export class Engine extends EventEmitter {
         continue;
       }
       if (!item.workspace && item.stage !== INTERVIEW_STAGE) {
-        if (!(await this.ensureWorkspace(item, signal))) return;
+        const ws = await this.ensureWorkspace(item, signal);
+        if (ws === 'again') continue;
+        if (!ws) return;
         item = this.mustItem(id);
       }
       const stage = this.stageDef(item);
@@ -902,11 +944,12 @@ export class Engine extends EventEmitter {
           outcome = 'error';
           break;
         }
-        this.store.patchItem(id, { step_idx: i + 1 }, this.now());
+        // a step that said anything but pass keeps step_idx, so a restart reads its outcome again (ENG-28)
         if (r.outcome && r.outcome !== 'pass') {
           outcome = r.outcome;
           break;
         }
+        this.store.patchItem(id, { step_idx: i + 1 }, this.now());
       }
       if (!outcome) {
         const g = await this.runGate(this.mustItem(id), stage, visit, signal);
@@ -997,7 +1040,12 @@ export class Engine extends EventEmitter {
         }
         last = { ok: false, error: (e as Error).message };
       }
-      if (this.stopping) throw new Aborted();
+      // a result that arrives after the item was stopped (upgrade, cancel, shutdown) is not kept: the
+      // step runs again, so its outcome cannot be lost between saving it and acting on it (ENG-28)
+      if (this.stopping || signal.aborted) {
+        if (!this.stopping) this.store.patchStepRun(run.id, { status: 'cancelled', error: 'stopped before its result was used', ended_at: this.now() });
+        throw new Aborted();
+      }
       this.store.patchStepRun(run.id, {
         status: last.ok ? 'passed' : 'failed',
         outcome: last.outcome ?? (last.ok ? 'pass' : 'error'),
@@ -1243,9 +1291,10 @@ export class Engine extends EventEmitter {
       branch: item.branch,
       base: item.base_branch,
       workspace,
+      signal,
       git: async (args) => {
-        const url = await gitOut(workspace, ['remote', 'get-url', 'origin']).catch(() => '');
-        return gitOut(workspace, [...this.github.gitAuth(url.trim()), ...args]);
+        const url = await gitOut(workspace, ['remote', 'get-url', 'origin'], signal).catch(() => '');
+        return gitOut(workspace, [...this.github.gitAuth(url.trim()), ...args], signal);
       },
       sleep: (ms) => this.clock.sleep(ms, signal),
       now: () => this.now(),
@@ -1254,19 +1303,42 @@ export class Engine extends EventEmitter {
         this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, last: text } });
         this.changed(item.id);
       },
+      save: (outputs) => this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, ...outputs } }),
     };
+    // ENG-30: the commit Towercab last pushed for this item, the only one it may replace or merge
+    const pushed = this.lastOutput(item, 'pushed');
     let r;
     if (gh.action === 'open_pull_request') {
       const from = gh.pr_from ? this.store.stepRuns(item.id).filter((x) => x.step === gh.pr_from && x.status === 'passed').at(-1) : undefined;
       const report = (from?.outputs.report ?? {}) as { title?: unknown; body?: unknown; summary?: unknown };
       const title = typeof report.title === 'string' && report.title.trim() ? report.title.trim() : item.title;
       const body = typeof report.body === 'string' && report.body.trim() ? report.body : typeof report.summary === 'string' ? report.summary : item.title;
-      r = await openPullRequest(env, { title, body });
-    } else if (gh.action === 'wait_for_checks') r = await waitForChecks(env, gh.give_up_after);
-    else r = await mergePullRequest(env, gh.method);
+      r = await openPullRequest(env, { title, body }, pushed);
+    } else {
+      if (!pushed) return { ok: false, error: 'Towercab has not pushed this branch yet, so there is nothing to check or merge; run the step that opens the pull request first' };
+      if (gh.action === 'wait_for_checks') r = await waitForChecks(env, gh.give_up_after, pushed);
+      else {
+        // only the commit whose checks passed is merged; the approval before merge saw that commit
+        const wf = this.flow(item.version_id);
+        const checks = this.line(item).some((s) => wf.stages[s]?.steps[0]?.github?.action === 'wait_for_checks');
+        const checked = this.lastOutput(item, 'checked');
+        if (checks && checked !== pushed)
+          return {
+            ok: false,
+            error: `The checks have not passed on ${pushed.slice(0, 7)}, the commit Towercab pushed last, so Towercab does not merge it. Send the task through its checks again, or drop it.`,
+          };
+        r = await mergePullRequest(env, gh.method, pushed);
+      }
+    }
     this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, ...r.outputs } });
     if (r.outputs.pull_request) this.event(item.id, 'pull_request', { url: r.outputs.pull_request });
     return { ok: true, outcome: r.outcome, why: r.why };
+  }
+
+  /** ENG-30: the newest value a GitHub step of the item recorded under `key` (pushed, checked). */
+  lastOutput(item: Item, key: string): string | null {
+    const runs = this.store.stepRuns(item.id).filter((r) => typeof r.outputs[key] === 'string');
+    return (runs.at(-1)?.outputs[key] as string | undefined) ?? null;
   }
 
   /** ENG-30: `owner/name` of the item's GitHub repository, from its name or tcb's clone of it. */
@@ -1393,6 +1465,10 @@ export class Engine extends EventEmitter {
       ...Object.entries(missing).map(([k, w]) => `- ${k}: ${w}`),
       ...(missing.repo !== undefined
         ? ['', `For repo, give a repository name from the flow${repos.length ? ` (${repos.join(', ')})` : ''}, a remote like github:owner/name, or a local folder.`]
+        : []),
+      // WF-27: the name the task had matched no repository
+      ...(typeof item.carried.repo_not_found === 'string'
+        ? [`The task named the repository '${item.carried.repo_not_found}', but no repository your GitHub sign-in reaches is called that. Tell the person, and ask which one it is.`]
         : []),
       '',
       ...(missing.commands !== undefined
@@ -1553,8 +1629,10 @@ export class Engine extends EventEmitter {
       });
       let submitted = false;
       const quiet = this.clock.ms(g.defaults.person_quiet);
-      this.submitters.set(sid, (payload) => {
+      this.submitters.set(sid, (payload0) => {
         if (submitted) return { ok: false, message: 'already submitted' };
+        // AGT-13: a version 3 agent says yes or no with its verdict; an outcome word is ignored
+        const payload = wf.version === 3 ? { ...payload0, outcome: undefined } : payload0;
         const outputs = payload.outputs ?? {};
         const errs = this.validateOutputs(step, outputs, this.mustItem(item.id));
         if (payload.outcome && step.outcomes && !step.outcomes.includes(payload.outcome) && payload.outcome !== 'pass')
@@ -1916,10 +1994,15 @@ export class Engine extends EventEmitter {
   itemView = itemView;
 }
 
-function gitOut(cwd: string, args: string[]): Promise<string> {
+/** git for the GitHub steps: stops with the step, and gives up after 2 minutes (10 for a push or a fetch). */
+function gitOut(cwd: string, args: string[], signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
+  const long = args.includes('push') || args.includes('fetch');
   return new Promise((ok, fail) => {
-    execFile('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
-      if (err) fail(new Error(`git ${args.filter((a) => !a.startsWith('credential.') && a !== '-c').slice(0, 2).join(' ')}: ${String(stderr || err.message).trim().split('\n').slice(-3).join(' ')}`));
+    execFile('git', args, { cwd, encoding: 'utf8', signal, timeout: long ? 600_000 : 120_000, killSignal: 'SIGKILL', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
+      if (signal?.aborted) fail(signal.reason);
+      else if (err && (err as { killed?: boolean }).killed) fail(new Error(`git ${args.filter((a) => !a.startsWith('credential.') && a !== '-c').slice(0, 2).join(' ')}: no answer within ${long ? 10 : 2} minutes`));
+      else if (err) fail(new Error(`git ${args.filter((a) => !a.startsWith('credential.') && a !== '-c').slice(0, 2).join(' ')}: ${String(stderr || err.message).trim().split('\n').slice(-3).join(' ')}`));
       else ok(stdout);
     });
   });

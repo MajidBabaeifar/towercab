@@ -1,7 +1,7 @@
 ---
 runs_on: mock
 remembers: true
-sandbox: false
+sandbox: false    # mock agents run no model; remove this line when you switch to runs_on: claude
 ---
 
 Build {{item.title}} in this workspace.

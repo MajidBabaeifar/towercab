@@ -153,7 +153,8 @@ export function attentionOf(a: AttentionInput): Attention | null {
   const person = pick('person');
   // ENG-29, WF-27: version 3 asks for a level, a repository, or what to do after a stop, with its own words
   const asks: Record<string, string> = { level: 'Pick a level for this task', repo: 'Which repository is this task for?', 'your call': 'What should happen now?' };
-  if (person && asks[person.ref]) return { ...base, ...buttons(person), kind: 'person', what: asks[person.ref], who: about, why: person.prompt };
+  const ask = person ? asks[person.ref.startsWith('level:') ? 'level' : person.ref] : undefined;
+  if (person && ask) return { ...base, ...buttons(person), kind: 'person', what: ask, who: about, why: person.prompt };
   if (person) return { ...base, ...buttons(person), kind: 'person', what: 'Where should this go next?', who: about, why: cameFrom ?? person.prompt };
   const proposal = pick('proposal');
   if (proposal) return { ...base, ...buttons(proposal), kind: 'proposal', what: `${proposal.by ?? 'An agent'} wants to ${proposal.ref.replace(/_/g, ' ')}`, who: proposal.by ?? 'an agent', why: proposal.prompt };
@@ -400,6 +401,13 @@ export function informText(e: Engine, item: Item, type: string, data: Record<str
       return `${String(data.step)} needs the owner to talk to it before it can finish`;
     case 'done':
       return `finished (${short(String(data.reason ?? ''))})`;
+    case 'sent_back':
+      return `${data.by === 'you' ? `the owner sent the work back before ${stageTitle(wf, String(data.from))}` : `${stageTitle(wf, String(data.from))} said no and sent the work back`} to ${stageTitle(wf, String(data.to))}: ${short(String(data.why ?? ''))}`;
+    case 'asks_you':
+      return `stopped at ${stageTitle(wf, String(data.stage))} and asks the owner to try again, skip the step or drop the task: ${short(String(data.why ?? ''))}`;
+    case 'dropped':
+    case 'cancelled':
+      return `${type} (${short(String(data.reason ?? ''))})`;
     default:
       return `${type} ${short(JSON.stringify(data))}`;
   }

@@ -249,7 +249,8 @@ loading and behaving as before.
 - Towercab reads version 3 in its own module (`src/config/v3.ts`) into the model the engine already
   runs: one stage per step, named after it, and one route per flow.
 - `examples/plain` is a version 3 flow that runs anywhere: mock agents (`runs_on: mock`) and a
-  script instead of GitHub.
+  script instead of GitHub. Its agents say `sandbox: false` only because mock agents run no model,
+  and each such line says to remove it when switching to `runs_on: claude`.
 - Verified by: `v3: the agreed files load`, `v3: owner words may have spaces; an unknown key is an error that names it`,
   `v3: a version 2 flow still loads and runs as before`, `v3: the plain example runs with mock agents`
 
@@ -265,12 +266,16 @@ level waits for the person's approval, every time it gets there.
   level is asked before every step. An escalated item (ENG-15) is asked before its next step.
 - The approval is approve, or send back with a required comment (ENG-29 and WF-21 say where a send
   back goes). It opens each time the item reaches the step, including after the work came back.
+  Once asked, it is answered: an approval still open when Towercab restarts keeps waiting, and one
+  an upgrade closed is asked again, even if the level (or a used-up escalation) would no longer ask.
+  An escalation is used up only when the person answers.
 - The page describes each level from its list: "Asks you before: open pull request and merge",
   "Never asks you before a step".
 - Verified by: `v3: ask_me_before naming no step is an error naming the level`, `v3: two default levels are an error`,
   `v3: without a default level a task without one is asked before every step`,
   `v3: the approval asks again each time the task gets to the step`, `v3: the page describes levels from ask_me_before`,
-  `v3: send back needs a comment and goes to on_fail with it`
+  `v3: send back needs a comment and goes to on_fail with it`,
+  `v3: an open approval survives a restart and an upgrade, also when escalated`
 
 ### WF-21 · Flows are steps that say yes or no
 
@@ -312,11 +317,14 @@ Each agent is a file, `agents/<name>.md`: its settings between `---` lines, its 
 - `caches: [cargo, go, zig]` gives each tool a writable folder under `<home>/run/sandbox-cache/`:
   cargo → `CARGO_HOME` `cargo`, go → `GOCACHE` `go-build` and `GOMODCACHE` `go-mod`, zig →
   `ZIG_GLOBAL_CACHE_DIR` `zig`. Towercab makes the folders before the agent starts.
+- A file that starts with a `---` line needs a closing `---` line of its own after the settings;
+  without it the file is an error naming the agent, never instructions with its settings ignored. A
+  byte order mark and blank lines may come first.
 - The instructions are a template: `{{item.<field>}}`, `{{feedback}}` (WF-21). They are kept in
   the flow version, so a changed agent file is a new version (WF-28).
 - Verified by: `v3: agents read their settings and instructions from agents/`,
   `v3: read_only agents review and the rest work in auto mode`, `v3: caches get folders under run/sandbox-cache`,
-  `v3: an agent sandbox is on unless sandbox: false`
+  `v3: an agent sandbox is on unless sandbox: false`, `v3: an agent file without its closing --- line is an error`
 
 ### WF-23 · What version 3 leaves out
 
@@ -332,10 +340,13 @@ needs them stays on version 2.
 `coordinator: <agent>` in `settings.yaml` names the helper the person can start on any task, to
 ask about it or to act for them.
 
-- It hears of approvals, problems, results, questions and the end (every inform event, WF-13),
+- It hears of approvals, problems, results, questions, work sent back, a stop at "Your call" with
+  the step and the reason, and the end, also when the item is dropped or cancelled (every inform
+  event of WF-13 plus `sent_back`, `asks_you`, `dropped`, `cancelled`),
   never edits (`edits: never`), starts when the person asks (`on_demand`), and asks the person for a
   flow's `needs` (ENG-16). Its instructions are its agent file's.
-- Verified by: `v3: the coordinator is the named agent, hears everything and never edits`
+- Verified by: `v3: the coordinator is the named agent, hears everything and never edits`,
+  `v3: the coordinator hears of work sent back, a stop at Your call and the end`
 
 ### WF-27 · Sources and repositories in version 3
 
@@ -346,17 +357,20 @@ name, without a list in the flow.
   asks for besides the request: `repo`, `autonomy`; both, or only `autonomy` with a fixed `repo`, when
   left out); or `plugin: <file>` with `check_every` (at least 1m, ENG-21). A source is in the
   `starts_from` of exactly one flow.
-- A plugin's ticket may carry `autonomy` (a level name) and `refuse_reason` (non-empty keeps it out
-  and is shown, CLI-5); neither needs a line in the flow.
+- A plugin's ticket may carry `autonomy` (a level name; blank or null is no level, so the default)
+  and `refuse_reason` (non-empty keeps it out and is shown, CLI-5); neither needs a line in the flow.
 - An item's `repo` is `github:<owner>/<name>`, or a bare name looked up among the repositories the
   GitHub sign-in owns or reaches through its organisations; the main branch comes from GitHub. A
-  bare name that matches two asks the person which; one that matches none blocks the item and says
-  so. An absolute folder is used as it is.
+  bare name that matches two asks the person which. One that matches none is asked for again in the
+  flow's form when the flow `needs` a repo, saying which name matched nothing; otherwise the item
+  is blocked with a sentence that says how to give it one (`set_repo`, ENG-15), after which it
+  carries on. An absolute folder is used as it is.
 - Verified by: `v3: a source starts the flow that names it, and New item asks what ask_for says`,
   `v3: a plugin ticket carries its level and a refuse_reason keeps it out`, `v3: a flow with needs asks for what a task does not have`,
   `v3: a bare repository name is looked up with the GitHub sign-in`,
   `v3: a bare name matching two repositories is asked, and one matching none says so`,
-  `v3: a full github name works without the lookup and gets its main branch from GitHub`
+  `v3: a full github name works without the lookup and gets its main branch from GitHub`,
+  `v3: a repository name that matches nothing is asked for again`, `v3: a blank or null level from a plugin gets the default`
 
 ### WF-28 · Limits, commands and versions in version 3
 
@@ -374,7 +388,9 @@ and changing any of the three places is a new flow version.
 `tcb validate`, `tcb doctor`, `tcb reload` and the page work with a version 3 flow.
 
 - `tcb validate` says `ok: <name> (<n> steps, <n> flows)`; `tcb doctor` checks the GitHub sign-in
-  for every version 3 flow, since it finds repositories and does the GitHub steps with it.
+  when a version 3 flow uses it: a GitHub step, a source with a `repo`, one that asks for it, a
+  plugin source, or `needs: repo` (CLI-8). A flow without any of these, like `examples/plain`, needs
+  none.
 - Verified by: `v3: tcb validate and doctor read version 3`
 
 ## Out of scope
@@ -389,5 +405,5 @@ and changing any of the three places is a new flow version.
   retries and the "Your call" stop are the only version 3 paths in it.
 - In version 3 a step name is also its stage id, so step names are unique across flows; `ask_me_before`
   then names one step wherever it is.
-- "Try again" after `max_tries` gives the step its full number of tries back, so the person is not
-  asked again after the very next failure.
+- "Try again" after `max_tries` gives the step and the steps after it their full number of tries
+  back, so the person is not asked again after the very next failure, nor at each following step.

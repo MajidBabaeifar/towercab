@@ -175,8 +175,10 @@ a flow needs no schema files.
 - The agent is told the fields in its prompt (`report { summary, title, body }`), `tcb_context`
   gives the schemas, and `tcb_submit` refuses a report without them, saying what is missing.
 - `{{feedback}}` in its instructions says which step sent the work back and why (WF-21).
+- A version 3 agent says yes or no only with its verdict: an `outcome` word given to `tcb_submit`
+  is ignored, so it can never turn finished work into a technical problem.
 - Verified by: `v3: every agent can ask and reports what its step needs`, `v3: a read-only agent must give notes with fail`,
-  `v3: agents need no schema files and report what their step needs`
+  `v3: agents need no schema files and report what their step needs`, `v3: an outcome word from an agent does not stop the task`
 
 ## Decisions
 

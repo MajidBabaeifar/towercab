@@ -148,7 +148,13 @@ A person or agent can steer an item with a small set of actions, each with a rea
   `set_autonomy <level>`, `reroute <workflow> [--to stage]`, `cancel`, `stop <session>`, `note`,
   `ask`, `ask_clear`, `name`, `escalate`, `standing_order <stage> <choice> [--if
   verdict_pass|always] [--for all]`, `standing_order_clear [<stage>] [--for all]`, `upgrade`, `reopen [<stage>]`,
-  `command_mode <mode>`, `allow_command <prefix>` (ENG-18).
+  `command_mode <mode>`, `allow_command <prefix>` (ENG-18), `set_repo <repository>` (WF-27).
+- `set_repo` gives a task its repository while it has no workspace yet, and a task blocked
+  because its repository was not found carries on with it.
+- In version 3, `force` on the approval before a step settles that approval: `pass` approves it,
+  `fail` sends the work back with the reason as the comment, and any other outcome is refused,
+  because it would skip the step. Skipping a step stays an explicit choice (`goto`, or Skip at
+  "Your call").
 - `reopen [<stage>]` puts a finished item back to work at that stage (default: the stage it
   finished in), for example one closed as done by mistake. Its workspace is made again from its
   branch, which tcb keeps.
@@ -159,7 +165,9 @@ A person or agent can steer an item with a small set of actions, each with a rea
   Final items accept only `note`, `name` and `reopen`.
 - Verified by: `ops: stale revision is 409`, `ops: final item accepts only note and name`,
   `ops: goto and force`, `ops: standing order decides the next approval`, `ops: upgrade moves an item to the latest flow`,
-  `ops: reopen puts a finished item back to work`, `ops: upgrade at an open gate asks again`
+  `ops: reopen puts a finished item back to work`, `ops: upgrade at an open gate asks again`,
+  `v3: force on an approval before a step approves or sends back, never skips`,
+  `v3: a repository name that matches nothing is asked for again`
 
 ### ENG-16 · The interview
 
@@ -373,9 +381,19 @@ and then asks the person. It never goes to `on_fail` (WF-21).
   merge GitHub refuses, checks past `give_up_after`, a repository GitHub cannot tell about.
 - The pauses are 10 seconds, then 20, then 40 (the time scale applies). After the fourth failed try
   the item stops at "Your call" (ENG-29) with the step's last error in the question. Each failed
-  try is a `step_failed` event, which the coordinator hears.
+  try is a `step_failed` event, which the coordinator hears. Cloning or fetching the item's
+  repository, and looking it up on GitHub, are tried again the same way before the item is blocked.
+- Every call to GitHub or git in a GitHub step gives up after a time limit (2 minutes; 10 for a
+  push or a fetch), which counts as a technical problem, and stops at once when the item is
+  cancelled, upgraded or Towercab shuts down.
+- A step's result is only used while its item is still running: one that arrives after the item
+  was stopped is dropped and the step runs again. A step that said anything but pass leaves the
+  item at that step until the outcome is acted on, so a restart in between reads the outcome
+  again instead of passing over it.
 - Verified by: `v3: a technical problem retries with growing pauses, then asks the person, never on_fail`,
-  `v3: a closed pull request and checks past give_up_after are technical problems`
+  `v3: a closed pull request and checks past give_up_after are technical problems`,
+  `v3: an upgrade while checks report red does not lose the red`, `v3: a failed clone is tried again before the task is blocked`,
+  `v3: a GitHub call that hangs gives up, and a cancelled task is not merged`
 
 ### ENG-29 · "Your call": try again, skip or drop
 
@@ -387,19 +405,27 @@ know and for changing an item's level.
   `drop`) after a "no" in a flow without `on_fail`, after a technical problem retries did not fix
   (ENG-28), and when a step would run more than the flow's `max_tries` times. The question says
   which step and why.
-- Try again runs the step again and gives it its full number of tries back. Skip goes to the next
-  step of the flow, or finishes the item after the last one; an approval before that step still
+- Try again runs the step again and gives it, and every step after it in the flow, their full
+  number of tries back, so one more attempt does not stop again at each next step. Skip goes to
+  the next step of the flow, or finishes the item after the last one; an approval before that step still
   applies (WF-20). Drop drops the item.
 - An item that names a level the flow does not have (a plugin ticket's `autonomy`, for example) is
   held before any work: the person picks one of the levels. Towercab never falls back to another
-  level by itself.
-- Once work has started (a step has run), an item's level can only change to one that asks at least
-  as much: every step the current level asks before (every step of the item's flow, for an item
-  without a level) must be in the new level's list. Otherwise the change is refused with a sentence
-  that names the steps the new level would no longer ask about.
+  level by itself. A pick belongs to the flow version it was made under: after an upgrade to a
+  version without that level, the person is asked again.
+- Once work has started (a step of the flow has run; the interview and "Your call" are not work),
+  an item's level can only change to one that asks at least as much: every step the current level
+  asks before (every step of the item's flow, for an item without a level) must be in the new
+  level's list. Otherwise the change is refused with a sentence that names the steps the new level
+  would no longer ask about.
+- The coordinator may change a level on its own only to one that asks at least as much, compared
+  this way and not by the order the levels are written in; anything else needs the owner's words
+  or becomes a proposal (AGT-8).
 - Verified by: `v3: max_tries asks the person to try again, skip or drop`,
   `v3: a task naming a level the flow does not have is held until the person picks one`,
-  `v3: once work has started a level only changes to one that asks at least as much`
+  `v3: once work has started a level only changes to one that asks at least as much`,
+  `v3: a level picked before an upgrade that removed it is asked again`, `v3: the interview is not started work for a level change`,
+  `v3: the coordinator may only tighten a level on its own, whatever the order of levels`
 
 ### ENG-30 · Towercab does the GitHub steps itself
 
@@ -408,17 +434,31 @@ the GitHub sign-in of `gh`, in one module that keeps who signs in apart, so a Gi
 its place later.
 
 - `src/github.ts`: the steps use only the `GitHubApi` interface; `GhCli` answers it with `gh`.
-- `open_pull_request` pushes the item's branch (with `--force-with-lease` against what Towercab last
-  saw of it when the branch was rebased), then opens the pull request with the title and body the
-  agent before it wrote (AGT-13), or updates the open one's text.
-- `wait_for_checks` looks every 30 seconds. Failed checks are a "no": the failing jobs' log tails
+- Towercab records the commit it pushes for the item. It never merges a commit other than that one
+  once its checks passed and the person approved what came before, and it never overwrites a
+  commit it did not push itself.
+- `open_pull_request` pushes the item's branch. A push that only moves the branch forward is a
+  plain push. When the branch on GitHub is exactly the commit Towercab pushed last and the
+  workspace no longer builds on it (a rebase), it pushes with `--force-with-lease` against that
+  commit. Anything else on GitHub (someone else's commit) is a technical problem that says so, and
+  nothing is overwritten. The decision comes from the commits themselves, not from git's messages.
+  It then opens the pull request with the title and body the agent before it wrote (AGT-13), or
+  updates the open one's text through the REST API (`gh pr edit` of older gh versions fails on
+  GitHub's retired classic projects). A pull request closed on GitHub is a technical problem that
+  asks the person to reopen it or drop the task; no second one is opened.
+- `wait_for_checks` waits for the checks of the pushed commit: while GitHub still shows another
+  commit as the pull request's head it is not ready, and after a minute that is someone else's
+  push (a technical problem). It looks every 30 seconds. Failed checks are a "no": the failing jobs' log tails
   (the 200 lines up to just after the last `##[error]`, without timestamps; a check that is no GitHub
   Actions job gets its link and description) go to `.tcb/ci-failure.txt` in the workspace, kept out
   of git by `.tcb/.gitignore`, and the file is removed when checks pass. A repository without
-  workflows passes after a minute without checks. A conflict with the base is a "no", with the base
+  workflows passes after a minute without checks; GitHub failing to say whether there are
+  workflows is a technical problem, never a pass. A conflict with the base is a "no", with the base
   fetched first, so `origin/<base>` is ready to rebase onto.
-- `merge` merges with `method` (`squash` by default) and deletes the branch. It waits up to a
-  minute for GitHub to know whether it can merge, tries again up to four times when GitHub says the
+- `merge` merges with `method` (`squash` by default) and deletes the branch. It merges only the
+  pushed commit, and only when the item's last passing checks were of that commit; it tells GitHub
+  so (`--match-head-commit`), and a head GitHub still shows otherwise after a minute is someone
+  else's push. It waits up to a minute for GitHub to know whether it can merge, tries again up to four times when GitHub says the
   base branch was just modified, and passes only when GitHub says the pull request is merged. A
   conflict is a "no", with the base fetched first.
 - Verified by: `v3: a task runs to merged at the careful level`, `v3: a task runs to merged at the normal level`,
@@ -428,7 +468,11 @@ its place later.
   `v3: a conflict at merge goes back to build with the base fetched`,
   `v3: open_pull_request reuses the open pull request and pushes a rebased branch with lease`,
   `v3: a repository without checks passes after a minute`,
-  `v3: merge tries again when the base just changed and passes only when merged`
+  `v3: merge tries again when the base just changed and passes only when merged`,
+  `v3: a commit someone else pushed to the branch is never overwritten`, `v3: checks wait until GitHub shows the pushed commit`,
+  `v3: merge takes only the commit that was checked and approved`,
+  `v3: GitHub failing to say whether there are workflows is a technical problem`,
+  `v3: a pull request closed on GitHub is not replaced by a new one`
 
 ## Out of scope
 

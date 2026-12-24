@@ -12,9 +12,9 @@ import { FINAL, type Decision, type Item, type SessionRow } from '../store.ts';
 import { usageOf, type Usage } from '../usage.ts';
 import { coordinatorId, lastLines, type Engine } from './engine.ts';
 import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, runMeaning, stageTitle, summaryOf } from './explain.ts';
-import { OpError, runOp, sectionOf, waitsForPerson, type OpAction, type Section } from './ops.ts';
+import { OpError, runOp, sectionOf, stepsNoLongerAsked, waitsForPerson, type OpAction, type Section } from './ops.ts';
 
-const IMPORTANT = ['blocked', 'gate_opened', 'child_question', 'talk_required', 'done'];
+const IMPORTANT = ['blocked', 'gate_opened', 'child_question', 'talk_required', 'done', 'asks_you'];
 const OWN_INITIATIVE: OpAction[] = ['note', 'name', 'escalate', 'ask', 'ask_clear', 'rerun', 'set_autonomy'];
 const MAX_HELPERS = 2;
 const IDLE_MS = 1500;
@@ -47,7 +47,7 @@ export const TOOL_DOCS: Record<string, { description: string; properties: Record
   tcb_item: { description: 'Read an item: route, stage, steps, open decisions, sessions, trail.', properties: { item: { type: 'string' } } },
   tcb_op: {
     description:
-      "Run an operator action on an item (resume, goto, rerun, start, force, set_autonomy, reroute, cancel, stop, note, ask, ask_clear, name, escalate, standing_order, standing_order_clear). When the owner asks you to remember an answer for every item, use standing_order with opts { for: 'all' }. Beyond read/note/rename/escalate/rerun-failed/lower-autonomy you must pass owner_quote: the owner's recent words asking for it; otherwise it becomes a proposal.",
+      "Run an operator action on an item (resume, goto, rerun, start, force, set_autonomy, set_repo, reroute, cancel, stop, note, ask, ask_clear, name, escalate, standing_order, standing_order_clear). When the owner asks you to remember an answer for every item, use standing_order with opts { for: 'all' }. Beyond read/note/rename/escalate/rerun-failed and a level that asks the owner at least as much, you must pass owner_quote: the owner's recent words asking for it; otherwise it becomes a proposal.",
     properties: { item: { type: 'string' }, action: { type: 'string' }, args: { type: 'array', items: { type: 'string' } }, opts: { type: 'object' }, reason: { type: 'string' }, owner_quote: { type: 'string' } },
     required: ['action', 'reason'],
   },
@@ -900,7 +900,10 @@ export class Hub {
       if (!OWN_INITIATIVE.includes(action)) return false;
       if (action === 'rerun') return this.e.store.lastStepRun(item.id, opArgs[0] ?? '', item.stage)?.status === 'failed';
       if (action === 'set_autonomy') {
-        const lv = this.e.flow(item.version_id).autonomy.levels;
+        const wf = this.e.flow(item.version_id);
+        const lv = wf.autonomy.levels;
+        // ENG-29: version 3 levels may be listed in any order: a level that asks at least as much is harmless
+        if (wf.version === 3) return lv.includes(opArgs[0]) && stepsNoLongerAsked(wf, item, opArgs[0]).length === 0;
         return lv.indexOf(opArgs[0]) >= 0 && lv.indexOf(opArgs[0]) < lv.indexOf(item.autonomy);
       }
       return true;
