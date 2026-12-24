@@ -113,7 +113,7 @@ export class Hub {
     const g = this.e.global();
     const actor = g.actors[host.actor] as AgentActor;
     const adapter = this.e.adapterFor(item, host.actor, actor.adapter);
-    const base = host.prompt && existsSync(resolve(this.e.home, host.prompt)) ? readFileSync(resolve(this.e.home, host.prompt), 'utf8') : '';
+    const base = host.prompt_text ?? (host.prompt && existsSync(resolve(this.e.home, host.prompt)) ? readFileSync(resolve(this.e.home, host.prompt), 'utf8') : '');
     const intro =
       role === 'helper'
         ? `You are a read-only helper for ${item?.name}. Answer and report; do not edit files.`
@@ -140,8 +140,8 @@ export class Hub {
         home: this.e.home,
         env: this.e.baseEnv(item, sid, true, { push, secrets: actor.secrets && role !== 'helper', keep: actor.keep_env }),
         disallowed: g.security.agent_disallowed_commands,
-        allowed: g.security.agent_allowed_commands,
-        allowRules: this.e.allowRules(item, permissions === 'read_only' || permissions === 'review'),
+        allowed: [...g.security.agent_allowed_commands, ...(actor.allowed_commands ?? [])],
+        allowRules: this.e.allowRules(item, permissions === 'read_only' || permissions === 'review', host.actor),
         mockFile: actor.mock,
         role,
       }),
@@ -840,7 +840,7 @@ export class Hub {
     if (!item) return { allow: true };
     const perms = row.flags.permissions;
     const readOnly = row.role === 'helper' || perms === 'read_only' || perms === 'review';
-    const part = needsPerson(command, this.e.commandPolicy(item, readOnly));
+    const part = needsPerson(command, this.e.commandPolicy(item, readOnly, row.actor));
     if (!part) return { allow: true, decision: 'allow' };
     // in Claude's auto mode (AGT-2), auto mode's own check decides the rest
     if (perms === 'auto' || perms === 'review') return { allow: true };

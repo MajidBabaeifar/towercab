@@ -163,6 +163,21 @@ An item shows how long its agents worked and how many tokens they wrote.
   time only. tcb never sees a bill, so it shows tokens and time, not money.
 - Verified by: `usage: a Claude conversation file is summed, each model message once`
 
+### AGT-13 · What version 3 agents report
+
+Every agent can ask the person, and every agent reports what it did, in a shape Towercab knows, so
+a flow needs no schema files.
+
+- Every agent may ask with `tcb_ask` (AGT-4). Every agent reports `report: {summary}`. The agent
+  that edits before an `open_pull_request` step also reports the pull request's `title` (Conventional
+  Commits) and `body`. A `read_only` agent used as a step reports `verdict: {verdict: pass | fail,
+  notes}`, and `fail` needs notes; a `fail` is a "no" (WF-21).
+- The agent is told the fields in its prompt (`report { summary, title, body }`), `tcb_context`
+  gives the schemas, and `tcb_submit` refuses a report without them, saying what is missing.
+- `{{feedback}}` in its instructions says which step sent the work back and why (WF-21).
+- Verified by: `v3: every agent can ask and reports what its step needs`, `v3: a read-only agent must give notes with fail`,
+  `v3: agents need no schema files and report what their step needs`
+
 ## Decisions
 
 - The coordinator is on call (2026-12-22). One coordinator per item, started with the item, meant

@@ -1,0 +1,49 @@
+version: 3
+name: majid
+
+# How much I want to be asked. Every task has one of these levels.
+autonomy:
+  careful:
+    ask_me_before:
+      - open pull request
+      - merge
+  normal:
+    default: true
+    ask_me_before:
+      - merge
+  hands_off:
+    ask_me_before: []
+
+# What happens to a task, step by step.
+flows:
+  write an intent:
+    starts_from:
+      - brainstorm
+    steps:
+      - name: shape the intent
+        agent: intent-writer
+      - name: open intent pull request
+        github: open_pull_request
+
+  ship a change:
+    starts_from:
+      - build now
+      - intents
+    needs:    # Towercab asks me for these when a task doesn't have them
+      repo: the GitHub repository to change, like github:MajidBabaeifar/<name>
+      acceptance: what must be true when this is done
+    steps:
+      - name: build
+        agent: builder
+      - name: review
+        agent: reviewer
+      - name: open pull request
+        github: open_pull_request
+      - name: checks
+        github: wait_for_checks
+        give_up_after: 1h    # a repository without checks passes right away
+      - name: merge
+        github: merge
+        method: squash
+    on_fail: build    # a failed review or check, a conflict, or my "no". Technical problems: retry, then ask me
+    max_tries: 6      # after this many tries of one step, stop and ask me

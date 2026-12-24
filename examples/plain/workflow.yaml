@@ -1,0 +1,35 @@
+# A small version 3 flow that runs anywhere: mock agents (they call no model) and a script instead
+# of GitHub. Copy it as a start for your own; the README says how the three places fit together.
+version: 3
+name: plain example
+description: Build, review and check a change, asking you where your level says.
+
+# How much you want to be asked. Every task has one of these levels.
+autonomy:
+  careful:
+    ask_me_before:
+      - review
+      - checks
+  normal:
+    default: true
+    ask_me_before:
+      - checks
+  hands_off:
+    ask_me_before: []
+
+# What happens to a task, step by step.
+flows:
+  try a change:
+    starts_from:
+      - try it
+    needs:
+      acceptance: what must be true when this is done
+    steps:
+      - name: build
+        agent: builder
+      - name: review
+        agent: reviewer
+      - name: checks
+        script: node "$TCB_HOME/scripts/checks.mjs"
+    on_fail: build    # a failed review, a failed check, or your "send back"
+    max_tries: 3      # after this many tries of one step, Towercab asks you

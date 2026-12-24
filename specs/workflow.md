@@ -6,7 +6,8 @@ Prefix: WF
 ## Purpose
 
 One YAML file, `<home>/workflow.yaml`, says which stages a work item goes through, who runs each
-step, and where the item goes next. tcb checks it before using it.
+step, and where the item goes next. tcb checks it before using it. Version 3 (WF-19..WF-29) is a
+plainer form in three places: levels and flows, settings, and one file per agent.
 
 ## Requirements
 
@@ -14,7 +15,7 @@ step, and where the item goes next. tcb checks it before using it.
 
 The file has a fixed set of top-level keys, and a few of them are required.
 
-- Keys: `version` (1 or 2), `name`, `description`, `templates`, `variables`, `sources`, `actors`,
+- Keys: `version` (1 or 2; a version 3 flow is read as WF-19 says), `name`, `description`, `templates`, `variables`, `sources`, `actors`,
   `adapters`, `autonomy`, `limits`, `security`, `defaults`, `workflows`, `coordinator`, `naming`,
   `stages`, `repos`, `hosts`, `interview`, `commands` (ENG-18). Unknown keys are errors; `global` (the removed global agent) is an error that points to
   the CLI (CLI-3).
@@ -229,6 +230,153 @@ a time) and which item to create each time, for example a weekly roundup.
   `item` (E103). How tcb runs it: ENG-23.
 - Verified by: `workflow: a schedule source is read`
 
+### WF-19 · Version 3: a plain flow in three places
+
+A version 3 flow is written in plain words across three places next to each other: `workflow.yaml`
+says the levels and the flows, `settings.yaml` says where tasks come from and how many agents run,
+and `agents/<name>.md` says each agent's settings and instructions. Version 1 and 2 files keep
+loading and behaving as before.
+
+- `workflow.yaml`: `version: 3`, `name`, `description`, `autonomy` (WF-20), `flows` (WF-21).
+  `settings.yaml`: `sources` (WF-27), `coordinator` (WF-26), `limits` and `allowed_commands`
+  (WF-28). `agents/<name>.md` (WF-22). A missing `settings.yaml` is an error that says to create it.
+- The owner chooses the names of levels, flows, steps, sources and agents; spaces are allowed, a dot,
+  a leading `@` and the words `done`, `dropped` and `blocked` are not. Every other key is Towercab's
+  fixed vocabulary: an unknown key is an error that names it and lists the keys allowed there.
+- Errors are plain sentences that say what to do, placed at the file, line and column they are
+  about (an agent file counts its `---` line). Lengths of time are plain: `30s`, `5m`, `1h`, `2d`,
+  `1h30m` (ISO 8601 still reads).
+- Towercab reads version 3 in its own module (`src/config/v3.ts`) into the model the engine already
+  runs: one stage per step, named after it, and one route per flow.
+- `examples/plain` is a version 3 flow that runs anywhere: mock agents (`runs_on: mock`) and a
+  script instead of GitHub.
+- Verified by: `v3: the agreed files load`, `v3: owner words may have spaces; an unknown key is an error that names it`,
+  `v3: a version 2 flow still loads and runs as before`, `v3: the plain example runs with mock agents`
+
+### WF-20 · Levels say before which steps the person is asked
+
+A level is how much the person wants to be asked: it lists the steps before which an item at that
+level waits for the person's approval, every time it gets there.
+
+- `autonomy.<level>`: `ask_me_before` (a list of step names) and `default: true` on at most one
+  level. Any number of levels. A name that is no step in any flow is an error naming the level; two
+  defaults are an error.
+- An item without a level gets the default; with no default it has none, and an item without a
+  level is asked before every step. An escalated item (ENG-15) is asked before its next step.
+- The approval is approve, or send back with a required comment (ENG-29 and WF-21 say where a send
+  back goes). It opens each time the item reaches the step, including after the work came back.
+- The page describes each level from its list: "Asks you before: open pull request and merge",
+  "Never asks you before a step".
+- Verified by: `v3: ask_me_before naming no step is an error naming the level`, `v3: two default levels are an error`,
+  `v3: without a default level a task without one is asked before every step`,
+  `v3: the approval asks again each time the task gets to the step`, `v3: the page describes levels from ask_me_before`,
+  `v3: send back needs a comment and goes to on_fail with it`
+
+### WF-21 · Flows are steps that say yes or no
+
+A flow is the list of steps a task goes through. Each step says yes or no; a "no" goes back to the
+step the flow names, with the reason in words, and without one the item asks the person.
+
+- `flows.<flow>`: `starts_from` (sources, WF-27), `needs` (fields the coordinator asks for when a
+  task lacks them, ENG-16), `steps`, `on_fail` (a step of this flow), `max_tries` (ENG-29).
+- A step has a `name` and exactly one of `agent: <agent>`, `script: <command>` or
+  `github: open_pull_request | wait_for_checks | merge` (ENG-30). A script step may have
+  `repeat_every` (at least 10s), `give_up_after` (default 1h), `may_push` and `network`;
+  `wait_for_checks` may have `give_up_after` (default 1h); `merge` may have `method`
+  (`squash` by default, `merge`, `rebase`). Step names are unique across flows.
+- A "no" is: a read-only agent's `fail`, failed checks, a conflict with the base, a script that says
+  `fail`, and the person's send back. It goes to `on_fail` and sets `{{feedback}}` for the agents'
+  instructions: which step sent the work back and why, in words, with a reviewer's notes or the
+  person's comment ("The step "review" sent this back: …", "You sent this back before the step
+  "merge": …"). Without `on_fail` the item asks the person (ENG-29). `{{feedback}}` is empty the
+  first time.
+- A script's last line says `pass` or `fail` (`fail: <why>`); exit 0 without either is a pass. With
+  `repeat_every`, any other line means not yet. A non-zero exit, or no answer within
+  `give_up_after`, is a technical problem (ENG-28).
+- Verified by: `v3: a step is exactly one of agent, script or github`, `v3: on_fail names a step of its flow`,
+  `v3: a failed review goes back to build with its notes`, `v3: a script that says fail goes back to on_fail with its reason`,
+  `v3: a script with repeat_every waits until it says pass, and gives up as a technical problem`,
+  `v3: without on_fail a no stops and asks the person`
+
+### WF-22 · Agents are files of their own
+
+Each agent is a file, `agents/<name>.md`: its settings between `---` lines, its instructions below.
+
+- Keys: `runs_on` (`claude` by default, `mock`, …), `model`, `remembers` (keeps its conversation
+  when work comes back: session `continue`), `caches`, `read_only`, `talks_to_me` (the person talks
+  with it in its terminal, ENG-24), `network`, `sandbox`, `keep_env`, `allowed_commands` (extra for
+  this agent only), `may_push`.
+- `read_only: true` never edits files but runs commands without stopping (the `review` permission,
+  AGT-2); every other agent edits and works in Claude's auto mode (`auto`). The sandbox (SAF-7) is
+  on for every agent unless `sandbox: false`.
+- `caches: [cargo, go, zig]` gives each tool a writable folder under `<home>/run/sandbox-cache/`:
+  cargo → `CARGO_HOME` `cargo`, go → `GOCACHE` `go-build` and `GOMODCACHE` `go-mod`, zig →
+  `ZIG_GLOBAL_CACHE_DIR` `zig`. Towercab makes the folders before the agent starts.
+- The instructions are a template: `{{item.<field>}}`, `{{feedback}}` (WF-21). They are kept in
+  the flow version, so a changed agent file is a new version (WF-28).
+- Verified by: `v3: agents read their settings and instructions from agents/`,
+  `v3: read_only agents review and the rest work in auto mode`, `v3: caches get folders under run/sandbox-cache`,
+  `v3: an agent sandbox is on unless sandbox: false`
+
+### WF-23 · What version 3 leaves out
+
+Version 3 has no agents in parallel, no conditions on steps and no person as a step. A flow that
+needs them stays on version 2.
+
+- `agents`, `when`, `person` and the other version 2 keys on a step are unknown keys there (WF-19).
+  The README and this spec say so; `examples/delivery` stays on version 2 for this reason.
+- Verified by: `v3: parallel agents, conditions and person steps stay in version 2`
+
+### WF-26 · The coordinator in version 3
+
+`coordinator: <agent>` in `settings.yaml` names the helper the person can start on any task, to
+ask about it or to act for them.
+
+- It hears of approvals, problems, results, questions and the end (every inform event, WF-13),
+  never edits (`edits: never`), starts when the person asks (`on_demand`), and asks the person for a
+  flow's `needs` (ENG-16). Its instructions are its agent file's.
+- Verified by: `v3: the coordinator is the named agent, hears everything and never edits`
+
+### WF-27 · Sources and repositories in version 3
+
+A source says where tasks come from and which flow they start; a task's repository is a GitHub
+name, without a list in the flow.
+
+- `sources.<source>`: `title`, `description`, `repo` (a fixed repository), `ask_for` (what New item
+  asks for besides the request: `repo`, `autonomy`; both, or only `autonomy` with a fixed `repo`, when
+  left out); or `plugin: <file>` with `check_every` (at least 1m, ENG-21). A source is in the
+  `starts_from` of exactly one flow.
+- A plugin's ticket may carry `autonomy` (a level name) and `refuse_reason` (non-empty keeps it out
+  and is shown, CLI-5); neither needs a line in the flow.
+- An item's `repo` is `github:<owner>/<name>`, or a bare name looked up among the repositories the
+  GitHub sign-in owns or reaches through its organisations; the main branch comes from GitHub. A
+  bare name that matches two asks the person which; one that matches none blocks the item and says
+  so. An absolute folder is used as it is.
+- Verified by: `v3: a source starts the flow that names it, and New item asks what ask_for says`,
+  `v3: a plugin ticket carries its level and a refuse_reason keeps it out`, `v3: a flow with needs asks for what a task does not have`,
+  `v3: a bare repository name is looked up with the GitHub sign-in`,
+  `v3: a bare name matching two repositories is asked, and one matching none says so`,
+  `v3: a full github name works without the lookup and gets its main branch from GitHub`
+
+### WF-28 · Limits, commands and versions in version 3
+
+`settings.yaml` says how many agents run at once and which commands agents may run without asking,
+and changing any of the three places is a new flow version.
+
+- `limits`: `running_agents` (default 4), `coordinators` (default 8). `allowed_commands` adds to
+  what Towercab always allows (SAF-8).
+- A valid load whose `workflow.yaml`, `settings.yaml` or agent files changed is a new version
+  (ENG-12); items keep the version they started on.
+- Verified by: `v3: always allowed commands and allowed_commands`, `v3: a changed settings or agent file is a new flow version`
+
+### WF-29 · The commands and the page read version 3
+
+`tcb validate`, `tcb doctor`, `tcb reload` and the page work with a version 3 flow.
+
+- `tcb validate` says `ok: <name> (<n> steps, <n> flows)`; `tcb doctor` checks the GitHub sign-in
+  for every version 3 flow, since it finds repositories and does the GitHub steps with it.
+- Verified by: `v3: tcb validate and doctor read version 3`
+
 ## Out of scope
 
 - Migrating items between workflow versions.
@@ -236,3 +384,10 @@ a time) and which item to create each time, for example a weekly roundup.
 ## Decisions
 
 - YAML is read with the `yaml` package so errors carry positions; schemas with `ajv`.
+- Version 3 is read into the same model as version 2 (one stage per step, one route per flow), so
+  the engine changes little: the approval before a step, a "no" going to `on_fail` with feedback,
+  retries and the "Your call" stop are the only version 3 paths in it.
+- In version 3 a step name is also its stage id, so step names are unique across flows; `ask_me_before`
+  then names one step wherever it is.
+- "Try again" after `max_tries` gives the step its full number of tries back, so the person is not
+  asked again after the very next failure.

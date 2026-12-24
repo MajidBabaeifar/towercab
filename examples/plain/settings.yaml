@@ -1,0 +1,14 @@
+# Where tasks come from. The names are used in `starts_from` in workflow.yaml.
+sources:
+  try it:
+    title: Try it
+    description: A change in a scratch folder, built and reviewed by mock agents.
+    ask_for:
+      - autonomy
+
+# The helper you can start on any task, to ask about it or to act for you.
+coordinator: coordinator
+
+limits:
+  running_agents: 4
+  coordinators: 4

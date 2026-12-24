@@ -27,3 +27,14 @@ export function formatAge(ms: number): string {
   if (min < 24 * 60) return `${Math.floor(min / 60)} h`;
   return `${Math.floor(min / (24 * 60))} d`;
 }
+
+/** WF-19: a plain duration (`30s`, `5m`, `1h`, `2d`, `1h30m`) as ISO 8601; undefined when it is not one. */
+export function plainDuration(s: unknown): string | undefined {
+  if (typeof s !== 'string') return undefined;
+  const m = /^\s*(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?\s*$/i.exec(s);
+  if (!m || !s.trim() || m.slice(1).every((x) => x === undefined)) return undefined;
+  const [d, h, mi, se] = m.slice(1).map((x) => (x ? Number(x) : 0));
+  const time = `${h ? `${h}H` : ''}${mi ? `${mi}M` : ''}${se ? `${se}S` : ''}`;
+  const iso = `P${d ? `${d}D` : ''}${time ? `T${time}` : ''}`;
+  return iso === 'P' ? 'PT0S' : iso;
+}

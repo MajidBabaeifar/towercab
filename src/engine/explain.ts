@@ -151,6 +151,9 @@ export function attentionOf(a: AttentionInput): Attention | null {
   const approval = pick('approval');
   if (approval) return { ...base, ...buttons(approval), kind: 'approval', what: `${a.stage_title}?`, who: about, why: approval.prompt && !/: approve\?$/.test(approval.prompt) ? approval.prompt : null };
   const person = pick('person');
+  // ENG-29, WF-27: version 3 asks for a level, a repository, or what to do after a stop, with its own words
+  const asks: Record<string, string> = { level: 'Pick a level for this task', repo: 'Which repository is this task for?', 'your call': 'What should happen now?' };
+  if (person && asks[person.ref]) return { ...base, ...buttons(person), kind: 'person', what: asks[person.ref], who: about, why: person.prompt };
   if (person) return { ...base, ...buttons(person), kind: 'person', what: 'Where should this go next?', who: about, why: cameFrom ?? person.prompt };
   const proposal = pick('proposal');
   if (proposal) return { ...base, ...buttons(proposal), kind: 'proposal', what: `${proposal.by ?? 'An agent'} wants to ${proposal.ref.replace(/_/g, ' ')}`, who: proposal.by ?? 'an agent', why: proposal.prompt };
@@ -264,6 +267,24 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         if (d.kind === 'wait') break;
         if (typeof d.comment === 'string' && /^(autonomy |standing order|remembered)/i.test(d.comment)) break;
         add(d.choice === 'superseded' ? 'tcb' : 'you', d.kind === 'question' ? 'answered a question' : `chose ${str('choice')}${d.ref ? ` on ${str('ref').replace(/_/g, ' ')}` : ''}`, 'you', typeof d.comment === 'string' ? d.comment : null);
+        break;
+      case 'sent_back':
+        add(d.by === 'you' ? 'you' : str('from'), `sent it back to ${stageTitle(wf, str('to'))}`, d.by === 'you' ? 'you' : 'bad', str('why') || null);
+        break;
+      case 'asks_you':
+        add('tcb', 'Asks you: try again, skip or drop', 'ask', str('why') || null);
+        break;
+      case 'skipped':
+        add('you', `skipped ${stageTitle(wf, str('stage'))}`, 'you');
+        break;
+      case 'level_picked':
+        add('you', `picked the level ${str('to')}`, 'you');
+        break;
+      case 'repo_found':
+        add('tcb', `Found ${str('name')} on GitHub: ${str('repo').replace(/^github:/, '')}, main branch ${str('base')}`);
+        break;
+      case 'pull_request':
+        add('tcb', 'Opened or updated the pull request', 'good', str('url'));
         break;
       case 'autonomy_passed':
         add('tcb', `Passed ${str('ref').replace(/_/g, ' ')} on its own (autonomy ${str('level')})`);

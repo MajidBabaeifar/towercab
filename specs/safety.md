@@ -144,6 +144,21 @@ agent starts, so it does not depend on the agent or its CLI following a rule.
   `sandbox: a home folder that cannot be written fails the test with a sentence`,
   `sandbox: doctor checks it only for a flow that uses it`
 
+### SAF-8 · What version 3 agents may do without asking
+
+In a version 3 flow every agent runs in the sandbox unless its file says `sandbox: false`, and it
+may run a fixed set of harmless commands and local git work without asking.
+
+- Always allowed: the harmless commands (ENG-20) plus `npx vitest`, `npx biome`, `gofmt`, `mkdir`
+  and local git work: `git checkout -b`, `git switch`, `git restore`, `git stash`, `git rebase`,
+  `git merge`, `git cherry-pick`. `allowed_commands` in `settings.yaml` adds to it for every agent,
+  and an agent's own `allowed_commands` for that agent only.
+- Pushing stays refused (SAF-2) unless the agent has `may_push: true` (SAF-5), and the remote tools
+  stay denied unless it has `network: true` (SAF-3, SAF-6). An agent can still use the network for
+  anything else, its model first; only these tools are refused (SAF-7, Out of scope).
+- The sandbox (SAF-7) is on for every version 3 agent unless `sandbox: false`.
+- Verified by: `v3: always allowed commands and allowed_commands`, `v3: an agent sandbox is on unless sandbox: false`
+
 ## Out of scope
 
 - A sandbox on macOS or Windows: bubblewrap is Linux only. There a sandboxed agent does not start

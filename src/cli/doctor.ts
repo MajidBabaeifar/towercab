@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
-import { formatDiagnostic, loadWorkflowFile } from '../config/load.ts';
+import { flowSize, formatDiagnostic, loadWorkflowFile } from '../config/load.ts';
 import type { Workflow } from '../config/types.ts';
 import { SRC_DIR } from '../adapters.ts';
 import { resolveRepo } from '../repos.ts';
@@ -79,6 +79,8 @@ async function claudeCheck(): Promise<Check> {
 
 /** The GitHub hosts (by hostname) of the repositories the flow names. */
 export function githubHosts(wf: Workflow, home: string): string[] {
+  // WF-27: version 3 finds every repository, and does its GitHub steps, with the GitHub sign-in
+  if (wf.version === 3) return ['github.com'];
   const values = new Set<string>(Object.keys(wf.repos));
   if (wf.defaults.repo) values.add(wf.defaults.repo);
   for (const s of Object.values(wf.sources)) if (s.defaults.repo) values.add(s.defaults.repo);
@@ -115,7 +117,7 @@ function tcbCheck(): Check {
 
 function flowCheck(home: string, file: string): { check: Check; wf?: Workflow } {
   const r = loadWorkflowFile(home, file);
-  if (r.workflow) return { check: { name: 'flow', state: 'ok', detail: `${r.workflow.name} (${Object.keys(r.workflow.stages).length} stages)` }, wf: r.workflow };
+  if (r.workflow) return { check: { name: 'flow', state: 'ok', detail: `${r.workflow.name} (${r.workflow.version === 3 ? flowSize(r.workflow) : `${Object.keys(r.workflow.stages).length} stages`})` }, wf: r.workflow };
   const errors = r.diagnostics.filter((d) => d.severity === 'error');
   const first = errors[0] ? formatDiagnostic(errors[0]) : 'invalid';
   return { check: { name: 'flow', state: 'fail', detail: errors.length > 1 ? `${first} (and ${errors.length - 1} more)` : first, fix: `fix it; \`tcb validate\` lists every problem` } };

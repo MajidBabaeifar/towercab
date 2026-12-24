@@ -1,5 +1,6 @@
 // Operator actions (ENG-15) and sections (ENG-14).
 
+import { joinAnd } from '../config/v3.ts';
 import { INTERVIEW_STAGE } from '../config/load.ts';
 import { FINAL, type Item } from '../store.ts';
 import { coordinatorId, type Engine } from './engine.ts';
@@ -117,6 +118,23 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
       const lv = args[0];
       const levels = wf.autonomy.levels;
       if (!levels.includes(lv)) throw new OpError(400, `unknown level '${lv}' (${levels.join(', ')})`);
+      if (wf.version === 3) {
+        // ENG-29: once work has started, only to a level that asks at least as much; an item without a
+        // level is asked before every step of its flow, and one with an unknown level may take any
+        const route = wf.workflows.find((w) => w.id === item.route)?.stages ?? [];
+        const known = wf.autonomy.defs[item.autonomy];
+        const asked = item.autonomy === '' ? route : (known?.ask_before ?? null);
+        const started = e.store.stepRuns(id).some((r) => r.status !== 'skipped');
+        const next = new Set(wf.autonomy.defs[lv].ask_before ?? []);
+        const lost = (asked ?? []).filter((s) => !next.has(s) && route.includes(s));
+        if (started && asked && lost.length)
+          throw new OpError(409, `Work on WI-${id} has started, so its level can only change to one that asks you at least as much. '${lv}' does not ask before ${joinAnd(lost)}.`);
+        e.store.patchItem(id, { autonomy: lv }, now());
+        log({ from: item.autonomy, to: lv });
+        // a task waiting for its level to be picked takes this one
+        for (const d of e.store.openDecisions(id)) if (d.kind === 'person' && d.ref === 'level' && d.choices.includes(lv)) e.decide(d.id, lv, 'level changed');
+        break;
+      }
       if (levels.indexOf(lv) > levels.indexOf(item.autonomy) && e.global().autonomy.raise_after_start === 'refuse')
         throw new OpError(409, 'raising autonomy after start is refused by autonomy.raise_after_start');
       e.store.patchItem(id, { autonomy: lv }, now());

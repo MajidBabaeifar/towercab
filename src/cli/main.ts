@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { WebSocket } from 'ws';
-import { formatDiagnostic, loadWorkflowFile } from '../config/load.ts';
+import { flowSize, formatDiagnostic, loadWorkflowFile } from '../config/load.ts';
 import { Engine } from '../engine/engine.ts';
 import { Hub } from '../engine/hub.ts';
 import { parseLine } from '../engine/sources.ts';
@@ -345,7 +345,7 @@ export async function main(argv: string[]): Promise<number> {
       if (a.flags.json) console.log(JSON.stringify({ ok: !!r.workflow, diagnostics: r.diagnostics }, null, 2));
       else {
         for (const d of r.diagnostics) console.log(formatDiagnostic(d));
-        console.log(r.workflow ? `ok: ${r.workflow.name} (${Object.keys(r.workflow.stages).length} stages, ${r.workflow.workflows.length} workflows)` : 'invalid');
+        console.log(r.workflow ? `ok: ${r.workflow.name} (${flowSize(r.workflow)})` : 'invalid');
       }
       await warnIfStale(home);
       return r.workflow ? 0 : 1;

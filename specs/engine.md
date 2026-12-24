@@ -363,6 +363,73 @@ terminal.
   While it waits for you the step's time limit stands still (ENG-19).
 - Verified by: `talk: a step that must talk with you holds the conversation in its terminal`
 
+### ENG-28 · A technical problem is tried again, then the person is asked
+
+A technical problem is not a "no": Towercab tries the step again three times with growing pauses,
+and then asks the person. It never goes to `on_fail` (WF-21).
+
+- Technical problems: an agent that crashes or ends without reporting, a script that exits with an
+  error or does not answer within `give_up_after`, GitHub unreachable, a closed pull request, a
+  merge GitHub refuses, checks past `give_up_after`, a repository GitHub cannot tell about.
+- The pauses are 10 seconds, then 20, then 40 (the time scale applies). After the fourth failed try
+  the item stops at "Your call" (ENG-29) with the step's last error in the question. Each failed
+  try is a `step_failed` event, which the coordinator hears.
+- Verified by: `v3: a technical problem retries with growing pauses, then asks the person, never on_fail`,
+  `v3: a closed pull request and checks past give_up_after are technical problems`
+
+### ENG-29 · "Your call": try again, skip or drop
+
+When a version 3 item cannot go on by itself it asks the person what to do: try the step again,
+skip it and go on to the next step, or drop the item. The same holds for a level the flow does not
+know and for changing an item's level.
+
+- It stops at "Your call" (the hidden stage `@ask`, a decision with the choices `try_again`, `skip`,
+  `drop`) after a "no" in a flow without `on_fail`, after a technical problem retries did not fix
+  (ENG-28), and when a step would run more than the flow's `max_tries` times. The question says
+  which step and why.
+- Try again runs the step again and gives it its full number of tries back. Skip goes to the next
+  step of the flow, or finishes the item after the last one; an approval before that step still
+  applies (WF-20). Drop drops the item.
+- An item that names a level the flow does not have (a plugin ticket's `autonomy`, for example) is
+  held before any work: the person picks one of the levels. Towercab never falls back to another
+  level by itself.
+- Once work has started (a step has run), an item's level can only change to one that asks at least
+  as much: every step the current level asks before (every step of the item's flow, for an item
+  without a level) must be in the new level's list. Otherwise the change is refused with a sentence
+  that names the steps the new level would no longer ask about.
+- Verified by: `v3: max_tries asks the person to try again, skip or drop`,
+  `v3: a task naming a level the flow does not have is held until the person picks one`,
+  `v3: once work has started a level only changes to one that asks at least as much`
+
+### ENG-30 · Towercab does the GitHub steps itself
+
+The GitHub steps push, open the pull request, follow its checks and merge it, done by Towercab with
+the GitHub sign-in of `gh`, in one module that keeps who signs in apart, so a GitHub App can take
+its place later.
+
+- `src/github.ts`: the steps use only the `GitHubApi` interface; `GhCli` answers it with `gh`.
+- `open_pull_request` pushes the item's branch (with `--force-with-lease` against what Towercab last
+  saw of it when the branch was rebased), then opens the pull request with the title and body the
+  agent before it wrote (AGT-13), or updates the open one's text.
+- `wait_for_checks` looks every 30 seconds. Failed checks are a "no": the failing jobs' log tails
+  (the 200 lines up to just after the last `##[error]`, without timestamps; a check that is no GitHub
+  Actions job gets its link and description) go to `.tcb/ci-failure.txt` in the workspace, kept out
+  of git by `.tcb/.gitignore`, and the file is removed when checks pass. A repository without
+  workflows passes after a minute without checks. A conflict with the base is a "no", with the base
+  fetched first, so `origin/<base>` is ready to rebase onto.
+- `merge` merges with `method` (`squash` by default) and deletes the branch. It waits up to a
+  minute for GitHub to know whether it can merge, tries again up to four times when GitHub says the
+  base branch was just modified, and passes only when GitHub says the pull request is merged. A
+  conflict is a "no", with the base fetched first.
+- Verified by: `v3: a task runs to merged at the careful level`, `v3: a task runs to merged at the normal level`,
+  `v3: a task runs to merged at the hands_off level`,
+  `v3: failed checks go back to build with the log tails in the workspace`,
+  `v3: a conflict at checks goes back to build with the base fetched`,
+  `v3: a conflict at merge goes back to build with the base fetched`,
+  `v3: open_pull_request reuses the open pull request and pushes a rebased branch with lease`,
+  `v3: a repository without checks passes after a minute`,
+  `v3: merge tries again when the base just changed and passes only when merged`
+
 ## Out of scope
 
 - Several people; items move between workflow versions.

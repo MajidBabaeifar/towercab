@@ -6,6 +6,7 @@ import { isMap, LineCounter, parseDocument, type Document } from 'yaml';
 import { ExprError, names, parse as parseExpr } from '../expr.ts';
 import { isDuration, parseDuration } from '../util/duration.ts';
 import { parseLocal, WEEKDAYS } from '../util/schedule.ts';
+import { buildV3 } from './v3.ts';
 import type {
   Access,
   HostDef,
@@ -30,8 +31,8 @@ import type {
   Workflow,
 } from './types.ts';
 
-type Path = (string | number)[];
-type Obj = Record<string, unknown>;
+export type Path = (string | number)[];
+export type Obj = Record<string, unknown>;
 
 const TOP_KEYS = [
   'version',
@@ -59,7 +60,7 @@ const TOP_KEYS = [
 const RESERVED_KEYS = ['plugins', 'hooks', 'triggers', 'secrets', 'schedules', 'teams', 'remotes'];
 /** ENG-16: the stage tcb puts before the route when a ticket lacks what the flow needs */
 export const INTERVIEW_STAGE = '@interview';
-const INFORM_EVENTS = ['gate_opened', 'blocked', 'step_failed', 'verdict', 'child_question', 'talk_required', 'done'];
+export const INFORM_EVENTS = ['gate_opened', 'blocked', 'step_failed', 'verdict', 'child_question', 'talk_required', 'done'];
 export const SPECIAL_TARGETS = ['@start', 'done', 'dropped', 'blocked'];
 const BUILTIN_ADAPTERS = ['claude', 'shell', 'mock', 'codex', 'opencode'];
 
@@ -69,18 +70,21 @@ export interface LoadResult {
   source: string;
 }
 
-class Ctx {
+export class Ctx {
   diags: Diagnostic[] = [];
   doc: Document;
   lc: LineCounter;
   file: string;
   home: string;
   lint: Record<string, string> = {};
-  constructor(doc: Document, lc: LineCounter, file: string, home: string) {
+  /** lines before the parsed text in its file (an agent file's settings start on line 2) */
+  lineOffset: number;
+  constructor(doc: Document, lc: LineCounter, file: string, home: string, lineOffset = 0) {
     this.doc = doc;
     this.lc = lc;
     this.file = file;
     this.home = home;
+    this.lineOffset = lineOffset;
   }
   pos(path: Path): { line: number; col: number } {
     for (let p = path; p.length >= 0; p = p.slice(0, -1)) {
@@ -88,7 +92,7 @@ class Ctx {
       const range = (node as { range?: [number, number, number] } | undefined)?.range;
       if (range) {
         const { line, col } = this.lc.linePos(range[0]);
-        return { line, col };
+        return { line: line + this.lineOffset, col };
       }
       // a key with a null value: find the pair in the parent map
       if (p.length) {
@@ -96,15 +100,22 @@ class Ctx {
         if (isMap(parent)) {
           const pair = parent.items.find((it) => (it.key as { value?: unknown })?.value === p[p.length - 1]);
           const kr = (pair?.key as { range?: [number, number, number] })?.range;
-          if (kr) return this.lc.linePos(kr[0]);
+          if (kr) {
+            const { line, col } = this.lc.linePos(kr[0]);
+            return { line: line + this.lineOffset, col };
+          }
         }
       }
       if (!p.length) break;
     }
-    return { line: 1, col: 1 };
+    return { line: 1 + this.lineOffset, col: 1 };
   }
   err(path: Path, code: string, message: string) {
     this.diags.push({ code, message: `${path.join('.') || '<root>'}: ${message}`, file: this.file, ...this.pos(path), severity: 'error' });
+  }
+  /** WF-19: a plain sentence, placed at the path but without the path in the message */
+  say(path: Path, code: string, message: string) {
+    this.diags.push({ code, message, file: this.file, ...this.pos(path), severity: 'error' });
   }
   warn(path: Path, rule: string, message: string) {
     const level = this.lint[rule] ?? 'warn';
@@ -119,7 +130,7 @@ class Ctx {
   }
 }
 
-function isObj(v: unknown): v is Obj {
+export function isObj(v: unknown): v is Obj {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
@@ -147,6 +158,12 @@ export function loadWorkflowText(text: string, home: string, file = 'workflow.ya
     ctx.err([], 'E103', 'the file must be a mapping of keys');
     return { diagnostics: ctx.diags, source: text };
   }
+  // WF-19: version 3 has its own reader, and its settings and agents live in files of their own
+  if (raw.version === 3) {
+    const r = buildV3(raw, ctx, text);
+    const errors = r.diagnostics.filter((d) => d.severity === 'error');
+    return { workflow: errors.length ? undefined : r.workflow, diagnostics: r.diagnostics, source: r.source };
+  }
   const wf = build(raw, ctx);
   const errors = ctx.diags.filter((d) => d.severity === 'error');
   ctx.diags.sort((a, b) => a.line - b.line || a.col - b.col);
@@ -155,7 +172,7 @@ export function loadWorkflowText(text: string, home: string, file = 'workflow.ya
 
 // ---------------------------------------------------------------- helpers
 
-function str(ctx: Ctx, path: Path, v: unknown, required = false): string | undefined {
+export function str(ctx: Ctx, path: Path, v: unknown, required = false): string | undefined {
   if (v === undefined || v === null) {
     if (required) ctx.err(path, 'E102', 'is required');
     return undefined;
@@ -167,7 +184,7 @@ function str(ctx: Ctx, path: Path, v: unknown, required = false): string | undef
   return String(v);
 }
 
-function dur(ctx: Ctx, path: Path, v: unknown, fallback: string): string {
+export function dur(ctx: Ctx, path: Path, v: unknown, fallback: string): string {
   if (v === undefined || v === null) return fallback;
   if (!isDuration(v)) {
     ctx.err(path, 'E105', `'${String(v)}' is not an ISO 8601 duration like PT30M or P2D`);
@@ -176,7 +193,7 @@ function dur(ctx: Ctx, path: Path, v: unknown, fallback: string): string {
   return v as string;
 }
 
-function cmd(ctx: Ctx, path: Path, v: unknown): Command | undefined {
+export function cmd(ctx: Ctx, path: Path, v: unknown): Command | undefined {
   if (typeof v === 'string') return v;
   if (Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' || typeof x === 'number')) return v.map(String);
   ctx.err(path, 'E103', 'must be a command: an argv list or a shell string');
@@ -193,7 +210,7 @@ function homePath(ctx: Ctx, path: Path, v: unknown): string | undefined {
   return s;
 }
 
-function expr(ctx: Ctx, path: Path, v: unknown): string | undefined {
+export function expr(ctx: Ctx, path: Path, v: unknown): string | undefined {
   if (v === undefined || v === null) return undefined;
   if (typeof v === 'boolean') return String(v);
   if (typeof v !== 'string') {
@@ -213,13 +230,13 @@ function expr(ctx: Ctx, path: Path, v: unknown): string | undefined {
   return v;
 }
 
-function keys(ctx: Ctx, path: Path, o: Obj, allowed: string[]) {
+export function keys(ctx: Ctx, path: Path, o: Obj, allowed: string[]) {
   for (const k of Object.keys(o)) {
     if (!allowed.includes(k)) ctx.err([...path, k], 'E101', `unknown key '${k}' (allowed: ${allowed.join(', ')})`);
   }
 }
 
-function strList(ctx: Ctx, path: Path, v: unknown): string[] {
+export function strList(ctx: Ctx, path: Path, v: unknown): string[] {
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) {
     ctx.err(path, 'E103', 'must be a list of strings');
@@ -228,7 +245,7 @@ function strList(ctx: Ctx, path: Path, v: unknown): string[] {
   return v as string[];
 }
 
-function strMap(ctx: Ctx, path: Path, v: unknown): Record<string, string> {
+export function strMap(ctx: Ctx, path: Path, v: unknown): Record<string, string> {
   if (v === undefined || v === null) return {};
   if (!isObj(v)) {
     ctx.err(path, 'E103', 'must be a mapping');
@@ -304,8 +321,8 @@ function build(raw0: Obj, ctx: Ctx): Workflow {
     else if (!TOP_KEYS.includes(k)) ctx.err([k], 'E101', `unknown top-level key '${k}'`);
   }
   const version = raw0.version;
-  if (version === undefined) ctx.err(['version'], 'E102', 'is required (1 or 2)');
-  else if (version !== 1 && version !== 2) ctx.err(['version'], 'E103', 'must be 1 or 2');
+  if (version === undefined) ctx.err(['version'], 'E102', 'is required (1, 2 or 3)');
+  else if (version !== 1 && version !== 2) ctx.err(['version'], 'E103', 'must be 1, 2 or 3');
   const vars = isObj(raw0.variables) ? raw0.variables : {};
   const templates = isObj(raw0.templates) ? raw0.templates : {};
   const raw = applyTemplates(substitute(raw0, vars, ctx, []), templates, ctx, []) as Obj;
@@ -506,7 +523,7 @@ function buildInterview(
   return { actor, prompt, max_visits: Number(mv) };
 }
 
-function interviewStage(iv: InterviewDef): StageDef {
+export function interviewStage(iv: InterviewDef): StageDef {
   return {
     id: INTERVIEW_STAGE,
     title: 'Interview',
@@ -597,7 +614,7 @@ function buildSession(ctx: Ctx, path: Path, v: unknown): SessionDef | undefined 
   };
 }
 
-function buildDefaults(ctx: Ctx, d: Obj): Defaults {
+export function buildDefaults(ctx: Ctx, d: Obj): Defaults {
   keys(ctx, ['defaults'], d, [
     'session',
     'retry',
@@ -636,13 +653,13 @@ function buildDefaults(ctx: Ctx, d: Obj): Defaults {
   };
 }
 
-function bool(ctx: Ctx, path: Path, v: unknown, fallback = false): boolean {
+export function bool(ctx: Ctx, path: Path, v: unknown, fallback = false): boolean {
   if (v === undefined) return fallback;
   if (typeof v !== 'boolean') ctx.err(path, 'E103', 'must be true or false');
   return v === true;
 }
 
-function buildSecurity(ctx: Ctx, v: unknown): Workflow['security'] {
+export function buildSecurity(ctx: Ctx, v: unknown): Workflow['security'] {
   const s = isObj(v) ? v : {};
   keys(ctx, ['security'], s, ['unsafe_agent_args', 'env_deny', 'agent_disallowed_commands', 'agent_allowed_commands', 'allow_push', 'pretrust_workspaces', 'agent_access', 'sandbox']);
   const aa = isObj(s.agent_access) ? s.agent_access : {};
@@ -1252,3 +1269,10 @@ export function formatDiagnostic(d: Diagnostic): string {
   return `${d.file}:${d.line}:${d.col}: ${d.severity} ${d.code}: ${d.message}`;
 }
 
+
+/** How big a flow is, for `tcb validate` and `tcb doctor`: steps and flows in version 3. */
+export function flowSize(wf: Workflow): string {
+  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`;
+  if (wf.version === 3) return `${n(wf.workflows.reduce((k, r) => k + r.stages.length, 0), 'step')}, ${n(wf.workflows.length, 'flow')}`;
+  return `${Object.keys(wf.stages).length} stages, ${wf.workflows.length} workflows`;
+}

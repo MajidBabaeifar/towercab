@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { Engine } from '../src/engine/engine.ts';
+import { Engine, type EngineOpts } from '../src/engine/engine.ts';
 import { Hub } from '../src/engine/hub.ts';
 import { WfServer } from '../src/server/server.ts';
 import { Sessions } from '../src/sessions.ts';
@@ -70,9 +70,9 @@ export class FakeClock extends Clock {
   }
 }
 
-export async function boot(home: string, o: { scale?: number; mock?: boolean; hub?: boolean; clock?: Clock } = {}): Promise<Booted> {
+export async function boot(home: string, o: { scale?: number; mock?: boolean; hub?: boolean; clock?: Clock; engine?: Partial<EngineOpts> } = {}): Promise<Booted> {
   const store = new Store(join(home, 'run', 'tcb.db'));
-  const e = new Engine({ home, store, clock: o.clock ?? new Clock(o.scale ?? 1000), sessions: new Sessions(), adapterOverride: o.mock === false ? {} : { '*': 'mock' } });
+  const e = new Engine({ home, store, clock: o.clock ?? new Clock(o.scale ?? 1000), sessions: new Sessions(), adapterOverride: o.mock === false ? {} : { '*': 'mock' }, ...o.engine });
   const r = e.reload();
   if (!r.ok) throw new Error(`invalid workflow: ${r.diagnostics.map((d) => `${d.line}:${d.col} ${d.message}`).join('; ')}`);
   const hub = new Hub(e);
