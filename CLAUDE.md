@@ -30,8 +30,9 @@ The command is `tcb`. Earlier versions: branch `v3` (pipeline with live deploy c
 
 ## Architecture
 
-- `src/config/` reads and validates the flow file. `src/engine/engine.ts` moves items through
-  stages, steps and gates. `src/engine/hub.ts` holds agents' tools, the coordinator, replies and the
+- `src/config/` reads and validates the flow file; `v3.ts` reads a version 3 flow (`workflow.yaml`,
+  `settings.yaml`, `agents/*.md`) into the same model. `src/engine/engine.ts` moves items through
+  stages, steps and gates. `src/github.ts` does the GitHub steps of version 3. `src/engine/hub.ts` holds agents' tools, the coordinator, replies and the
   item view. `src/engine/explain.ts` writes the plain-language layer (what needs you, history).
 - `src/server/server.ts` is the local HTTP and WebSocket API. `src/cli/` is the `tcb` command.
 - `ui/src/` is the page (Preact): `main.tsx` the shell, `home.tsx` Today, `item.tsx` one item,
