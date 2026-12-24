@@ -109,6 +109,24 @@ async function start(h: Home, o: { scale?: number; github?: GhCli; githubUrl?: s
   });
 }
 
+/** A git host that accepts the connection and never answers, as a lost network can look. */
+async function hangingHost(): Promise<{ url: string; close(): void }> {
+  const { createServer } = await import('node:net');
+  const sockets = new Set<import('node:net').Socket>();
+  const server = createServer((sock) => {
+    sockets.add(sock);
+    sock.on('error', () => {});
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return {
+    url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+    close() {
+      for (const x of sockets) x.destroy();
+      server.close();
+    },
+  };
+}
+
 /** Changes an agent's instructions and reloads, so `upgrade` has a new flow version to move to. */
 async function newVersion(b: Booted, h: Home) {
   const f = join(h.home, 'agents', 'reviewer.md');
@@ -650,24 +668,27 @@ test('v3: open_pull_request reuses the open pull request and pushes a rebased br
   const h = v3Home({}, { checks: PENDING });
   const b = await start(h);
   try {
-    const it = create(b, { level: 'hands_off', mock: { build: BUILT } });
+    // the second and third builds take a moment: the work happens while they run, as a builder does it
+    const slowBuild = [{ sleep: 400_000 }, { submit: BUILT.outputs }];
+    const it = create(b, { level: 'hands_off', mock: { build: [BUILT, slowBuild, slowBuild] } });
+    const building = (n: number) => until(() => b.store.stepRuns(it.id).some((r) => r.stage === 'build' && r.visit === n && r.status === 'running'), 20_000, `build ${n}`);
     const checksRunning = (n: number) => until(() => b.store.stepRuns(it.id).filter((r) => r.stage === 'checks').length === n && b.store.stepRuns(it.id).some((r) => r.stage === 'checks' && r.status === 'running'), 20_000, `checks ${n}`);
     await checksRunning(1);
     const ws = b.e.mustItem(it.id).workspace as string;
     const branch = b.e.mustItem(it.id).branch as string;
     const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { cwd: ws, encoding: 'utf8' }).trim();
+    h.set({ checks: RED });
+    await building(2);
+    h.set({ checks: PENDING });
     writeFileSync(join(ws, 'a.txt'), 'one\n');
     g('add', '.');
     g('commit', '-q', '-m', 'one');
-    h.set({ checks: RED });
-    await until(() => b.store.visits(it.id, 'build') === 2, 20_000, 'back to build');
-    h.set({ checks: PENDING });
     await checksRunning(2);
     // 'one' is on GitHub now; the builder rebases it (rewrites it), so the next push replaces the branch
     assert.equal(remoteHead(h, branch), 'one');
-    g('commit', '-q', '--amend', '-m', 'one, again');
     h.set({ checks: RED });
-    await until(() => b.store.visits(it.id, 'build') === 3, 20_000, 'back to build again');
+    await building(3);
+    g('commit', '-q', '--amend', '-m', 'one, again');
     h.set({ checks: PASS });
     const { item } = await drive(b, it.id);
     assert.equal(item.status, 'done', item.blocked_reason ?? '');
@@ -840,6 +861,58 @@ test('v3: a clone that hangs gives up, and cancel stops it at once', async () =>
   } finally {
     for (const x of sockets) x.destroy();
     server.close();
+  }
+});
+
+test('v3: a clone interrupted by a restart goes on after it', async () => {
+  const host = await hangingHost();
+  try {
+    const h = v3Home();
+    const b = await start(h, { githubUrl: host.url });
+    const it = create(b, { level: 'hands_off' });
+    await until(() => b.store.events(it.id).some((e) => e.type === 'repo_sync'), 10_000, 'the clone starts');
+    await sleep(200);
+    await b.close();
+    const { Store } = await import('../src/store.ts');
+    const saved = new Store(join(h.home, 'run', 'tcb.db'));
+    assert.equal(saved.item(it.id)?.status, 'active', saved.item(it.id)?.blocked_reason ?? '');
+    saved.close();
+    // started again, with GitHub answering: the task goes on by itself
+    const b2 = await start(h);
+    try {
+      const { item } = await drive(b2, it.id);
+      assert.equal(item.status, 'done', item.blocked_reason ?? '');
+    } finally {
+      await b2.close();
+    }
+  } finally {
+    host.close();
+  }
+});
+
+test('v3: checks and merge refuse when the newest commit was not pushed', async () => {
+  const h = v3Home();
+  const b = await start(h);
+  try {
+    // the second build takes a moment, so its commit can be made while it runs
+    const it = create(b, { level: 'normal', mock: { build: [BUILT, [{ sleep: 400_000 }, { submit: BUILT.outputs }]] } });
+    const d = await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'merge'), 20_000, 'the approval before merge');
+    b.e.decide(d.id, 'send_back', 'dangerous bug');
+    await until(() => b.store.stepRuns(it.id).some((r) => r.stage === 'build' && r.visit === 2 && r.status === 'running'), 20_000, 'building the fix');
+    const ws = b.e.mustItem(it.id).workspace as string;
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'the fix'], { cwd: ws });
+    // GitHub refuses the push of the fix, and the person skips that step
+    renameSync(join(h.remotes, 'me/shop.git'), join(h.remotes, 'me/shop.git.away'));
+    const x = await until(() => b.store.openDecisions(it.id).find((y) => y.ref === 'your call'), 20_000, 'the push fails');
+    assert.match(x.prompt ?? '', /^"open pull request" ran into a problem 4 times/);
+    renameSync(join(h.remotes, 'me/shop.git.away'), join(h.remotes, 'me/shop.git'));
+    b.e.decide(x.id, 'skip');
+    const { item } = await drive(b, it.id, (cur) => b.store.openDecisions(cur.id).some((y) => y.ref === 'your call' && y.id !== x.id));
+    const x2 = b.store.openDecisions(item.id).find((y) => y.ref === 'your call' && y.id !== x.id);
+    assert.match(x2?.prompt ?? '', /^"checks" ran into a problem 4 times: The newest commit in the workspace \(\w{7}\) was never pushed, so Towercab does not check or merge the older pushed commit \(\w{7}\) in its place\./);
+    assert.equal(h.state().prs[0].state, 'OPEN');
+  } finally {
+    await b.close();
   }
 });
 
@@ -1459,6 +1532,41 @@ stages:
     await until(() => b.e.mustItem(it.id).status === 'done', 10_000, 'done');
   } finally {
     await b.close();
+  }
+});
+
+test('v2: a clone interrupted by a restart goes on after it', async () => {
+  const host = await hangingHost();
+  try {
+    const flow = `version: 2
+name: t
+sources:
+  manual: { kind: manual }
+defaults:
+  session: { context: fresh }
+actors:
+  agent: { adapter: claude }
+coordinator: { actor: agent, prompt: '' }
+stages:
+  - id: build
+    steps:
+      - { id: make, actor: agent, prompt: prompts/p.md }
+`;
+    const h = v3Home({ 'workflow.yaml': flow, 'prompts/p.md': 'Do {{item.title}}.' });
+    const b = await boot(h.home, { engine: { githubUrl: host.url } });
+    const it = b.e.create({ title: 'two', repo: 'github:me/shop' });
+    await until(() => b.store.events(it.id).some((e) => e.type === 'repo_sync'), 10_000, 'the clone starts');
+    await sleep(200);
+    await b.close();
+    const b2 = await boot(h.home, { engine: { githubUrl: `file://${h.remotes}` } });
+    try {
+      await until(() => ['done', 'blocked'].includes(b2.e.mustItem(it.id).status), 20_000, 'the task goes on');
+      assert.equal(b2.e.mustItem(it.id).status, 'done', b2.e.mustItem(it.id).blocked_reason ?? '');
+    } finally {
+      await b2.close();
+    }
+  } finally {
+    host.close();
   }
 });
 

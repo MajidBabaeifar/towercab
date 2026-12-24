@@ -619,6 +619,8 @@ export class Engine extends EventEmitter {
       const ws = createWorkspace({ kind: 'worktree', repo, baseBranch: base, branch: branchName(source?.branch ?? 'tcb/{id}-{slug}', item.id, item.title, item.key), dir });
       this.store.patchItem(item.id, { workspace: ws.dir, branch: ws.branch, repo, stage_base: headCommit(ws.dir) }, this.now());
     } catch (e) {
+      // a clone or fetch stopped by shutdown, cancel or upgrade is not a failure: it starts again
+      if (signal.aborted || e instanceof Aborted) throw new Aborted();
       this.block(item.id, `could not get repository ${item.repo}: ${(e as Error).message}`);
       return false;
     }
@@ -1362,6 +1364,14 @@ export class Engine extends EventEmitter {
       r = await openPullRequest(env, { title, body }, pushed);
     } else {
       if (!pushed) return { ok: false, error: 'Towercab has not pushed this branch yet, so there is nothing to check or merge; run the step that opens the pull request first' };
+      // ENG-30: newer work in the workspace than the pushed commit (its push failed and was skipped)
+      // is never left out silently: the older commit is not checked or merged in its place
+      const head = (await env.git(['rev-parse', 'HEAD'])).trim();
+      if (head !== pushed)
+        return {
+          ok: false,
+          error: `The newest commit in the workspace (${head.slice(0, 7)}) was never pushed, so Towercab does not check or merge the older pushed commit (${pushed.slice(0, 7)}) in its place. Run the step that opens the pull request again (\`tcb op WI-${item.id} goto <that step> --reason "<why>"\`), or drop the task.`,
+        };
       if (gh.action === 'wait_for_checks') r = await waitForChecks(env, gh.give_up_after, pushed);
       else {
         // only the commit whose checks passed is merged; the approval before merge saw that commit

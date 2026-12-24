@@ -387,7 +387,8 @@ and then asks the person. It never goes to `on_fail` (WF-21).
   push or a fetch), which counts as a technical problem, and stops at once when the item is
   cancelled, upgraded or Towercab shuts down. So does cloning or fetching the item's repository
   before work starts (10 minutes); a clone that did not finish is removed, so the next try clones
-  again.
+  again. A clone or fetch stopped by a shutdown, cancel or upgrade is not a failure: the item is
+  not blocked, and after a restart it gets its repository and goes on by itself (versions 2 and 3).
 - A step's result is only used while its item is still running: one that arrives after the item
   was stopped is dropped and the step runs again. In version 3 a step that said anything but pass
   leaves the item at that step until the outcome is acted on, so a restart in between reads the
@@ -397,7 +398,8 @@ and then asks the person. It never goes to `on_fail` (WF-21).
   `v3: a closed pull request and checks past give_up_after are technical problems`,
   `v3: an upgrade while checks report red does not lose the red`, `v3: a failed clone is tried again before the task is blocked`,
   `v3: a GitHub call that hangs gives up, and a cancelled task is not merged`,
-  `v3: a clone that hangs gives up, and cancel stops it at once`, `v2: resume after a block from a step outcome goes on`
+  `v3: a clone that hangs gives up, and cancel stops it at once`, `v2: resume after a block from a step outcome goes on`,
+  `v3: a clone interrupted by a restart goes on after it`, `v2: a clone interrupted by a restart goes on after it`
 
 ### ENG-29 · "Your call": try again, skip or drop
 
@@ -452,6 +454,9 @@ its place later.
   updates the open one's text through the REST API (`gh pr edit` of older gh versions fails on
   GitHub's retired classic projects). A pull request closed on GitHub is a technical problem that
   asks the person to reopen it or drop the task; no second one is opened.
+- `wait_for_checks` and `merge` refuse, as a technical problem with a plain sentence, when the
+  newest commit in the workspace is not the pushed one (its push failed and the person skipped
+  that step): the older pushed commit is never checked or merged in its place.
 - `wait_for_checks` waits for the checks of the pushed commit: while GitHub still shows another
   commit as the pull request's head it is not ready, and after a minute that is someone else's
   push (a technical problem). It looks every 30 seconds. Failed checks are a "no": the failing jobs' log tails
@@ -484,7 +489,8 @@ its place later.
   `v3: GitHub failing to say whether there are workflows is a technical problem`,
   `v3: a pull request closed on GitHub is not replaced by a new one`,
   `v3: skipped checks let exactly that commit merge, after the person approves it`,
-  `v3: a pull request already merged at the pushed commit passes`
+  `v3: a pull request already merged at the pushed commit passes`,
+  `v3: checks and merge refuse when the newest commit was not pushed`
 
 ## Out of scope
 
