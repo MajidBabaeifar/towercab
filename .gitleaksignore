@@ -5,3 +5,6 @@ b423a08a714d8acd60bf9fea0ee2e59ba732b6e2:tests/sandbox.test.ts:aws-access-token:
 df232dcd6b78516e2d369d993bc20fdb16998898:tests/pipeline/setup-secrets.test.ts:generic-api-key:89
 # The same made-up token on the next line of that test; not a real key.
 df232dcd6b78516e2d369d993bc20fdb16998898:tests/pipeline/setup-secrets.test.ts:generic-api-key:90
+# The same two lines under the commit that brought them to main (a squash merge gave them a new hash); not a real key.
+32e52c833369a70fc983bcdc7efbbd625376562a:tests/pipeline/setup-secrets.test.ts:generic-api-key:89
+32e52c833369a70fc983bcdc7efbbd625376562a:tests/pipeline/setup-secrets.test.ts:generic-api-key:90
