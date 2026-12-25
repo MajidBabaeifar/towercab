@@ -3,6 +3,7 @@
 import { INTERVIEW_STAGE } from '../config/load.ts';
 import type { Workflow } from '../config/types.ts';
 import { joinAnd } from '../config/v3.ts';
+import type { Live } from '../sessions.ts';
 import { FINAL, type Item } from '../store.ts';
 import { coordinatorId, type Engine } from './engine.ts';
 import { entryContext } from './explain.ts';
@@ -384,7 +385,7 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false): { sec
     if (r.stage === INTERVIEW_STAGE && (s?.role === 'coordinator' || r.session_id === coordinatorId(item.id)))
       return { section: 'your_move', reason: s && e.sessions.get(s.id) ? 'the coordinator interviews you before work starts' : 'a few details are needed before work starts' };
     const patterns = (s?.flags.prompt_patterns as string[] | undefined) ?? [];
-    if (live && waitsForPerson(live.tail, patterns)) return { section: 'your_move', reason: withAsk(`${r.step} waits for a permission`, live.screen()) };
+    if (live && atPrompt(live, patterns)) return { section: 'your_move', reason: withAsk(`${r.step} waits for a permission`, live.screen()) };
     // ENG-24: before your first word, and again each time the agent has stopped writing
     if (step?.session?.talk === 'required' && r.status === 'running' && (!s?.last_input_at || (live && Date.now() - live.lastOutputAt > TALK_QUIET_MS)))
       return { section: 'your_move', reason: `talk to ${r.step}: ${s?.last_input_at ? 'it waits for your reply in its terminal' : 'it wants to go through this with you'}` };
@@ -395,8 +396,7 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false): { sec
   const coord = e.store.sessions(item.id).find((s) => s.role === 'coordinator');
   const coordLive = coord ? e.sessions.get(coord.id) : undefined;
   const coordPatterns = (coord?.flags.prompt_patterns as string[] | undefined) ?? [];
-  if (coordLive && waitsForPerson(coordLive.tail, coordPatterns))
-    return { section: 'your_move', reason: withAsk('coordinator waits for a permission', coordLive.screen()) };
+  if (coordLive && atPrompt(coordLive, coordPatterns)) return { section: 'your_move', reason: withAsk('coordinator waits for a permission', coordLive.screen()) };
   const wait = pick('wait');
   if (wait) return wait.data.on === 'person' ? { section: 'waiting', reason: `waits for ${wait.ref}` } : { section: 'agent_working', reason: `polling ${wait.ref}${wait.data.last ? ` · last said: ${wait.data.last}` : ''}` };
   const queued = runs.find((r) => r.status === 'queued');
@@ -412,11 +412,33 @@ export function stripAnsi(s: string): string {
   return s.replace(/\x1b\[\d*C/g, ' ').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b[()][0-9A-B]/g, '');
 }
 
-/** True when the end of a terminal shows one of the prompt patterns. TUIs often draw words without
+/** How many rows with text at the bottom of a terminal a prompt can take: Claude Code's prompts end
+ * in their question, choices and a hint, and the trust prompt's explanation sits between them.
+ * A pattern higher up is text that only mentions a prompt, such as a file the agent printed. */
+export const PROMPT_ROWS = 12;
+
+/** The rows with text at the bottom of a screen, at most `n`. */
+export function bottomRows(screen: string[], n = PROMPT_ROWS): string[] {
+  return screen
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim())
+    .slice(-n);
+}
+
+/** True when a live terminal is at one of its prompts now (UI-9): the pattern shows in the bottom
+ * rows of the screen. The one test for "waits for the person" everywhere: sections, the coordinator,
+ * the step timer (ENG-19), informs and the session dots; AGT-10 reads dialogs the same way. It reads
+ * the rendered screen, so output that only redraws (a blinking dot) never hides a prompt. */
+export function atPrompt(live: Pick<Live, 'screen'> | undefined, patterns: string[]): boolean {
+  if (!live || !patterns.length) return false;
+  return waitsForPerson(bottomRows(live.screen()).join('\n'), patterns);
+}
+
+/** True when the text shows one of the prompt patterns. TUIs often draw words without
  * space characters, so spaces are ignored on both sides; patterns are case-insensitive regexes. */
-export function waitsForPerson(tail: string, patterns: string[]): boolean {
+export function waitsForPerson(text: string, patterns: string[]): boolean {
   if (!patterns.length) return false;
-  const screen = stripAnsi(tail.slice(-4000)).replace(/\s+/g, '');
+  const screen = stripAnsi(text).replace(/\s+/g, '');
   return patterns.some((p) => {
     try {
       return new RegExp(p.replace(/\s+/g, ''), 'i').test(screen);

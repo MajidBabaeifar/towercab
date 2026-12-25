@@ -129,9 +129,23 @@ step produced, readable without a terminal.
 One set of dots for items and sessions shows who has to act.
 
 - Amber: needs you. Indigo, pulsing: working. Hollow: waiting or quiet. Green: done. Dashed:
-  asleep. Red: stopped unexpectedly. A session needs you when its terminal shows one of its
-  adapter's prompt patterns (AGT-2). The pulse stops when the system asks for reduced motion.
-- Verified by: `sessions: a waiting Claude prompt is detected even without spaces`
+  asleep. Red: stopped unexpectedly. The pulse stops when the system asks for reduced motion.
+- A session needs you for as long as its terminal shows one of its adapter's prompt patterns (AGT-2)
+  and no longer: once the prompt is answered, its item leaves Needs you and the page hears it within
+  a second.
+  - tcb decides from what the screen shows now (`Live.screen()`, ENG-22), never from the raw output,
+    so a prompt stays found however long the agent redraws around it (Claude Code blinks a dot).
+  - Only the last 12 rows with text count (`PROMPT_ROWS`, `atPrompt` in `src/engine/ops.ts`): a
+    prompt ends in its question, choices and hint. The same words higher up, such as a file the agent
+    printed, are not a prompt. Spaces are ignored and patterns are case-insensitive regexes.
+  - The one test everywhere: an item's section and reason, the coordinator's, the step timer
+    (ENG-19), the session dots, the coordinator's inform about a child's prompt (UI-13) and the
+    dialogs tcb closes (AGT-10).
+- Verified by: `sessions: a waiting Claude prompt is detected even without spaces`,
+  `sections: a prompt stays in Needs you while the terminal only redraws`,
+  `sections: an answered prompt leaves Needs you at once`,
+  `sections: text that only mentions a prompt higher up is not one`,
+  `sections: only the bottom of the screen can be a prompt`
 
 ### UI-10 · Desktop app
 

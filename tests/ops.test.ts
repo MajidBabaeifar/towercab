@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { OpError, permissionAsk, runOp, sectionOf, upgradeAll } from '../src/engine/ops.ts';
+import { atPrompt, OpError, permissionAsk, runOp, sectionOf, upgradeAll } from '../src/engine/ops.ts';
 import { boot, stagesOf, tmpHome, until, wf } from './helpers.ts';
 
 const BASE = wf(`actors:
@@ -287,6 +287,109 @@ stages:
   } finally {
     await b.close();
   }
+});
+
+/** A flow whose build step is a shell that runs `script`, with `files` written next to it. */
+function shellStep(script: string, files: Record<string, string>, step = '') {
+  const home = tmpHome('');
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(home, name), text);
+  writeFileSync(
+    join(home, 'workflow.yaml'),
+    wf(`adapters:
+  shell: { prompt_patterns: ["Do you want to proceed"] }
+actors:
+  agent: { adapter: mock }
+  asker: { adapter: shell, command: ["sh", "-c", ${JSON.stringify(script.replaceAll('$HOME', home))}] }
+stages:
+  - { id: build, steps: [{ id: build, actor: asker, prompt: prompts/p.md${step} }] }
+`),
+  );
+  return home;
+}
+const PROMPT = `${box(' Bash command', ' Run the tests', DASH, ' npm test', DASH, '', ' Do you want to proceed?').join('\r\n')}\r\n`;
+
+test('sections: a prompt stays in Needs you while the terminal only redraws', async () => {
+  // Claude Code blinks the dot of its last line while it waits: save the cursor, move up, draw,
+  // restore; minutes of it
+  const blink = Array.from({ length: 10_000 }, (_, i) => `\x1b7\x1b[1;1H${i % 2 ? ' ' : '●'}\x1b8`).join('');
+  assert.ok(blink.length > 100_000);
+  const home = shellStep('cat $HOME/box.txt; cat $HOME/blink.txt; sleep 30', { 'box.txt': PROMPT, 'blink.txt': blink }, ', timeout: PT20S');
+  const b = await boot(home, { mock: false, scale: 10 });
+  try {
+    const it = b.e.create({ title: 'asks' });
+    const run = await until(() => b.store.activeStepRuns(it.id).find((r) => r.session_id && b.e.sessions.get(r.session_id)));
+    const sid = run.session_id as string;
+    const live = b.e.sessions.get(sid);
+    assert.ok(live);
+    // every redraw has been written: the raw output is dots only
+    await until(() => live.tail.length > 4000 && !live.tail.includes('proceed') && live.tail.endsWith(blink.slice(-200)), 10_000, 'the redraws');
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(sectionOf(b.e, b.e.mustItem(it.id)), { section: 'your_move', reason: 'build waits for a permission: run npm test' });
+    assert.equal(b.e.waitsOnPerson(it.id, sid), true);
+    const row = b.store.session(sid);
+    assert.ok(row);
+    assert.equal(b.hub.sessionView(row).glyph, 'needs_you');
+    // the step's time limit (2 s here) stands still while the prompt is on screen
+    await new Promise((r) => setTimeout(r, 3000));
+    assert.equal(b.store.stepRuns(it.id).find((r) => r.id === run.id)?.status, 'running');
+    // asked again with nothing new on screen, the screen is not read again
+    assert.equal(live.screen(), live.screen());
+  } finally {
+    await b.close();
+  }
+});
+
+test('sections: an answered prompt leaves Needs you at once', async () => {
+  const home = shellStep(`cat $HOME/box.txt; read x; printf '\\033[2J\\033[H● Running the tests…\\r\\n'; sleep 30`, { 'box.txt': PROMPT });
+  const b = await boot(home, { mock: false });
+  try {
+    const it = b.e.create({ title: 'asks' });
+    const section = () => sectionOf(b.e, b.e.mustItem(it.id)).section;
+    await until(() => section() === 'your_move', 10_000, 'the prompt');
+    const sid = b.store.activeStepRuns(it.id)[0].session_id as string;
+    await until(() => b.hub.prompted.has(sid), 2000, 'tcb to note the prompt');
+    // the page hears about it without waiting for anything else to change
+    let heard = 0;
+    b.e.on('changed', (id?: number) => {
+      if (id === it.id && !heard) heard = Date.now();
+    });
+    const t0 = Date.now();
+    b.e.sessions.write(sid, '1\r', true);
+    await until(() => section() === 'agent_working', 2000, 'the item to leave Needs you');
+    assert.ok(Date.now() - t0 < 1000, `left after ${Date.now() - t0} ms`);
+    assert.equal(sectionOf(b.e, b.e.mustItem(it.id)).reason, 'build running');
+    await until(() => heard, 2000, 'the page to be told');
+    assert.ok(heard - t0 < 1000, `told after ${heard - t0} ms`);
+  } finally {
+    await b.close();
+  }
+});
+
+test('sections: text that only mentions a prompt higher up is not one', async () => {
+  const more = Array.from({ length: 14 }, (_, i) => `line ${i + 1} of the test log`).join('\r\n');
+  const home = shellStep('cat $HOME/notes.txt; cat $HOME/more.txt; sleep 30', { 'notes.txt': 'The installer asks: Do you want to proceed? Answer yes.\r\n', 'more.txt': `${more}\r\n` });
+  const b = await boot(home, { mock: false });
+  try {
+    const it = b.e.create({ title: 'prints' });
+    const live = await until(() => b.e.sessions.get(b.store.activeStepRuns(it.id)[0]?.session_id ?? ''));
+    await until(() => live.screen().some((l) => l.includes('line 14')), 10_000, 'the log');
+    assert.ok(live.screen().some((l) => l.includes('Do you want to proceed')), 'the mention is still on screen');
+    assert.deepEqual(sectionOf(b.e, b.e.mustItem(it.id)), { section: 'agent_working', reason: 'build running' });
+  } finally {
+    await b.close();
+  }
+});
+
+test('sections: only the bottom of the screen can be a prompt', () => {
+  const patterns = ['Do you want to proceed'];
+  const at = (screen: string[]) => atPrompt({ screen: () => screen }, patterns);
+  assert.equal(at(box(' Bash command', ' npm test', '', ' Do you want to proceed?')), true);
+  assert.equal(at([...box(' Bash command', ' npm test', '', ' Do you want to proceed?'), '', '', '', '']), true, 'blank rows below do not count');
+  const later = Array.from({ length: 12 }, (_, i) => `output ${i}`);
+  assert.equal(at(['cat notes.txt', 'Do you want to proceed? Answer yes.', ...later]), false);
+  assert.equal(at(['cat notes.txt', 'Do you want to proceed? Answer yes.', ...later.slice(1)]), true);
+  assert.equal(atPrompt(undefined, patterns), false);
+  assert.equal(at([]), false);
 });
 
 test('ops: upgrade all moves every active item and says why not for the rest', async () => {

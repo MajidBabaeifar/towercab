@@ -138,9 +138,10 @@ A coordinator starts when the person asks for one, not with every item.
 A Claude Code dialog that is not about the work (a tip, a survey, an onboarding offer) is closed
 with Escape, so a message typed to the agent is never lost in it.
 
-- Built-in patterns for the `claude` adapter (`CLAUDE_NOISE_PATTERNS`), checked against what the
-  terminal shows; the item's history says which dialog was closed. Permission and trust prompts are
-  never closed or answered.
+- Built-in patterns for the `claude` adapter (`CLAUDE_NOISE_PATTERNS`), checked the way prompts are
+  (UI-9): against the bottom of what the terminal shows now, so an agent printing the words is no
+  dialog. The item's history says which dialog was closed. Permission and trust prompts are never
+  closed or answered.
 - Verified by: `adapters: a Claude dialog that asks nothing about the work is recognised`
 
 ### AGT-12 · Enter is its own keystroke

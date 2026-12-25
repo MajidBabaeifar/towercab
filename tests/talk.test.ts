@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import WebSocket from 'ws';
 import { noisePatterns } from '../src/adapters.ts';
 import { needsPerson, HARMLESS } from '../src/commands.ts';
-import { sectionOf, waitsForPerson } from '../src/engine/ops.ts';
+import { atPrompt, sectionOf, waitsForPerson } from '../src/engine/ops.ts';
 import { usageOfFile } from '../src/usage.ts';
 import { loadWorkflowFile } from '../src/config/load.ts';
 import { boot, tmpHome, until, wf } from './helpers.ts';
@@ -260,6 +260,10 @@ test('adapters: a Claude dialog that asks nothing about the work is recognised',
   const screen = ['  Teach auto mode about your environment?', '', '  Auto mode works better when it knows your environment.', '  ❯ 1. Yes', '    2. Not now'].join('\n');
   assert.ok(noisePatterns('claude').some((p) => waitsForPerson(screen, [p])));
   assert.equal(noisePatterns('claude').some((p) => waitsForPerson('Do you want to proceed?\n❯ 1. Yes', [p])), false, 'a permission prompt is never closed');
+  // read like a prompt, from the bottom of the screen: the agent printing the words is no dialog
+  const dialog = screen.split('\n');
+  assert.equal(atPrompt({ screen: () => [...dialog, ''] }, noisePatterns('claude')), true);
+  assert.equal(atPrompt({ screen: () => [...dialog, ...Array.from({ length: 12 }, (_, i) => `step ${i}`)] }, noisePatterns('claude')), false);
   assert.deepEqual(noisePatterns('shell'), []);
 });
 

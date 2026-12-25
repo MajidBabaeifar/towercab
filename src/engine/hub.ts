@@ -10,9 +10,9 @@ import { INTERVIEW_STAGE } from '../config/load.ts';
 import type { AgentActor, AgentHostDef } from '../config/types.ts';
 import { FINAL, type Decision, type Item, type SessionRow } from '../store.ts';
 import { usageOf, type Usage } from '../usage.ts';
-import { coordinatorId, lastLines, type Engine } from './engine.ts';
+import { coordinatorId, type Engine } from './engine.ts';
 import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, runMeaning, stageTitle, summaryOf } from './explain.ts';
-import { OpError, runOp, sectionOf, stepsNoLongerAsked, waitsForPerson, type OpAction, type Section } from './ops.ts';
+import { atPrompt, bottomRows, OpError, runOp, sectionOf, stepsNoLongerAsked, type OpAction, type Section } from './ops.ts';
 
 const IMPORTANT = ['blocked', 'gate_opened', 'child_question', 'talk_required', 'done', 'asks_you'];
 const OWN_INITIATIVE: OpAction[] = ['note', 'name', 'escalate', 'ask', 'ask_clear', 'rerun', 'set_autonomy'];
@@ -74,7 +74,7 @@ export class Hub {
   pending = new Map<string, Pending>();
   crashes = new Map<string, number[]>();
   lineBuf = new Map<string, string>();
-  /** step sessions known to wait at a prompt, so the coordinator hears about it once */
+  /** sessions known to wait at a prompt, so the page hears each change and the coordinator a child prompt once */
   prompted = new Set<string>();
   /** AGT-10: when a noise dialog was last closed in a session */
   private dismissed = new Map<string, number>();
@@ -363,22 +363,24 @@ export class Hub {
       this.sectionsAt = now;
       for (const it of this.e.store.items()) if (!FINAL.includes(it.status) || this.e.store.itemSection(it.id)?.section !== 'done') this.section(it);
     }
-    // a child agent that stops at a prompt in its terminal: tell the coordinator once (UI-13)
+    // a session that stops at a prompt in its terminal, or leaves one: the page hears it at once, and
+    // the coordinator is told once about a child's (UI-13)
     for (const [id, l] of this.e.sessions.live) {
       const row = this.e.store.session(id);
-      if (!row || row.role !== 'step' || row.item_id === null) continue;
-      const waiting = waitsForPerson(l.tail, (row.flags.prompt_patterns as string[] | undefined) ?? []);
-      if (waiting && !this.prompted.has(id)) {
-        this.prompted.add(id);
-        this.e.event(row.item_id, 'child_prompt', { from: row.name, session: id, screen: lastLines(l.tail, 4) });
-      } else if (!waiting) this.prompted.delete(id);
+      if (!row || row.item_id === null) continue;
+      const waiting = atPrompt(l, (row.flags.prompt_patterns as string[] | undefined) ?? []);
+      if (waiting === this.prompted.has(id)) continue;
+      if (waiting) this.prompted.add(id);
+      else this.prompted.delete(id);
+      if (waiting && row.role === 'step') this.e.event(row.item_id, 'child_prompt', { from: row.name, session: id, screen: bottomRows(l.screen(), 6).map((r) => r.trim()).join(' | ') });
+      else this.e.changed(row.item_id);
     }
     // AGT-10: close dialogs that ask nothing about the work, so typed text is never lost in one
     for (const [id, l] of this.e.sessions.live) {
       const row = this.e.store.session(id);
       const noise = noisePatterns(row?.adapter ?? null);
       if (!row || !noise.length || now - (this.dismissed.get(id) ?? 0) < 2000) continue;
-      const hit = noise.find((p) => waitsForPerson(l.screen().join('\n'), [p]));
+      const hit = noise.find((p) => atPrompt(l, [p]));
       if (!hit) continue;
       this.dismissed.set(id, now);
       l.write('\x1b');
@@ -634,7 +636,7 @@ export class Hub {
     else if (s.state === 'crashed') state = 'crashed';
     else if (live) {
       const patterns = (s.flags.prompt_patterns as string[] | undefined) ?? [];
-      if (waitsForPerson(live.tail, patterns)) state = 'needs_you';
+      if (atPrompt(live, patterns)) state = 'needs_you';
       else state = now - live.lastOutputAt < 3000 ? 'working' : 'idle';
     }
     return {
