@@ -248,9 +248,11 @@ step is never stopped because the person was slow.
 
 - An agent step's `timeout` counts only the time the agent is not waiting on the person. It waits
   while it has an open question (`tcb_ask`), its item has an open approval, person step, proposal,
-  held or talk decision or a question from the coordinator, or its terminal shows a prompt (UI-9).
+  held or talk decision or a question from the coordinator, or its terminal shows a prompt now
+  (UI-9), however long the terminal keeps redrawing around it.
   The clock stops once the agent has submitted. The coordinator's interview has no time limit.
-- Verified by: `engine: time waiting on the person does not count against the step timeout`
+- Verified by: `engine: time waiting on the person does not count against the step timeout`,
+  `sections: a prompt stays in Needs you while the terminal only redraws`
 
 ### ENG-20 · Harmless commands need no OK, and agents ask once
 
@@ -312,7 +314,8 @@ background, without anyone running `tcb load`.
 When an agent waits at a permission prompt, its item's reason says what the agent asks for, so the
 person knows without opening the terminal.
 
-- tcb keeps a headless copy of every live terminal (`Live.screen()` in `src/sessions.ts`) and reads
+- tcb keeps a headless copy of every live terminal (`Live.screen()` in `src/sessions.ts`, read only
+  when asked and kept until the terminal changes, so ten sessions stay cheap) and reads
   Claude Code's prompt box from it: from the solid rule above it to the `Do you want to …` line, split
   by its dashed rules into the tool (`Bash command`, `Read file`, …) with its description, the command
   or path, and why it asks. The reason becomes `<step> waits for a permission: <ask>` (or

@@ -23,7 +23,7 @@ import { computeName, exprEnv, fillReason, itemView, renderTemplate, resolveRef 
 import { Poller } from './poller.ts';
 import { Scheduler } from './scheduler.ts';
 import { claudeAllowRules, HARMLESS, type CommandPolicy } from '../commands.ts';
-import { TALK_QUIET_MS, waitsForPerson } from './ops.ts';
+import { atPrompt, TALK_QUIET_MS } from './ops.ts';
 
 const Ajv = ((AjvMod as unknown as { default?: unknown }).default ?? AjvMod) as new (o: object) => {
   compile(s: object): ((d: unknown) => boolean) & { errors?: { instancePath: string; message?: string }[] | null };
@@ -1631,7 +1631,7 @@ export class Engine extends EventEmitter {
     // ENG-24: an agent that talks with the owner and has stopped writing waits for a reply
     const row = this.store.session(sid);
     if (live && row?.flags.talk === 'required' && Date.now() - live.lastOutputAt > TALK_QUIET_MS) return true;
-    return !!live && waitsForPerson(live.tail, (this.store.session(sid)?.flags.prompt_patterns as string[] | undefined) ?? []);
+    return atPrompt(live, (row?.flags.prompt_patterns as string[] | undefined) ?? []);
   }
 
   private async runAgent(item: Item, stage: StageDef, step: StepDef, run: StepRun, actorId: string, signal: AbortSignal, resuming: boolean, sub?: string): Promise<StepResult> {

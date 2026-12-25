@@ -26,7 +26,8 @@ export interface Live {
   lastInputAt: number;
   personInputAt: number;
   tail: string;
-  /** what the terminal shows now, one string per row, read from a headless copy of it (ENG-22) */
+  /** what the terminal shows now, one string per row, read from a headless copy of it (ENG-22); read
+   * only when asked and kept until the terminal changes, so asking often costs nothing */
   screen(): string[];
   cols: number;
   rows: number;
@@ -72,6 +73,10 @@ export class Sessions extends EventEmitter {
     });
     const now = Date.now();
     const term = new xterm.Terminal({ cols: o.cols ?? 120, rows: o.rows ?? 32, scrollback: 0, allowProposedApi: true });
+    let shown: string[] | null = null;
+    const stale = () => {
+      shown = null;
+    };
     const s: Live = {
       id: o.id,
       pid: p.pid,
@@ -81,8 +86,10 @@ export class Sessions extends EventEmitter {
       personInputAt: 0,
       tail: '',
       screen: () => {
+        if (shown) return shown;
         const buf = term.buffer.active;
-        return Array.from({ length: term.rows }, (_, y) => buf.getLine(buf.viewportY + y)?.translateToString(true) ?? '');
+        shown = Array.from({ length: term.rows }, (_, y) => buf.getLine(buf.viewportY + y)?.translateToString(true) ?? '');
+        return shown;
       },
       cols: o.cols ?? 120,
       rows: o.rows ?? 32,
@@ -94,6 +101,7 @@ export class Sessions extends EventEmitter {
         try {
           p.resize(Math.max(2, c), Math.max(2, r));
           term.resize(Math.max(2, c), Math.max(2, r));
+          stale();
           s.cols = Math.max(2, c);
           s.rows = Math.max(2, r);
         } catch {
@@ -111,7 +119,7 @@ export class Sessions extends EventEmitter {
     p.onData((d: string) => {
       s.lastOutputAt = Date.now();
       s.tail = (s.tail + d).slice(-TAIL);
-      term.write(d);
+      term.write(d, stale);
       appendFileSync(o.log, d);
       this.emit('data', o.id, d);
     });
