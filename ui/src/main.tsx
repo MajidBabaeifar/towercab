@@ -7,6 +7,7 @@ import { render } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { age, api, conn, connect, go, listeners, parseHash, repoName, type Detail, type Msg, type Row, type State } from './api.ts';
 import { Home, Schedules } from './home.tsx';
+import { StatsPage } from './stats.tsx';
 import { ITEM_TABS, ItemView } from './item.tsx';
 import { Act, Dot, Kbd, Modal, sectionDot, Stepper, Toasts, toast } from './parts.tsx';
 import './style.css';
@@ -277,7 +278,7 @@ function App() {
   }, [load]);
 
   // remember when you looked: the view shows what is new against the visit before this one
-  const viewKey = route.item ?? '@home';
+  const viewKey = route.item ?? (route.page ? `@${route.page}` : '@home');
   if (since.current.key !== viewKey) since.current = { key: viewKey, ts: seen[viewKey] ?? 0 };
   useEffect(() => {
     const mark = () => {
@@ -369,6 +370,7 @@ function App() {
     const out: Cmd[] = [
       { id: 'home', group: 'Go to', title: 'Today', hint: 'what needs you, what is moving', run: () => go('/') },
       { id: 'next', group: 'Go to', title: 'Next item that needs you', hint: 'Ctrl Shift Y', run: nextNeed },
+      { id: 'stats', group: 'Go to', title: "How it's going", hint: 'how each step of your flow is doing', run: () => go('/stats') },
       { id: 'new', group: 'Do', title: 'New item', hint: 'N', run: () => setDialog('new') },
       { id: 'theme', group: 'Do', title: `Switch to the ${theme === 'light' ? 'dark' : 'light'} theme`, run: () => setTheme(theme === 'light' ? 'dark' : 'light') },
       { id: 'notify', group: 'Do', title: 'Turn on desktop notifications', hint: typeof Notification !== 'undefined' ? Notification.permission : 'not available', run: () => void Notification?.requestPermission() },
@@ -414,7 +416,7 @@ function App() {
           <span>Search or run a command</span>
           <Kbd k="Ctrl K" />
         </button>
-        <a class={`nav ${!route.item ? 'sel' : ''}`} href="#/">
+        <a class={`nav ${!route.item && !route.page ? 'sel' : ''}`} href="#/">
           <span>Today</span>
           <span class="spacer" />
           {(state?.your_move ?? 0) > 0 && <span class="count you" title="Need you">{state?.your_move}</span>}
@@ -489,6 +491,8 @@ function App() {
           ) : (
             <div class="page">{missing ? <div class="empty"><div class="empty-t">Can't open {route.item}</div><div class="empty-s">{missing}</div><a class="btn" href="#/">Back to Today</a></div> : <div class="muted">Loading…</div>}</div>
           )
+        ) : route.page === 'stats' ? (
+          <StatsPage now={now} />
         ) : state ? (
           <Home state={state} now={now} reload={() => void load()} seenAt={since.current.ts} />
         ) : (

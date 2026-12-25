@@ -205,9 +205,11 @@ export function wsSend(m: unknown) {
 }
 
 /** #/<item>, #/<item>/<tab>, #/<item>/agents/<session> (UI-7). */
-export function parseHash(): { item?: string; tab?: string; session?: string } {
+export function parseHash(): { item?: string; tab?: string; session?: string; page?: 'stats' } {
   const [, a, b, c] = location.hash.split('/');
   if (!a) return {};
+  // UI-30: item keys are WI-<n>, so a page's name never clashes with one
+  if (a === 'stats') return { page: 'stats' };
   const item = decodeURIComponent(a);
   const TABS = ['overview', 'changes', 'agents', 'history'];
   if (!b) return { item };
@@ -258,3 +260,25 @@ export function plain(text: string): string {
   return text.replace(/https?:\/\/github\.com\/[^/\s]+\/([^/\s]+)\/pull\/(\d+)\S*/g, '$1 #$2').replace(/https?:\/\/(\S+?)[.,;:]?(?=\s|$)/g, '$1');
 }
 export const repoName = (r: string | null) => (r ? (r.split(/[/:]/).at(-1) ?? r) : null);
+
+// MET-44, UI-30: how each flow is doing (GET /api/stats); the server writes every text
+export type StatCell = { text: string; before: string | null; bar: number | null };
+export type StatNote = { ts: number; item: string; to: string | null; text: string };
+export type StatTable = {
+  per: 'step' | 'approval' | 'flow' | 'level' | 'agent' | 'number';
+  title: string;
+  text: string;
+  columns: { id: string; title: string; text: string }[];
+  rows: { key: string; title: string; cells: Record<string, StatCell> }[];
+  notes: { key: string; title: string; items: StatNote[] }[];
+};
+export type FlowStats = {
+  flow: string;
+  title: string;
+  now: { label: string; tasks: number };
+  before: { label: string; tasks: number } | null;
+  note: string | null;
+  headline: string[];
+  tables: StatTable[];
+};
+export type Stats = { compare: 'period' | 'change'; since: number; flows: FlowStats[]; all: { flow: string; title: string }[] };

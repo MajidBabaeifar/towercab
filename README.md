@@ -139,6 +139,7 @@ The words Towercab uses:
 | Item | One piece of work, a task (`WI-<n>`): active, blocked, done, dropped or cancelled. |
 | Flow | The steps a task goes through, from the sources it starts from. |
 | Step | One agent, one script or one GitHub action. It says yes or no. |
+| Run | One time a task goes through a step. How it's going counts how runs ended: yes, sent back or no. |
 | Level | How much you want to be asked: the steps before which a task at that level waits for your approval. |
 | Source | Where tasks come from: New item, a plugin that brings in tickets, or a schedule. |
 | Coordinator | An agent that knows one item. It runs only when you start it, to talk an item through or act on your word. |
@@ -251,6 +252,25 @@ your flow: it needs no secrets, sign-in or network, and never runs your scripts 
 pull request from a stranger is safe to check. Keep the trigger `pull_request` (not
 `pull_request_target`), as above.
 
+## How your flow is doing
+
+How it's going (linked from Today, or `tcb stats` in a shell) shows how each flow does over time,
+so you know which agent to improve, where tasks wait for you, and when a level could ask less. It
+opens with what stands out ("checks sends work back most: 6 of 14 tasks"), then tables:
+
+- per step: right first time, how often it sent work back, where to and why, and how long a run
+  worked and waited for you;
+- per approval: how long you take to answer and how often you approved as it was;
+- per flow and level: finished tasks done without your help, finished or dropped, finished per week
+  beside how many were sent back;
+- per agent: runs, technical problems and tokens written (tokens, never money).
+
+Everything comes from what Towercab already records, under the names you gave your flows and steps,
+so there is nothing to set up and past tasks count from their first day. Compare the last 30 days
+with the 30 before, or before and after your last change of the flow. A step can add figures of its
+own: an agent's report may carry `numbers: {findings: 3}`, and a script may print
+`numbers: {"pages": 12}` before its last line. See [specs/metrics.md](specs/metrics.md).
+
 ## Headless, and from a Claude session
 
 Everything the page does is a command: `tcb items`, `tcb show WI-3`, `tcb answer WI-3 "text"`,
@@ -272,7 +292,8 @@ belongs to.
   source of truth; the code follows them.
 - [`specs/ui.md`](specs/ui.md) the page, [`specs/workflow.md`](specs/workflow.md) the flow file,
   [`specs/engine.md`](specs/engine.md) how items move, [`specs/agents.md`](specs/agents.md) agents
-  and the coordinator, [`specs/cli.md`](specs/cli.md) the command.
+  and the coordinator, [`specs/cli.md`](specs/cli.md) the command, [`specs/metrics.md`](specs/metrics.md)
+  how a flow is doing.
 
 ## Development
 
@@ -283,7 +304,7 @@ npm run test:e2e  # the delivery example driven to its end with mock agents
 ```
 
 - `src/config/` reads and validates the flow file. `src/engine/` is the engine, the operator
-  actions and the agents' tools. `src/server/` is the local HTTP and WebSocket API. `src/cli/` is
+  actions and the agents' tools. `src/metrics.ts` measures how flows do. `src/server/` is the local HTTP and WebSocket API. `src/cli/` is
   the `tcb` command. `ui/` is the page (Preact). `desktop/` is the window of `tcb app`.
 
 Inspired by Anthropic's AI-Native SDLC Playbook. Towercab is not affiliated with or endorsed by

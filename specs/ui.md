@@ -244,7 +244,7 @@ You can write to any running agent of an item, and what you tell it is part of t
 The home page is what you read when you come back: what needs you, what is moving, what finished.
 
 - A one-line summary (`3 things need you · 2 items in progress · 4 finished since you last
-  looked`). Then Needs you: the card of every such item (UI-11), answerable in place. Then In
+  looked`), and under it a link to How it's going (UI-30). Then Needs you: the card of every such item (UI-11), answerable in place. Then In
   progress: each item with its stage, reason, the last thing an agent did and its stage strip.
   Then Recently finished: up to eight, each with its last report and first link.
 - At the bottom: agents running out of the most allowed, steps waiting for a slot, when each
@@ -287,7 +287,7 @@ Opening an item shows what happened since you last opened it.
 
 Ctrl+K opens one field that jumps to any item or runs a command.
 
-- It lists Today, the next item that needs you, New item, the theme switch, notifications, the
+- It lists Today, How it's going (UI-30), the next item that needs you, New item, the theme switch, notifications, the
   shortcuts, the open item's actions, and every item with its key and stage. Typing narrows it;
   arrows and Enter choose; Escape closes.
 - Verified by: `manual: Ctrl+K, type part of a title, Enter`
@@ -340,6 +340,26 @@ task a schedule started says so.
   with `paused`, `next_words` and `skipped` besides ENG-23's fields. A version 2 schedule shows as
   before.
 - Verified by: `schedule: the page shows the next run in words and who started a task`
+
+### UI-30 · How it's going
+
+One calm page, reached from Today, shows how each flow is doing over time (specs/metrics.md):
+first what stands out, in a sentence or two, then the tables.
+
+- `#/stats`, linked under Today's summary and in Ctrl+K. It reads `GET /api/stats?since=<30d>&compare=period|change`
+  (MET-44) and shows one flow at a time, chosen in a list when there are several. The owner picks
+  the comparison (against the period before, or before and after the flow last changed) and the
+  period (7, 30 or 90 days); the browser remembers the choice.
+- The lede is the flow's sentences (MET-46). Then a line with how many tasks each side covers and
+  that figures from fewer than five tasks are counts. Then one table per kind of row (steps,
+  approvals, the flow's tasks, levels, agents, the steps' own numbers), each column explained on
+  hover by its measure's text, each figure with what it was before when that is shown, and a share
+  with a thin bar under it once five tasks are behind it. Under the steps, why each step sent work
+  back, newest first, each linked to its task.
+- No scores, no grades for people, no charts beyond the bar. Every text comes from the server, so
+  the page and `tcb stats` (CLI-15) say the same. With no tasks it says each step is measured from
+  its first run and nothing needs setting up.
+- Verified by: `cli: stats shows each flow from the server`, `manual: open How it's going from Today, switch the comparison`
 
 ## Out of scope
 
