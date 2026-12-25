@@ -1,4 +1,4 @@
-// The tcb command (CLI-1..CLI-4, CLI-7, CLI-8, CLI-11, CLI-12, CLI-14). Exit codes: 0 ok, 1 server error, 2 usage, 3 no server running, 4 wait timed out.
+// The tcb command (CLI-1..CLI-4, CLI-7, CLI-8, CLI-11, CLI-12, CLI-14, CLI-15). Exit codes: 0 ok, 1 server error, 2 usage, 3 no server running, 4 wait timed out.
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -7,6 +7,7 @@ import { WebSocket } from 'ws';
 import { flowSize, formatDiagnostic, loadWorkflowFile } from '../config/load.ts';
 import { Engine } from '../engine/engine.ts';
 import { Hub } from '../engine/hub.ts';
+import { formatReport, type Report } from '../metrics.ts';
 import { parseLine } from '../engine/sources.ts';
 import { WfServer } from '../server/server.ts';
 import { Sessions } from '../sessions.ts';
@@ -29,7 +30,7 @@ interface Args {
   multi: Record<string, string[]>;
 }
 
-const BOOL_FLAGS = new Set(['json', 'all', 'open', 'yes', 'ro', 'no-submit', 'attempt', 'stat', 'f', 'follow', 'help', 'h']);
+const BOOL_FLAGS = new Set(['json', 'change', 'all', 'open', 'yes', 'ro', 'no-submit', 'attempt', 'stat', 'f', 'follow', 'help', 'h']);
 
 export function parseArgs(argv: string[]): Args {
   const out: Args = { pos: [], flags: {}, multi: {} };
@@ -78,6 +79,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   approve <item> [--comment c] | reject <item> --comment c | decide <item> <choice> [--comment c] | done <item>
   op <item> <action> [args...] --reason r [--carry n=ref] [--to stage] [--if verdict_pass|always] [--rev n]
   op --all upgrade --reason r                             (every active item to the latest flow)
+  stats [--flow f] [--since 30d] [--change]               (how each flow is doing; --change: before and after its last change)
   log <item> [-f] | diff <item> [--attempt] [--stat] | purge <item> --yes
   wait [item] [--for your_move|done|blocked] [--timeout PT30M]   (exit 4 on timeout)
   screen <item|session> [--child step] [--lines n]
@@ -433,6 +435,17 @@ export async function main(argv: string[]): Promise<number> {
       const rows = (await api(home, 'GET', `/api/items?${qs}`)) as { key: string; name: string; autonomy: string; section: string; section_since: number; stage: string; reason: string; progress: { state: string; gate: boolean }[] }[];
       const now = Date.now();
       print(a, rows, () => rows.map((r) => `${r.key.padEnd(6)} ${bar(r.progress).padEnd(14)} ${r.autonomy.padEnd(3)} ${r.section.padEnd(13)} ${formatAge(now - r.section_since).padEnd(7)} ${r.name}  — ${r.reason}`).join('\n') || '(no items)');
+      return 0;
+    }
+    case 'stats': {
+      // CLI-15, MET-44
+      if (a.flags.since === true || a.flags.flow === true) throw new Usage('stats [--flow f] [--since 30d] [--change]');
+      const qs = new URLSearchParams();
+      if (a.flags.flow) qs.set('flow', String(a.flags.flow));
+      if (a.flags.since) qs.set('since', String(a.flags.since));
+      if (a.flags.change) qs.set('compare', 'change');
+      const r = (await api(home, 'GET', `/api/stats?${qs}`)) as Report;
+      print(a, r, () => formatReport(r, Date.now()));
       return 0;
     }
     case 'show': {

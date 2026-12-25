@@ -28,7 +28,8 @@ The CLI covers serving, checking, listing, creating, attaching and deciding.
   `interview <item> field=value ...` (what an item needs before work starts, ENG-16),
   `send <target> "text" [--child step] [--no-submit]`, `approve`, `reject --comment`,
   `decide <choice>`, `done`, `op <item> <action> ... --reason r`, `op --all upgrade --reason r` (CLI-12), `log <item> [-f]`,
-  `diff <item> [--attempt] [--stat]`, `purge <item> --yes`, `mcp` (stdio MCP server for agents).
+  `diff <item> [--attempt] [--stat]`, `purge <item> --yes`, `stats [--flow f] [--since 30d] [--change]` (CLI-15),
+  `mcp` (stdio MCP server for agents).
 - `serve` prints `http://127.0.0.1:<port>/?token=<t>`; default port 7420.
 - Verified by: `cli: serve, create, items and approve end to end`
 
@@ -228,3 +229,17 @@ itself, so nothing is validated twice in two places.
 - Verified by: `cli: validate --format github puts each problem on its line`,
   `cli: validate --format github runs nothing from the flow's repository`,
   `cli: the validate action pins its actions and runs tcb validate`
+
+### CLI-15 · How each flow is doing, in the shell
+
+`tcb stats` shows what the page How it's going shows (UI-30): per flow, the sentences that say
+what stands out, then the tables, as plain text.
+
+- `tcb stats [--flow f] [--since 30d] [--change] [--json]`. `--flow` takes a flow's name; `--since`
+  a length of time (`7d`, `12h`, or ISO 8601), the length of each period compared; `--change`
+  compares before and after the flow last changed instead of two periods (MET-44). `--json` prints
+  the report the page reads, every figure with its raw numbers.
+- It asks the running server (`GET /api/stats`), like the other item commands. A length of time it
+  cannot read is refused with a sentence that shows how to write one. A flow name with no tasks
+  lists the flows that have some.
+- Verified by: `cli: stats shows each flow from the server`, `metrics: the first sentences say what stands out`

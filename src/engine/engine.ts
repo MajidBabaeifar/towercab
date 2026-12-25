@@ -7,6 +7,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import AjvMod from 'ajv/dist/2020.js';
 import { buildLaunch, effectiveActor, promptPatterns } from '../adapters.ts';
 import { canResume, ownedByWf, trustFolder } from '../claude-trust.ts';
+import { numbersOf } from '../metrics.ts';
 import { usageOf } from '../usage.ts';
 import { INTERVIEW_STAGE, loadWorkflowFile } from '../config/load.ts';
 import { ASK_STAGE, BUILTIN_SCHEMAS, RETRIES } from '../config/v3.ts';
@@ -1319,6 +1320,9 @@ export class Engine extends EventEmitter {
       const r = await this.runCommand(item, c.repeat_every ? 'wait' : 'script', step.id, this.argvOf(c.run, item), env, left, signal, run);
       if (r.timedOut) return { ok: false, error: `no answer within ${c.give_up_after}` };
       if (r.code !== 0) return { ok: false, error: `exit code ${r.code}: ${lastLines(r.tail)}` };
+      // MET-43: a `numbers: {...}` line is kept with the run
+      const numbers = numbersLine(r.tail);
+      if (numbers) this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, numbers } });
       const said = lastLines(r.tail, 1).trim();
       const m = /^(pass|fail)\b[\s:-]*(.*)$/i.exec(said);
       if (m && m[1].toLowerCase() === 'fail') return { ok: true, outcome: 'fail', why: m[2].trim() || lastLines(r.tail, 5).trim() || 'the script said fail' };
@@ -2089,6 +2093,23 @@ export function reachNote(actor: ActorDef | undefined): string {
   if (a?.push) return `You may push your branch and use gh; do not call other remote services.${box}`;
   if (a?.network) return `You may use the network, but never push.${box}`;
   return `Never push, fetch or call remote services.${box}`;
+}
+
+/** MET-43: the numbers of a script's last `numbers: {"name": 3}` line, or null. */
+export function numbersLine(tail: string): Record<string, number> | null {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI
+  const lines = tail.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '').split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = /^\s*numbers:\s*(\{.*\})\s*$/.exec(lines[i]);
+    if (!m) continue;
+    try {
+      const got = numbersOf({ numbers: JSON.parse(m[1]) });
+      return Object.keys(got).length ? got : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export function lastLines(s: string, n = 3): string {
