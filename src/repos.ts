@@ -1,7 +1,7 @@
 // Repositories (REPO-1..REPO-4): naming a repository, git hosts, and tcb's clone cache.
 
-import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { HostDef, RepoDef } from './config/types.ts';
 
@@ -49,63 +49,161 @@ export function credentialArgs(url: string): string[] {
   return url.startsWith('https://') ? ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential'] : [];
 }
 
-/** How long a clone or fetch may take before it counts as the host not answering (ENG-28). */
+/** How long a clone or fetch may go without any progress before it counts as the host not answering
+ * (ENG-28). A large repository that keeps downloading has no limit. */
 export const SYNC_TIMEOUT_MS = 600_000;
 
+/** A line of git's progress report (`Receiving objects:  42% (…)`, `Total 3 (delta 0)`), left out of
+ * error messages. */
+const PROGRESS_RE = /^(remote: )?([A-Z][a-z]+( [a-z]+)*: .*(\d+%|, done\.)|Total \d+ \()/;
+
+/** Runs git; with a time limit it stops git once it has written nothing for that long. Settles only
+ * after git has exited, also when `signal` stops it. */
 function gitAsync(args: string[], cwd?: string, o: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<string> {
   o.signal?.throwIfAborted();
+  const limit = o.timeoutMs ?? SYNC_TIMEOUT_MS;
   return new Promise((ok, fail) => {
-    execFile('git', args, { cwd, encoding: 'utf8', signal: o.signal, timeout: o.timeoutMs ?? SYNC_TIMEOUT_MS, killSignal: 'SIGKILL', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
+    const child = spawn('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    let stdout = '';
+    let stderr = '';
+    let stalled = false;
+    let timer: NodeJS.Timeout | undefined;
+    // git's helpers (git-remote-http) may hold the pipes open after git itself is gone
+    const stop = () => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.kill('SIGKILL');
+    };
+    const progress = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        stalled = true;
+        stop();
+      }, limit);
+    };
+    progress();
+    o.signal?.addEventListener('abort', stop, { once: true });
+    child.stdout.setEncoding('utf8').on('data', (d: string) => {
+      stdout += d;
+      progress();
+    });
+    child.stderr.setEncoding('utf8').on('data', (d: string) => {
+      stderr = (stderr + d).slice(-16_384);
+      progress();
+    });
+    child.on('error', (err) => {
+      stderr += err.message;
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      o.signal?.removeEventListener('abort', stop);
       if (o.signal?.aborted) fail(o.signal.reason);
-      else if (err && (err as { killed?: boolean }).killed) {
-        const secs = Math.max(1, Math.round((o.timeoutMs ?? SYNC_TIMEOUT_MS) / 1000));
+      else if (stalled) {
+        const secs = Math.max(1, Math.round(limit / 1000));
         fail(new Error(`the git host did not answer within ${secs} second${secs === 1 ? '' : 's'}`));
-      }
-      else if (err) fail(new Error(String(stderr || err.message).trim().split('\n').slice(-3).join(' ')));
-      else ok(stdout.trim());
+      } else if (code !== 0) {
+        const lines = stderr.split(/[\r\n]+/).filter((l) => l.trim() && !PROGRESS_RE.test(l));
+        fail(new Error((lines.slice(-3).join(' ') || `git ${args[0]} failed`).trim()));
+      } else ok(stdout.trim());
     });
   });
 }
 
 const locks = new Map<string, Promise<unknown>>();
 
-/** Run one task per cache folder at a time (REPO-3). */
-function serial<T>(key: string, task: () => Promise<T>): Promise<T> {
+/** Run one task per cache folder at a time (REPO-3). A caller whose `signal` is aborted gets its
+ * answer at once; its turn in the queue still waits for the task ahead, and its task is skipped. */
+function serial<T>(key: string, task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const prev = locks.get(key) ?? Promise.resolve();
-  const next = prev.then(task, task);
+  const run = () => {
+    signal?.throwIfAborted();
+    return task();
+  };
+  const next = prev.then(run, run);
   locks.set(
     key,
     next.catch(() => undefined),
   );
-  return next;
+  if (!signal) return next;
+  return new Promise((ok, fail) => {
+    const onAbort = () => fail(signal.reason);
+    if (signal.aborted) return onAbort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    next.then(ok, fail).finally(() => signal.removeEventListener('abort', onAbort));
+  });
 }
 
-/** REPO-3: clone the repository into the cache the first time, then fetch it. Each call gives up after
- * `timeoutMs` and stops when `signal` is aborted (ENG-28); a clone that did not finish is removed, so
- * the next try clones again. */
-export function syncRepo(r: Extract<ResolvedRepo, { kind: 'remote' }>, o: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<'cloned' | 'fetched'> {
-  return serial(r.cache, async () => {
-    const cred = credentialArgs(r.url);
-    let result: 'cloned' | 'fetched' = 'fetched';
-    if (!existsSync(join(r.cache, 'HEAD'))) {
-      mkdirSync(dirname(r.cache), { recursive: true });
-      try {
-        await gitAsync([...cred, 'clone', '--quiet', '--bare', r.url, r.cache], undefined, o);
-      } catch (e) {
-        rmSync(r.cache, { recursive: true, force: true });
-        throw e;
-      }
-      await gitAsync(['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'], r.cache);
-      if (cred.length) {
-        const key = `credential.${r.host.url.replace(/\/+$/, '')}.helper`;
-        await gitAsync(['config', '--add', key, ''], r.cache);
-        await gitAsync(['config', '--add', key, '!gh auth git-credential'], r.cache);
-      }
-      result = 'cloned';
+/** When tcb's last git process in each cache folder ended; before the first, when tcb started. */
+const STARTED = Date.now();
+const idleSince = new Map<string, number>();
+
+/** Lock files a clone or fetch takes in the cache; agents and worktrees do not hold these for long. */
+function fetchLocks(cache: string): string[] {
+  const out = ['packed-refs.lock', 'shallow.lock', 'config.lock'].map((f) => join(cache, f)).filter((f) => existsSync(f));
+  const walk = (dir: string) => {
+    if (!existsSync(dir)) return;
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const f = join(dir, e.name);
+      if (e.isDirectory()) walk(f);
+      else if (e.name.endsWith('.lock')) out.push(f);
     }
-    await gitAsync([...cred, 'fetch', '--quiet', '--prune', 'origin'], r.cache, o);
-    return result;
-  });
+  };
+  walk(join(cache, 'refs', 'remotes'));
+  return out;
+}
+
+/** REPO-3: a fetch that was stopped (cancel, restart, crash) can leave git's lock files behind, and
+ * every later fetch would fail on them. Runs in the cache's queue, so no git process of tcb's is using
+ * the folder; a lock older than the moment the last one ended can only be left over. */
+function removeStaleLocks(cache: string) {
+  const since = idleSince.get(cache) ?? STARTED;
+  for (const f of fetchLocks(cache)) {
+    try {
+      if (statSync(f).mtimeMs < since) rmSync(f, { force: true });
+    } catch {
+      /* gone already */
+    }
+  }
+}
+
+/** REPO-3: clone the repository into the cache the first time, then fetch it. Each git call gives up
+ * after `timeoutMs` without progress and stops when `signal` is aborted (ENG-28); a clone that did not
+ * finish is removed, so the next try clones again. */
+export function syncRepo(r: Extract<ResolvedRepo, { kind: 'remote' }>, o: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<'cloned' | 'fetched'> {
+  return serial(
+    r.cache,
+    async () => {
+      try {
+        return await sync(r, o);
+      } finally {
+        idleSince.set(r.cache, Date.now());
+      }
+    },
+    o.signal,
+  );
+}
+
+async function sync(r: Extract<ResolvedRepo, { kind: 'remote' }>, o: { signal?: AbortSignal; timeoutMs?: number }): Promise<'cloned' | 'fetched'> {
+  const cred = credentialArgs(r.url);
+  let result: 'cloned' | 'fetched' = 'fetched';
+  if (!existsSync(join(r.cache, 'HEAD'))) {
+    mkdirSync(dirname(r.cache), { recursive: true });
+    try {
+      await gitAsync([...cred, 'clone', '--quiet', '--progress', '--bare', r.url, r.cache], undefined, o);
+    } catch (e) {
+      rmSync(r.cache, { recursive: true, force: true });
+      throw e;
+    }
+    await gitAsync(['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'], r.cache);
+    if (cred.length) {
+      const key = `credential.${r.host.url.replace(/\/+$/, '')}.helper`;
+      await gitAsync(['config', '--add', key, ''], r.cache);
+      await gitAsync(['config', '--add', key, '!gh auth git-credential'], r.cache);
+    }
+    result = 'cloned';
+  } else removeStaleLocks(r.cache);
+  await gitAsync([...cred, 'fetch', '--quiet', '--progress', '--prune', 'origin'], r.cache, o);
+  return result;
 }
 
 /** The ref an item's work is compared with: `origin/<base>` for a cached repository (REPO-3). */

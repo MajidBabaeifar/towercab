@@ -46,10 +46,20 @@ Each remote repository is cloned once into tcb's cache and fetched before every 
   (`--prune`) when its workspace is made. Fetches of one repository run one at a time, in the
   background, so the server stays responsive. A failed clone or fetch blocks the item with git's
   message.
+- A task cancelled while it waits for another task's download of the same repository stops waiting
+  at once; its own fetch is skipped when its turn comes.
+- A fetch that was stopped (cancel, restart, crash) can leave git's lock files in the cache, and
+  every later fetch would fail on them. Before each fetch, in the repository's queue (so no git
+  process of Towercab's is using the cache), Towercab removes the locks a fetch takes
+  (`refs/remotes/**/*.lock`, `packed-refs.lock`, `shallow.lock`, `config.lock`) that are older than
+  the end of its last git process in that cache, or than its own start. A newer lock may belong to
+  someone else's git and is left alone.
 - The item's worktree branches from `origin/<base_branch>`; its branch lives in the cache. Diffs use
   `origin/<base_branch>` as their base.
 - Verified by: `repos: the first item clones and later items fetch`,
-  `repos: the worktree starts from the fetched base`
+  `repos: the worktree starts from the fetched base`,
+  `repos: cancelling a task that waits behind another download of the same repository answers at once`,
+  `repos: a lock file left by a stopped fetch is removed, one that may be in use is kept`
 
 ### REPO-4 · Cleaning up
 

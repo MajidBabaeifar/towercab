@@ -389,8 +389,9 @@ and then asks the person. It never goes to `on_fail` (WF-21).
 - Every call to GitHub or git in a GitHub step gives up after a time limit (2 minutes; 10 for a
   push or a fetch), which counts as a technical problem, and stops at once when the item is
   cancelled, upgraded or Towercab shuts down. So does cloning or fetching the item's repository
-  before work starts (10 minutes); a clone that did not finish is removed, so the next try clones
-  again. A clone or fetch stopped by a shutdown, cancel or upgrade is not a failure: the item is
+  before work starts, but only when git makes no progress for 10 minutes: a large clone that keeps
+  downloading is not cut off (git runs with `--progress`, and each report counts as progress). A
+  clone that did not finish is removed, so the next try clones again. A clone or fetch stopped by a shutdown, cancel or upgrade is not a failure: the item is
   not blocked, and after a restart it gets its repository and goes on by itself (versions 2 and 3).
 - A step's result is only used while its item is still running: one that arrives after the item
   was stopped is dropped and the step runs again. In version 3 a step that said anything but pass
@@ -402,7 +403,8 @@ and then asks the person. It never goes to `on_fail` (WF-21).
   `v3: an upgrade while checks report red does not lose the red`, `v3: a failed clone is tried again before the task is blocked`,
   `v3: a GitHub call that hangs gives up, and a cancelled task is not merged`,
   `v3: a clone that hangs gives up, and cancel stops it at once`, `v2: resume after a block from a step outcome goes on`,
-  `v3: a clone interrupted by a restart goes on after it`, `v2: a clone interrupted by a restart goes on after it`
+  `v3: a clone interrupted by a restart goes on after it`, `v2: a clone interrupted by a restart goes on after it`,
+  `repos: a slow clone that keeps making progress is not cut off`
 
 ### ENG-29 · "Your call": try again, skip or drop
 
