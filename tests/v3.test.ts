@@ -3,7 +3,7 @@
 // and local bare repositories.
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -1508,6 +1508,19 @@ test('v3: tcb validate and doctor read version 3', async () => {
   assert.deepEqual(githubHosts(loadWorkflowFile(h.home).workflow!, h.home), ['github.com']);
   // the plain example names no repository and has no GitHub step: no sign-in needed
   assert.deepEqual(githubHosts(loadWorkflowFile(resolve('examples/plain')).workflow!, resolve('examples/plain')), []);
+});
+
+test('v3: validate --format github puts problems in settings and agent files on their lines', () => {
+  const h = v3Home({
+    'settings.yaml': `${readFileSync(join(FIXTURE, 'settings.yaml'), 'utf8')}\nnotify: me\n`,
+    'agents/reviewer.md': readFileSync(join(FIXTURE, 'agents/reviewer.md'), 'utf8').replace('model: sonnet', 'model: sonnet\npermissions: auto'),
+  });
+  const root = dirname(h.home);
+  const r = spawnSync(process.execPath, [resolve('src/cli/tcb.ts'), '--home', 'flow', 'validate', '--format', 'github'], { cwd: root, encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  const lines = r.stdout.split('\n');
+  assert.ok(lines.some((l) => /^::error file=flow\/settings\.yaml,line=\d+,col=\d+,title=E101::settings\.yaml has 'notify'/.test(l)), r.stdout);
+  assert.ok(lines.some((l) => /^::error file=flow\/agents\/reviewer\.md,line=4,col=\d+,title=E101::The agent 'reviewer' has 'permissions'/.test(l)), r.stdout);
 });
 
 test('v3: the plain example runs with mock agents', async () => {

@@ -398,7 +398,10 @@ and changing any of the three places is a new flow version.
   when a version 3 flow uses it: a GitHub step, a source with a `repo`, one that asks for it, a
   plugin source, or `needs: repo` (CLI-8). A flow without any of these, like `examples/plain`, needs
   none.
-- Verified by: `v3: tcb validate and doctor read version 3`
+- `tcb validate --format github` (CLI-14) places a problem in `settings.yaml` or an agent file on
+  that file's line, like one in `workflow.yaml`.
+- Verified by: `v3: tcb validate and doctor read version 3`,
+  `v3: validate --format github puts problems in settings and agent files on their lines`
 
 ## Out of scope
 
