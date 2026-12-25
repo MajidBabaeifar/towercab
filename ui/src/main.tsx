@@ -6,7 +6,7 @@ import '@fontsource-variable/jetbrains-mono';
 import { render } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { age, api, conn, connect, go, listeners, parseHash, repoName, type Detail, type Msg, type Row, type State } from './api.ts';
-import { Home } from './home.tsx';
+import { Home, Schedules } from './home.tsx';
 import { ITEM_TABS, ItemView } from './item.tsx';
 import { Act, Dot, Kbd, Modal, sectionDot, Stepper, Toasts, toast } from './parts.tsx';
 import './style.css';
@@ -116,6 +116,12 @@ function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
         </label>}
       </div>
       {asks('autonomy') && level && notes[level] && <p class="muted">{level}: {notes[level]}</p>}
+      {state.system.schedules.length > 0 && (
+        <div class="field">
+          <span>Or start a schedule's task now</span>
+          <Schedules list={state.system.schedules} onStart={onClose} />
+        </div>
+      )}
       <div class="modal-f">
         <span class="muted hint">Ctrl+Enter</span>
         <button onClick={onClose}>Cancel</button>

@@ -5,6 +5,14 @@ sources:
     description: A change in a scratch folder, built and reviewed by mock agents.
     ask_for:
       - autonomy
+  # A schedule starts a task on its own: every 30m, 6h, day 09:00, weekday 09:00, monday 09:00,
+  # or a list of these, in this computer's time. Start now on the page (or tcb load) starts one at once.
+  every monday:
+    every: monday 09:00
+    task: Tidy up the scratch folder, {date}
+    acceptance: the folder holds only what the last change needs
+    autonomy: hands_off
+    paused: true    # remove this line to let it run
 
 # The helper you can start on any task, to ask about it or to act for you.
 coordinator: coordinator

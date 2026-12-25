@@ -351,7 +351,7 @@ missed.
   distinct error, and is tried again every minute until it succeeds or the next due time replaces it.
 - `tcb status` lists each schedule source under `schedules`: the schedule, the last due time done,
   the next run (`next_at`, and `next` in local time, `2026-12-28 09:00 mon`) and the last error.
-  `tcb load` refuses a schedule source.
+  `tcb load` refuses a version 2 schedule source; a version 3 one starts its task now (ENG-31).
 - An `every` schedule is sped up by `serve --time-scale` like any duration (ENG-11); weekday
   schedules follow the wall clock.
 - Verified by: `schedule: an interval source creates one item per due time`,
@@ -491,6 +491,28 @@ its place later.
   `v3: skipped checks let exactly that commit merge, after the person approves it`,
   `v3: a pull request already merged at the pushed commit passes`,
   `v3: checks and merge refuse when the newest commit was not pushed`
+
+### ENG-31 · A schedule's task waits for the last one, and starts now when asked
+
+In a version 3 flow a schedule (WF-30) starts no second task while its last one is unfinished, and
+the person can start its task at once.
+
+- A schedule runs as ENG-23 says: one task per due time, and after downtime only the latest missed
+  one. New in version 3: when a due time comes while the newest task of that schedule is active or
+  blocked, no task is made for it. The due time counts as done (it is not made up later), the
+  unfinished task's history says "The schedule <name> came due again (Today 09:00) and started no
+  second task, because this one is not finished" (event `schedule_skipped` with `source` and
+  `due`), and the schedule on the page says `Skipped Today 09:00: WI-<n> was not finished yet` until
+  a later due time starts a task.
+- Start now (the page, or `tcb load <schedule>`, `POST /api/load`) makes the task at once, also
+  when the schedule is paused or its last task is unfinished, since the person asked. It is made
+  as at a due time, with `now` as the date, `source_ref` `now:<ISO time>` and a `scheduled` event
+  with `now: true`; the schedule's own times and its last due time stay as they were.
+- From then on the task is ordinary work: its flow, steps, approvals, level and page are those of
+  any task.
+- Verified by: `schedule: a new due time starts no second task while the last one is unfinished`,
+  `schedule: Start now makes the task at once, and tcb load does the same`,
+  `schedule: a scheduled task goes through its flow like any other`
 
 ## Out of scope
 

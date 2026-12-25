@@ -242,6 +242,10 @@ export class Store {
     );
   }
   /** Any item, open or finished, made from this ticket (ENG-21). */
+  /** ENG-31: the newest item of a source that is not finished yet */
+  openItemOfSource(source: string): Item | undefined {
+    return this.one<Item>('items', "SELECT * FROM items WHERE source = ? AND status IN ('active','blocked') ORDER BY id DESC LIMIT 1", source);
+  }
   itemForRef(source: string, ref: string): Item | undefined {
     return this.one<Item>('items', 'SELECT * FROM items WHERE source = ? AND source_ref = ? ORDER BY id DESC LIMIT 1', source, ref);
   }

@@ -3,6 +3,7 @@
 
 import type { Edge, Workflow } from '../config/types.ts';
 import { FINAL, type Item, type Store, type StepRun } from '../store.ts';
+import { plainWhen } from '../util/schedule.ts';
 import type { Engine } from './engine.ts';
 
 export function stageTitle(wf: Workflow, id: string): string {
@@ -244,7 +245,12 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
     const str = (k: string) => String(d[k] ?? '');
     switch (ev.type) {
       case 'created':
-        add('tcb', `Created${d.source && d.source !== 'manual' ? ` from ${str('source')}` : ''}`);
+        if (wf.sources[str('source')]?.kind === 'schedule') add('tcb', `Started by the schedule ${str('source')}`);
+        else add('tcb', `Created${d.source && d.source !== 'manual' ? ` from ${str('source')}` : ''}`);
+        break;
+      case 'schedule_skipped':
+        // ENG-31: a due time that started nothing while this item was unfinished
+        add('tcb', `The schedule ${str('source')} came due again (${plainWhen(Date.parse(str('due')), ev.ts)}) and started no second task, because this one is not finished`);
         break;
       case 'stage': {
         const title = stageTitle(wf, str('stage'));

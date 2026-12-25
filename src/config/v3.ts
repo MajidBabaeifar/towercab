@@ -1,4 +1,4 @@
-// Reading a version 3 flow (WF-19..WF-23, WF-26..WF-29): workflow.yaml (levels and flows),
+// Reading a version 3 flow (WF-19..WF-23, WF-26..WF-30): workflow.yaml (levels and flows),
 // settings.yaml (sources, coordinator, limits, commands) and agents/<name>.md, turned into the
 // stages, gates and routes the engine already runs. One step is one stage, named after the step.
 
@@ -7,6 +7,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { LineCounter, parseDocument } from 'yaml';
 import { V3_ALLOWED } from '../commands.ts';
 import { isDuration, parseDuration, plainDuration } from '../util/duration.ts';
+import { EVERY_FORMS, type PlainTime, readEvery } from '../util/schedule.ts';
 import { buildDefaults, buildSecurity, Ctx, INTERVIEW_STAGE, interviewStage, isObj, type Obj, type Path } from './load.ts';
 import type { AgentActor, AgentHostDef, Command, Diagnostic, GateCond, GitHubStepDef, LevelDef, RouteDef, SourceDef, StageDef, StepDef, Workflow } from './types.ts';
 
@@ -344,11 +345,18 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
     const src = src0 === null || src0 === undefined ? {} : src0;
     if (!s.name(p, sid, 'The source name')) continue;
     if (!isObj(src)) {
-      s.say(p, 'E103', `The source '${sid}' must have settings like title and description, or plugin.`);
+      s.say(p, 'E103', `The source '${sid}' must have settings like title and description, plugin, or every and task.`);
       continue;
     }
     const who = `The source '${sid}'`;
-    s.keys(p, src, ['title', 'description', 'repo', 'ask_for', 'plugin', 'check_every'], who);
+    const flow = startsFrom.get(sid)?.flow;
+    if (!flow) s.say(p, 'E104', `No flow starts from the source '${sid}'. Add it to starts_from of a flow in workflow.yaml, or remove it.`);
+    if (src.every !== undefined || src.task !== undefined) {
+      const route = routes.find((r) => r.id === flow);
+      sources[sid] = readSchedule(s, p, sid, src, flow, Object.keys(stages[route?.stages[0] ?? '']?.needs ?? {}), levels);
+      continue;
+    }
+    s.keys(p, src, ['title', 'description', 'repo', 'ask_for', 'plugin', 'check_every', 'every'], who);
     const plugin = s.text([...p, 'plugin'], src.plugin, `${who}: plugin`);
     if (plugin) {
       if (isAbsolute(plugin) || relative(home, resolve(home, plugin)).startsWith('..')) s.say([...p, 'plugin'], 'E106', `${who}: the plugin must be a file in the flow's folder.`);
@@ -363,8 +371,6 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
       if (a !== 'repo' && a !== 'autonomy') s.say([...p, 'ask_for', i], 'E103', `${who} asks for '${a}'. New item can ask for repo and autonomy.`);
       else if (a === 'repo' && repo) s.say([...p, 'ask_for', i], 'E103', `${who} has a fixed repo, so it cannot ask for one too. Remove repo from ask_for, or the repo setting.`);
     });
-    const flow = startsFrom.get(sid)?.flow;
-    if (!flow) s.say(p, 'E104', `No flow starts from the source '${sid}'. Add it to starts_from of a flow in workflow.yaml, or remove it.`);
     sources[sid] = {
       id: sid,
       kind: plugin ? 'plugin' : 'manual',
@@ -463,6 +469,51 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
       hosts: {},
       interview,
       commands: { modes: {}, ask: false },
+    },
+  };
+}
+
+/** WF-30: a schedule: when it runs (`every`), the title of the task it starts (`task`), and what else the task is given. */
+function readSchedule(s: Reader, p: Path, sid: string, src: Obj, flow: string | undefined, needs: string[], levels: string[]): SourceDef {
+  const who = `The schedule '${sid}'`;
+  s.keys(p, src, [...new Set(['every', 'task', 'repo', 'autonomy', 'paused', ...needs])], who);
+  const raw = src.every;
+  const list = Array.isArray(raw) ? raw : raw === undefined || raw === null ? [] : [raw];
+  if (!list.length) s.say([...p, 'every'], 'E102', `${who} needs every: when it runs, like ${EVERY_FORMS}.`);
+  const plain: PlainTime[] = [];
+  list.forEach((v, i) => {
+    const at = Array.isArray(raw) ? [...p, 'every', i] : [...p, 'every'];
+    const t = readEvery(v);
+    if (!t) s.say(at, 'E103', `${who} runs every '${String(v)}', which Towercab cannot read. Write it like one of: ${EVERY_FORMS}.`);
+    else if ('every' in t && parseDuration(t.every) < 60_000) s.say(at, 'E111', `${who}: every must be at least 1m.`);
+    else plain.push(t);
+  });
+  const task = s.text([...p, 'task'], src.task, `${who}: task`);
+  if (!task?.trim()) s.say([...p, 'task'], 'E102', `${who} needs task: the title of the task it starts, like "Write this week's post about {date}".`);
+  const repo = s.text([...p, 'repo'], src.repo, `${who}: repo`);
+  const autonomy = s.text([...p, 'autonomy'], src.autonomy, `${who}: autonomy`);
+  if (autonomy !== undefined && !levels.includes(autonomy))
+    s.say([...p, 'autonomy'], 'E104', `${who} starts tasks at the level '${autonomy}', which workflow.yaml does not have. Levels: ${levels.join(', ') || 'none yet'}.`);
+  const fields: Record<string, unknown> = {};
+  for (const k of needs) {
+    if (k === 'repo' || k === 'autonomy' || src[k] === undefined || src[k] === null) continue;
+    const v = s.text([...p, k], src[k], `${who}: ${k}`);
+    if (v !== undefined) fields[k] = v;
+  }
+  return {
+    id: sid,
+    kind: 'schedule',
+    title: sid,
+    choose: [],
+    require_autonomy: false,
+    defaults: { repo },
+    branch: 'tcb/{id}-{slug}',
+    actor_overrides: {},
+    workflow: flow,
+    schedule: {
+      plain,
+      paused: s.flag([...p, 'paused'], src.paused, false, `${who}: paused`),
+      item: { title: task ?? '', repo, labels: [], autonomy, fields },
     },
   };
 }

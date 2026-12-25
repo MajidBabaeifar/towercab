@@ -1,5 +1,7 @@
 // The normalised workflow model the engine runs on (WF-1..WF-13).
 
+import type { PlainTime } from '../util/schedule.ts';
+
 export type Command = string[] | string;
 
 export interface SourceDef {
@@ -32,6 +34,10 @@ export interface ScheduleDef {
   start?: string;
   days?: string[];
   at?: string;
+  /** WF-30: version 3's `every`, as written and read; any one of them is a due time */
+  plain?: PlainTime[];
+  /** WF-30: stopped without being deleted */
+  paused?: boolean;
   item: { title: string; repo?: string; base_branch?: string; labels: string[]; autonomy?: string; fields: Record<string, unknown> };
 }
 
