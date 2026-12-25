@@ -11,6 +11,7 @@ import { noisePatterns } from '../src/adapters.ts';
 import { needsPerson, HARMLESS } from '../src/commands.ts';
 import { atPrompt, sectionOf, waitsForPerson } from '../src/engine/ops.ts';
 import { usageOfFile } from '../src/usage.ts';
+import { Clock } from '../src/util/clock.ts';
 import { loadWorkflowFile } from '../src/config/load.ts';
 import { boot, tmpHome, until, wf } from './helpers.ts';
 
@@ -137,6 +138,47 @@ test('engine: time waiting on the person does not count against the step timeout
     // the limit is 3 s here; the agent waits 6 s on its open question and still passes
     const run = await until(() => b.store.stepRuns(it.id).find((r) => r.step === 'x' && ['passed', 'failed'].includes(r.status)), 30_000, 'the step to end');
     assert.equal(run.status, 'passed', run.error ?? '');
+  } finally {
+    await b.close();
+  }
+});
+
+test('engine: a jump in the clock after the computer slept does not count against the step timeout', async () => {
+  const home = tmpHome(wf(`actors:\n  agent: { adapter: mock }\n  worker: { adapter: mock, mock: mocks/work.yaml }\nstages:\n  - { id: a, steps: [{ id: x, actor: worker, prompt: prompts/p.md, timeout: PT1H, output: { report: schemas/report.json } }] }\n`), {
+    'mocks/work.yaml': '- work: 3000\n- {}\n',
+  });
+  // real time, plus whatever the computer slept through
+  const clock = new Clock(1);
+  let slept = 0;
+  clock.now = () => Date.now() + slept;
+  const b = await boot(home, { clock });
+  try {
+    const it = b.e.create({ title: 'a nap mid-work' });
+    await until(() => b.store.stepRuns(it.id).find((r) => r.step === 'x' && r.status === 'running'), 10_000, 'the step to run');
+    await new Promise((ok) => setTimeout(ok, 1200));
+    // two hours of sleep while the agent works: past the limit on the wall clock, not in agent time
+    slept = 2 * 3_600_000;
+    const run = await until(() => b.store.stepRuns(it.id).find((r) => r.step === 'x' && ['passed', 'failed'].includes(r.status)), 20_000, 'the step to end');
+    assert.equal(run.status, 'passed', run.error ?? '');
+  } finally {
+    await b.close();
+  }
+});
+
+test('talk: an agent that hangs in the middle of its work still times out', async () => {
+  const home = tmpHome(wf(`actors:\n  agent: { adapter: mock }\n  talker: { adapter: mock, mock: mocks/hang.yaml }\nstages:\n  - { id: a, steps: [{ id: x, actor: talker, prompt: prompts/p.md, timeout: PT8S, session: { context: fresh, talk: required }, output: { report: schemas/report.json } }] }\n`), {
+    'mocks/hang.yaml': '- work: 100000000\n',
+  });
+  const b = await boot(home, { scale: 1 });
+  try {
+    const it = b.e.create({ title: 'stuck agent' });
+    const s = await until(() => b.store.sessions(it.id).find((x) => x.role === 'step' && b.e.sessions.get(x.id)), 8000, 'the talker');
+    // its terminal is still, but it shows that the agent is in the middle of its turn
+    await new Promise((ok) => setTimeout(ok, 5500));
+    assert.equal(b.e.waitsOnPerson(it.id, s.id), false);
+    const run = await until(() => b.store.stepRuns(it.id).find((r) => r.step === 'x' && ['passed', 'failed'].includes(r.status)), 20_000, 'the step to end');
+    assert.equal(run.status, 'failed');
+    assert.match(run.error ?? '', /timed out after PT8S/);
   } finally {
     await b.close();
   }

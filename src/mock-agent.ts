@@ -24,6 +24,7 @@ const scale = Number(process.env.TCB_TIME_SCALE ?? '1');
 
 type Action =
   | { say: string }
+  | { work: number }
   | { sleep: number }
   | { submit?: Record<string, unknown>; outcome?: string }
   | { ask: string }
@@ -105,6 +106,12 @@ async function step() {
   script ??= [{ say: 'working' }, { sleep: 300 }, {}];
   for (const a of script) {
     if ('say' in a) console.log(`[mock agent] ${a.say}\r`);
+    else if ('work' in a) {
+      // like Claude Code's spinner line, gone once the work is done
+      process.stdout.write('[mock agent] working (esc to interrupt)');
+      await sleep(a.work / scale);
+      process.stdout.write('\r\x1b[2K');
+    }
     else if ('sleep' in a) await sleep(a.sleep / scale);
     else if ('ask' in a) console.log(`[mock agent] asked: ${JSON.stringify(await tool('tcb_ask', { question: a.ask }))}\r`);
     else if ('exit' in a) process.exit(a.exit);

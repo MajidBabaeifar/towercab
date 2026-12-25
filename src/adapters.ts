@@ -16,6 +16,14 @@ export const CLAUDE_PROMPT_PATTERNS = ['Do you trust the files in this folder', 
  * with Escape, since typed text would otherwise land in the dialog and be lost. */
 export const CLAUDE_NOISE_PATTERNS = ['Teach auto mode about your environment', 'How is Claude doing this session', 'Enable auto-updates'];
 
+/** ENG-19: terminal text a Claude Code session shows while it works on its turn (under its spinner).
+ * The mock agent shows the same while it works. */
+export const CLAUDE_BUSY_PATTERNS = ['esc to interrupt'];
+
+export function busyPatterns(adapter: string | null): string[] {
+  return adapter === 'claude' || adapter === 'mock' ? CLAUDE_BUSY_PATTERNS : [];
+}
+
 export function noisePatterns(adapter: string | null): string[] {
   return adapter === 'claude' ? CLAUDE_NOISE_PATTERNS : [];
 }
