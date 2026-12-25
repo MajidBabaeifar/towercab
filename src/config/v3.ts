@@ -23,12 +23,14 @@ export const CACHES: Record<string, Record<string, string>> = {
   go: { GOCACHE: 'go-build', GOMODCACHE: 'go-mod' },
   zig: { ZIG_GLOBAL_CACHE_DIR: 'zig' },
 };
+/** MET-43: numbers a step may report about its own work, shown under the step in the stats */
+const NUMBERS = { type: 'object', additionalProperties: { type: 'number' }, description: 'optional: numbers about your work, by name, for example {"findings": 3}' };
 /** WF-21: the outputs Towercab asks of agents; no schema files are needed in the flow folder */
 export const BUILTIN_SCHEMAS: Record<string, Record<string, unknown>> = {
   '@report': {
     type: 'object',
     required: ['summary'],
-    properties: { summary: { type: 'string', minLength: 1, description: 'what you did, in a few sentences' } },
+    properties: { summary: { type: 'string', minLength: 1, description: 'what you did, in a few sentences' }, numbers: NUMBERS },
   },
   '@pr': {
     type: 'object',
@@ -37,6 +39,7 @@ export const BUILTIN_SCHEMAS: Record<string, Record<string, unknown>> = {
       summary: { type: 'string', minLength: 1, description: 'what you did, in a few sentences' },
       title: { type: 'string', minLength: 1, description: 'the pull request title, in Conventional Commits' },
       body: { type: 'string', minLength: 1, description: 'the pull request body: what changed and why' },
+      numbers: NUMBERS,
     },
   },
   '@verdict': {

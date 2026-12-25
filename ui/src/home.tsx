@@ -97,6 +97,9 @@ export function Home({ state, now, reload, seenAt }: { state: State; now: number
       <header class="page-h">
         <h1>Today</h1>
         <p class="lede">{bits.join(' · ')}.</p>
+        <p class="today-links">
+          <a href="#/stats">How it's going</a> <span class="muted">· how each step of your flow is doing over time</span>
+        </p>
       </header>
 
       {away.length > 0 && (
