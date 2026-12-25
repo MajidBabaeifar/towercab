@@ -38,11 +38,18 @@ The rail lists every item under who has to act, and each row says where the item
 
 ### UI-3 · Creating an item
 
-New item opens a small form: what you want, and optionally the repository and autonomy level.
+New item opens a small form: what you want, how to start, and optionally the repository and
+autonomy level.
 
 - Opened by the button, the `N` key or the palette. Fields: the request (one line is enough),
-  the manual source when the flow has more than one, a repository from the flow's `repos`, and
-  an autonomy level with its description. Ctrl+Enter creates it and opens the item.
+  how to start when the flow has more than one manual source (each with its own `title` and
+  `description`, WF-5), a repository (typed, with the flow's `repos` as suggestions; any
+  `github:<owner>/<name>` or a bare name, WF-27), and an autonomy level with its description (the
+  empty choice says which level is the default, or that none is and the item is asked before every
+  step, WF-20). A source's `choose` (`ask_for` in version 3) says which of the last two are asked;
+  with `choose: []` the agent asks for everything. The item's level pill says "no level" for an
+  item without one. Ctrl+Enter creates it and opens the item, or its agent's terminal
+  when nothing was asked.
 - `tcb create --line "[<level>] [<KEY>] <title>"` still creates one from a single line.
 - Verified by: `cli: create line parses level, key and title`
 
@@ -70,6 +77,8 @@ The Agents view lists the item's agents; choosing one shows its real terminal.
 - The list shows the latest session of each agent, running ones first, with its state dot, role
   and how long it has run or when it ended, and `sandboxed` when it runs in the sandbox (SAF-7). It opens on the agent that waits for you, else a
   running one.
+- When the chosen agent has asked a question through tcb, its card (UI-11) is shown in full above
+  the terminal, where the question itself is only a folded line.
 - The terminal fills the rest. A line above it names the agent, what it may do, and whether you
   can type. An asleep or crashed session has a Wake or Restart button there; tcb never prints its
   own text into the terminal. Typing wakes a hibernated agent.
@@ -205,6 +214,7 @@ Every decision and question can be answered on its card, without opening a termi
 
 You can write to any running agent of an item, and what you tell it is part of the item's history.
 
+- The question open in the card (UI-11) is not repeated in the conversation until it is answered.
 - The Overview's conversation lists, oldest first, what agents asked, what was answered, the
   notes you wrote with decisions, and what a coordinator passed on. Under it, a field sends a
   message to a running agent (`POST /api/sessions/<id>/tell`); with several running, you pick one.

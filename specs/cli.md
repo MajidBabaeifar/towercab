@@ -113,8 +113,10 @@ about anything that is missing; it never installs, signs in or changes anything.
   - `git`: `git --version` runs.
   - `claude`: `claude --version` runs; the version is printed.
   - `gh`: `gh auth status --hostname <h>` succeeds for every GitHub host of a repository the flow
-    names (in `repos`, `defaults.repo` or a source's `defaults.repo`). When the flow names none, it
-    checks `github.com` and reports a problem as `warn`, which does not fail the doctor.
+    names (in `repos`, `defaults.repo` or a source's `defaults.repo`). A version 3 flow needs
+    `github.com` when it has a GitHub step, a source with a `repo`, one that asks for it, a plugin
+    source, or a flow whose `needs` has `repo` (WF-29). When the flow names none, it checks
+    `github.com` and reports a problem as `warn`, which does not fail the doctor.
   - `tcb`: an executable `tcb` is on PATH; otherwise it says to run `npm link` in the tcb checkout.
   - `flow`: the home's workflow file (`workflow.yaml` or `--workflow`) is valid; otherwise it prints
     the first error and points to `tcb validate`.

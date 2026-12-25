@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import WebSocket from 'ws';
 import { noisePatterns } from '../src/adapters.ts';
 import { needsPerson, HARMLESS } from '../src/commands.ts';
-import { waitsForPerson } from '../src/engine/ops.ts';
+import { sectionOf, waitsForPerson } from '../src/engine/ops.ts';
 import { usageOfFile } from '../src/usage.ts';
 import { loadWorkflowFile } from '../src/config/load.ts';
 import { boot, tmpHome, until, wf } from './helpers.ts';
@@ -412,6 +412,33 @@ test('engine: the interview is a form the person fills in', async () => {
     }, 10_000, 'build after the form');
     assert.equal(ready.fields.acceptance, 'orders export as CSV');
     assert.equal(ready.commands.mode, 'workspace');
+  } finally {
+    await b.close();
+  }
+});
+
+test('talk: a step that must talk with you holds the conversation in its terminal', async () => {
+  const yaml = (talk: string) => wf(`actors:\n  agent: { adapter: mock }\n  writer: { adapter: mock, mock: mocks/w.yaml }\nstages:\n  - id: shape\n    steps: [{ id: shape, actor: writer, prompt: prompts/p.md, session: { context: fresh${talk} } }]\n`, {});
+  const b = await boot(tmpHome(yaml(', talk: required'), { 'mocks/w.yaml': 'shape:\n  - say: which repository?\n  - sleep: 100000000\n' }));
+  try {
+    const it = b.e.create({ title: 'an idea' });
+    const s = await until(() => b.store.sessions(it.id).find((x) => x.role === 'step' && b.e.sessions.get(x.id)), 8000, 'the writer');
+    const why = () => sectionOf(b.e, b.e.mustItem(it.id));
+    await until(() => why().reason === 'talk to shape: it wants to go through this with you', 4000, 'first talk');
+    b.hub.personInput(s.id, 'the first one\r');
+    // once it has stopped writing it is your turn again, and its time limit stands still
+    await until(() => why().reason === 'talk to shape: it waits for your reply in its terminal', 12_000, 'your turn again');
+    assert.equal(why().section, 'your_move');
+    assert.equal(b.e.waitsOnPerson(it.id, s.id), true);
+    const at = b.hub.describe(b.e.mustItem(it.id)).attention;
+    assert.equal(at?.kind, 'talk');
+    assert.equal(at?.session, s.id);
+    const item = b.e.mustItem(it.id);
+    const stage = b.e.flow(item.version_id).stages.shape;
+    const prompt = (step: object) => (b.e as unknown as { agentPrompt(i: unknown, s: unknown, p: unknown): string }).agentPrompt(item, stage, step);
+    assert.match(prompt(stage.steps[0]), /talks with you in this terminal/);
+    assert.doesNotMatch(prompt(stage.steps[0]), /does not watch this terminal/);
+    assert.match(prompt({ ...stage.steps[0], session: { context: 'fresh' } }), /does not watch this terminal/);
   } finally {
     await b.close();
   }

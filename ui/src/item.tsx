@@ -124,8 +124,8 @@ function Header({ d, state, reload, now }: { d: Detail; state: State | null; rel
           {final ? `ended ${ago(d.section_since, now)}` : `${d.stage_title}${d.visit > 1 ? `, visit ${d.visit}${d.max_visits !== 'unbounded' ? ` of ${d.max_visits}` : ''}` : ''}${d.attention ? '' : ` · ${d.reason}`}`}
         </span>
         {d.repo && <span class="pill">{repoName(d.repo)}</span>}
-        <span class="pill" title={note ? `Autonomy ${d.autonomy}: ${note}` : 'Autonomy level'}>
-          {d.autonomy}
+        <span class="pill" title={note ? `Level ${d.autonomy}: ${note}` : d.autonomy ? 'Level' : 'No level: asks you before every step'}>
+          {d.autonomy || 'no level'}
         </span>
         {d.commands.mode && <span class="pill" title={d.commands.modes[d.commands.mode]}>commands: {d.commands.mode}</span>}
         {d.links.map((l) => (
@@ -319,7 +319,8 @@ function Overview({ d, now, since, reload }: { d: Detail; now: number; since: nu
         </section>
       )}
 
-      <Talk d={d} msgs={d.messages} now={now} />
+      {/* the open question is in the card above; it joins the conversation once it is answered */}
+      <Talk d={d} msgs={d.messages.filter((m) => !(m.kind === 'question' && m.open && d.attention?.kind === 'question' && m.text === d.attention.why))} now={now} />
 
       <section class="block">
         <h2>Results</h2>
@@ -483,7 +484,17 @@ function Agents({ d, session, now, reload }: { d: Detail; session?: string; now:
           </div>
         )}
       </aside>
-      {chosen ? <Term key={chosen.id} session={chosen.id} view={chosen} /> : <div class="page"><Empty title="No agent has started yet">Terminals appear here as soon as a step starts.</Empty></div>}
+      {chosen ? (
+        <div class="agent-main">
+          {/* a question asked through tcb shows only as a folded line in the terminal: say it in full here */}
+          {d.attention?.kind === 'question' && d.attention.session === chosen.id && (
+            <div class="agent-ask">
+              <NeedsCard d={d} now={now} onDone={reload} />
+            </div>
+          )}
+          <Term key={chosen.id} session={chosen.id} view={chosen} />
+        </div>
+      ) : <div class="page"><Empty title="No agent has started yet">Terminals appear here as soon as a step starts.</Empty></div>}
     </div>
   );
 }

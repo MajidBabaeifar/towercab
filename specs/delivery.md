@@ -56,3 +56,9 @@ The example's scripts only write local records and replay fixtures in mock mode.
 ## Out of scope
 
 - Real GitLab/Jira; in real mode, settle polls with `tcb op <item> force <outcome>`.
+
+## Decisions
+
+- The example stays on version 2. It picks its route by level, skips G3 with a condition on a
+  clean first pass, has the owner as a step and waits on a merge with person outcomes; version 3
+  has none of these (WF-23). `examples/plain` is the version 3 example.

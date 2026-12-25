@@ -1,7 +1,7 @@
 // Repositories (REPO-1..REPO-4): naming a repository, git hosts, and tcb's clone cache.
 
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { HostDef, RepoDef } from './config/types.ts';
 
@@ -49,10 +49,19 @@ export function credentialArgs(url: string): string[] {
   return url.startsWith('https://') ? ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential'] : [];
 }
 
-function gitAsync(args: string[], cwd?: string): Promise<string> {
+/** How long a clone or fetch may take before it counts as the host not answering (ENG-28). */
+export const SYNC_TIMEOUT_MS = 600_000;
+
+function gitAsync(args: string[], cwd?: string, o: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<string> {
+  o.signal?.throwIfAborted();
   return new Promise((ok, fail) => {
-    execFile('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
-      if (err) fail(new Error(String(stderr || err.message).trim().split('\n').slice(-3).join(' ')));
+    execFile('git', args, { cwd, encoding: 'utf8', signal: o.signal, timeout: o.timeoutMs ?? SYNC_TIMEOUT_MS, killSignal: 'SIGKILL', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
+      if (o.signal?.aborted) fail(o.signal.reason);
+      else if (err && (err as { killed?: boolean }).killed) {
+        const secs = Math.max(1, Math.round((o.timeoutMs ?? SYNC_TIMEOUT_MS) / 1000));
+        fail(new Error(`the git host did not answer within ${secs} second${secs === 1 ? '' : 's'}`));
+      }
+      else if (err) fail(new Error(String(stderr || err.message).trim().split('\n').slice(-3).join(' ')));
       else ok(stdout.trim());
     });
   });
@@ -71,14 +80,21 @@ function serial<T>(key: string, task: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** REPO-3: clone the repository into the cache the first time, then fetch it. */
-export function syncRepo(r: Extract<ResolvedRepo, { kind: 'remote' }>): Promise<'cloned' | 'fetched'> {
+/** REPO-3: clone the repository into the cache the first time, then fetch it. Each call gives up after
+ * `timeoutMs` and stops when `signal` is aborted (ENG-28); a clone that did not finish is removed, so
+ * the next try clones again. */
+export function syncRepo(r: Extract<ResolvedRepo, { kind: 'remote' }>, o: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<'cloned' | 'fetched'> {
   return serial(r.cache, async () => {
     const cred = credentialArgs(r.url);
     let result: 'cloned' | 'fetched' = 'fetched';
     if (!existsSync(join(r.cache, 'HEAD'))) {
       mkdirSync(dirname(r.cache), { recursive: true });
-      await gitAsync([...cred, 'clone', '--quiet', '--bare', r.url, r.cache]);
+      try {
+        await gitAsync([...cred, 'clone', '--quiet', '--bare', r.url, r.cache], undefined, o);
+      } catch (e) {
+        rmSync(r.cache, { recursive: true, force: true });
+        throw e;
+      }
       await gitAsync(['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'], r.cache);
       if (cred.length) {
         const key = `credential.${r.host.url.replace(/\/+$/, '')}.helper`;
@@ -87,7 +103,7 @@ export function syncRepo(r: Extract<ResolvedRepo, { kind: 'remote' }>): Promise<
       }
       result = 'cloned';
     }
-    await gitAsync([...cred, 'fetch', '--quiet', '--prune', 'origin'], r.cache);
+    await gitAsync([...cred, 'fetch', '--quiet', '--prune', 'origin'], r.cache, o);
     return result;
   });
 }

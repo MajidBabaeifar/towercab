@@ -58,11 +58,14 @@ function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
   const [repo, setRepo] = useState('');
   const [level, setLevel] = useState('');
   const notes = state.workflow?.level_notes ?? {};
+  const chosen = manual.find((s) => s.id === source);
+  const asks = (k: string) => !chosen || chosen.choose.includes(k);
   const create = async () => {
-    const d = await api<Detail>('POST', '/api/items', { title: title.trim(), source: source || undefined, repo: repo || undefined, autonomy: level || undefined });
+    const d = await api<Detail>('POST', '/api/items', { title: title.trim(), source: source || undefined, repo: (asks('repo') && repo.trim()) || undefined, autonomy: (asks('autonomy') && level) || undefined });
     onClose();
     toast(`Created ${d.id}`);
-    go(`/${d.id}`);
+    // an item that asks for nothing here is talked through with its agent: open the terminal
+    go(chosen && !chosen.choose.length ? `/${d.id}/agents` : `/${d.id}`);
   };
   return (
     <Modal title="New item" onClose={onClose}>
@@ -78,37 +81,41 @@ function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
           }}
         />
       </label>
+      {manual.length > 1 && (
+        <div class="choices" role="radiogroup" aria-label="How to start">
+          {manual.map((s) => (
+            <label class={`choice ${source === s.id ? 'sel' : ''}`}>
+              <input type="radio" name="new-source" checked={source === s.id} onChange={() => setSource(s.id)} />
+              <span>
+                <b>{s.title}</b>
+                {s.description && <span class="muted"> · {s.description}</span>}
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
       <div class="field-row">
-        {manual.length > 1 && (
-          <label class="field">
-            <span>Start as</span>
-            <select value={source} onChange={(e) => setSource((e.target as HTMLSelectElement).value)}>
-              {manual.map((s) => (
-                <option value={s.id}>{s.id}</option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label class="field">
+        {asks('repo') && <label class="field">
           <span>Repository</span>
-          <select value={repo} onChange={(e) => setRepo((e.target as HTMLSelectElement).value)}>
-            <option value="">Decide later</option>
+          {/* WF-27: any repository by name; the flow's own names are suggestions */}
+          <input list="new-repos" value={repo} placeholder="Decide later, or github:owner/name" onInput={(e) => setRepo((e.target as HTMLInputElement).value)} />
+          <datalist id="new-repos">
             {state.system.repos.map((r) => (
-              <option value={r}>{r}</option>
+              <option value={r} />
             ))}
-          </select>
-        </label>
-        <label class="field">
+          </datalist>
+        </label>}
+        {asks('autonomy') && <label class="field">
           <span>Autonomy</span>
           <select value={level} onChange={(e) => setLevel((e.target as HTMLSelectElement).value)}>
-            <option value="">Default</option>
+            <option value="">{state.workflow?.default_level ? `Default (${state.workflow.default_level})` : 'None: asks you before every step'}</option>
             {(state.workflow?.levels ?? []).map((l) => (
               <option value={l}>{l}</option>
             ))}
           </select>
-        </label>
+        </label>}
       </div>
-      {level && notes[level] && <p class="muted">{level}: {notes[level]}</p>}
+      {asks('autonomy') && level && notes[level] && <p class="muted">{level}: {notes[level]}</p>}
       <div class="modal-f">
         <span class="muted hint">Ctrl+Enter</span>
         <button onClick={onClose}>Cancel</button>

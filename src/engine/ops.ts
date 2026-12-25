@@ -1,6 +1,8 @@
 // Operator actions (ENG-15) and sections (ENG-14).
 
 import { INTERVIEW_STAGE } from '../config/load.ts';
+import type { Workflow } from '../config/types.ts';
+import { joinAnd } from '../config/v3.ts';
 import { FINAL, type Item } from '../store.ts';
 import { coordinatorId, type Engine } from './engine.ts';
 import { entryContext } from './explain.ts';
@@ -26,8 +28,20 @@ export const OP_ACTIONS = [
   'reopen',
   'command_mode',
   'allow_command',
+  'set_repo',
 ] as const;
 export type OpAction = (typeof OP_ACTIONS)[number];
+
+/** ENG-29: the steps of the item's flow before which `level` would no longer ask, compared with the
+ * item's level now. An item without a level is asked before every step; one whose level the flow
+ * does not have may take any. Empty: `level` asks at least as much. */
+export function stepsNoLongerAsked(wf: Workflow, item: Item, level: string): string[] {
+  const route = wf.workflows.find((w) => w.id === item.route)?.stages ?? [];
+  const known = wf.autonomy.defs[item.autonomy];
+  const asked = item.autonomy === '' ? route : known ? (known.ask_before ?? []) : [];
+  const next = new Set(wf.autonomy.defs[level]?.ask_before ?? []);
+  return asked.filter((s) => !next.has(s) && route.includes(s));
+}
 
 export interface OpRequest {
   action: OpAction;
@@ -117,6 +131,20 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
       const lv = args[0];
       const levels = wf.autonomy.levels;
       if (!levels.includes(lv)) throw new OpError(400, `unknown level '${lv}' (${levels.join(', ')})`);
+      if (wf.version === 3) {
+        // ENG-29: once work has started, only to a level that asks at least as much; an item without a
+        // level is asked before every step of its flow, and one with an unknown level may take any
+        // Towercab's own stages (the interview, "Your call") are not work on the task
+        const started = e.store.stepRuns(id).some((r) => r.status !== 'skipped' && !r.stage.startsWith('@'));
+        const lost = stepsNoLongerAsked(wf, item, lv);
+        if (started && lost.length)
+          throw new OpError(409, `Work on WI-${id} has started, so its level can only change to one that asks you at least as much. '${lv}' does not ask before ${joinAnd(lost)}.`);
+        e.store.patchItem(id, { autonomy: lv }, now());
+        log({ from: item.autonomy, to: lv });
+        // a task waiting for its level to be picked takes this one
+        for (const d of e.store.openDecisions(id)) if (d.kind === 'person' && d.ref.startsWith('level:') && d.choices.includes(lv)) e.decide(d.id, lv, 'level changed');
+        break;
+      }
       if (levels.indexOf(lv) > levels.indexOf(item.autonomy) && e.global().autonomy.raise_after_start === 'refuse')
         throw new OpError(409, 'raising autonomy after start is refused by autonomy.raise_after_start');
       e.store.patchItem(id, { autonomy: lv }, now());
@@ -208,6 +236,15 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
       need(1, '<outcome>');
       const outcome = args[0];
       const open = e.store.openDecisions(id).find((d) => ['approval', 'person', 'wait', 'held', 'complete'].includes(d.kind));
+      // WF-20: a version 3 approval comes before its step: pass approves it, fail sends the work back,
+      // and nothing else skips the step
+      if (open?.kind === 'approval' && wf.version === 3) {
+        const choice = ['pass', 'approve'].includes(outcome) ? 'approve' : ['fail', 'send_back'].includes(outcome) ? 'send_back' : null;
+        if (!choice) throw new OpError(400, `WI-${id} waits for approval before "${open.ref}": force pass approves it and force fail sends the work back. To skip the step, use goto.`);
+        e.decide(open.id, choice, choice === 'send_back' ? req.reason : `forced: ${req.reason}`);
+        log({ forced: outcome });
+        break;
+      }
       if (open) {
         const choice = open.choices.includes(outcome) ? outcome : undefined;
         if (open.kind === 'approval' && !choice) {
@@ -226,6 +263,23 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
         e.store.patchItem(id, { status: 'active', blocked_reason: null }, now());
         e.transition(e.mustItem(id), outcome);
         log({ forced: outcome });
+      });
+      break;
+    }
+    case 'set_repo': {
+      // WF-27: the repository of a task that has not started work in one yet
+      need(1, '<repository>');
+      const repo = args[0].trim();
+      if (item.workspace) throw new OpError(409, `WI-${id} already works in its repository, so it cannot change now; cancel it and create a new task instead`);
+      await e.restartItem(id, () => {
+        e.store.patchItem(id, { repo, base_branch: wf.version === 3 ? '' : item.base_branch, ...(item.status === 'blocked' ? { status: 'active' as const, blocked_reason: null } : {}) }, now());
+        log({ repo });
+        // a task stopped at the form goes on: to the form again only if something else is missing
+        const it = e.mustItem(id);
+        if (it.stage === INTERVIEW_STAGE) {
+          e.store.resetVisits(id, [INTERVIEW_STAGE]);
+          e.enterStage(it, Object.keys(e.interviewMissing(it)).length ? INTERVIEW_STAGE : e.line(it)[0], 'repository set');
+        }
       });
       break;
     }
@@ -292,6 +346,9 @@ export async function upgradeAll(e: Engine, reason: string, by = 'owner'): Promi
   return rows;
 }
 
+/** ENG-24: how long a talking agent's terminal is still before it counts as your turn (real time). */
+export const TALK_QUIET_MS = 5000;
+
 export type Section = 'your_move' | 'agent_working' | 'waiting' | 'done';
 export const SECTION_TITLES: Record<Section, string> = {
   your_move: 'Needs you',
@@ -326,9 +383,11 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false): { sec
     // ENG-18: the coordinator leads the interview in its own terminal
     if (r.stage === INTERVIEW_STAGE && (s?.role === 'coordinator' || r.session_id === coordinatorId(item.id)))
       return { section: 'your_move', reason: s && e.sessions.get(s.id) ? 'the coordinator interviews you before work starts' : 'a few details are needed before work starts' };
-    if (step?.session?.talk === 'required' && !s?.last_input_at && r.status === 'running') return { section: 'your_move', reason: `talk to ${r.step}: it wants to go through this with you` };
     const patterns = (s?.flags.prompt_patterns as string[] | undefined) ?? [];
     if (live && waitsForPerson(live.tail, patterns)) return { section: 'your_move', reason: withAsk(`${r.step} waits for a permission`, live.screen()) };
+    // ENG-24: before your first word, and again each time the agent has stopped writing
+    if (step?.session?.talk === 'required' && r.status === 'running' && (!s?.last_input_at || (live && Date.now() - live.lastOutputAt > TALK_QUIET_MS)))
+      return { section: 'your_move', reason: `talk to ${r.step}: ${s?.last_input_at ? 'it waits for your reply in its terminal' : 'it wants to go through this with you'}` };
     const idle = e.clock.ms(step?.idle_timeout ?? e.global().defaults.idle_timeout);
     if (live && r.status === 'running' && step?.kind === 'agent' && e.now() - live.lastOutputAt > idle) return { section: 'your_move', reason: `${r.step} seems idle` };
   }

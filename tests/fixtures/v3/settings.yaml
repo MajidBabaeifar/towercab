@@ -1,0 +1,30 @@
+# Where tasks come from. The names are used in `starts_from` in workflow.yaml.
+sources:
+  brainstorm:
+    title: Brainstorm
+    description: Shape the idea with an agent in its terminal. It ends as an intent in the intents repository.
+    repo: intents
+    ask_for: []    # the agent finds out the rest with me
+  build now:
+    title: Build now
+    description: Skip the intent. An agent starts building in the repository you pick.
+    ask_for:
+      - repo
+      - autonomy
+  intents:
+    plugin: sources/intents.mjs
+    check_every: 5m
+
+# The helper I can start on any task, to ask about it or to act for me.
+coordinator: coordinator
+
+# This laptop has 14 GB of memory. More tasks wait for a free place.
+limits:
+  running_agents: 6
+  coordinators: 8
+
+# Commands agents may run without asking me, on top of what Towercab always allows: reading, git history,
+# local git work and a project's own tests, checks and builds.
+allowed_commands:
+  - ./run test
+  - specfork lint

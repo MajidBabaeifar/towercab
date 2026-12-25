@@ -12,9 +12,9 @@ import { FINAL, type Decision, type Item, type SessionRow } from '../store.ts';
 import { usageOf, type Usage } from '../usage.ts';
 import { coordinatorId, lastLines, type Engine } from './engine.ts';
 import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, runMeaning, stageTitle, summaryOf } from './explain.ts';
-import { OpError, runOp, sectionOf, waitsForPerson, type OpAction, type Section } from './ops.ts';
+import { OpError, runOp, sectionOf, stepsNoLongerAsked, waitsForPerson, type OpAction, type Section } from './ops.ts';
 
-const IMPORTANT = ['blocked', 'gate_opened', 'child_question', 'talk_required', 'done'];
+const IMPORTANT = ['blocked', 'gate_opened', 'child_question', 'talk_required', 'done', 'asks_you'];
 const OWN_INITIATIVE: OpAction[] = ['note', 'name', 'escalate', 'ask', 'ask_clear', 'rerun', 'set_autonomy'];
 const MAX_HELPERS = 2;
 const IDLE_MS = 1500;
@@ -47,7 +47,7 @@ export const TOOL_DOCS: Record<string, { description: string; properties: Record
   tcb_item: { description: 'Read an item: route, stage, steps, open decisions, sessions, trail.', properties: { item: { type: 'string' } } },
   tcb_op: {
     description:
-      "Run an operator action on an item (resume, goto, rerun, start, force, set_autonomy, reroute, cancel, stop, note, ask, ask_clear, name, escalate, standing_order, standing_order_clear). When the owner asks you to remember an answer for every item, use standing_order with opts { for: 'all' }. Beyond read/note/rename/escalate/rerun-failed/lower-autonomy you must pass owner_quote: the owner's recent words asking for it; otherwise it becomes a proposal.",
+      "Run an operator action on an item (resume, goto, rerun, start, force, set_autonomy, set_repo, reroute, cancel, stop, note, ask, ask_clear, name, escalate, standing_order, standing_order_clear). When the owner asks you to remember an answer for every item, use standing_order with opts { for: 'all' }. Beyond read/note/rename/escalate/rerun-failed and a level that asks the owner at least as much, you must pass owner_quote: the owner's recent words asking for it; otherwise it becomes a proposal.",
     properties: { item: { type: 'string' }, action: { type: 'string' }, args: { type: 'array', items: { type: 'string' } }, opts: { type: 'object' }, reason: { type: 'string' }, owner_quote: { type: 'string' } },
     required: ['action', 'reason'],
   },
@@ -113,7 +113,7 @@ export class Hub {
     const g = this.e.global();
     const actor = g.actors[host.actor] as AgentActor;
     const adapter = this.e.adapterFor(item, host.actor, actor.adapter);
-    const base = host.prompt && existsSync(resolve(this.e.home, host.prompt)) ? readFileSync(resolve(this.e.home, host.prompt), 'utf8') : '';
+    const base = host.prompt_text ?? (host.prompt && existsSync(resolve(this.e.home, host.prompt)) ? readFileSync(resolve(this.e.home, host.prompt), 'utf8') : '');
     const intro =
       role === 'helper'
         ? `You are a read-only helper for ${item?.name}. Answer and report; do not edit files.`
@@ -140,8 +140,8 @@ export class Hub {
         home: this.e.home,
         env: this.e.baseEnv(item, sid, true, { push, secrets: actor.secrets && role !== 'helper', keep: actor.keep_env }),
         disallowed: g.security.agent_disallowed_commands,
-        allowed: g.security.agent_allowed_commands,
-        allowRules: this.e.allowRules(item, permissions === 'read_only' || permissions === 'review'),
+        allowed: [...g.security.agent_allowed_commands, ...(actor.allowed_commands ?? [])],
+        allowRules: this.e.allowRules(item, permissions === 'read_only' || permissions === 'review', host.actor),
         mockFile: actor.mock,
         role,
       }),
@@ -517,6 +517,10 @@ export class Hub {
         open,
         sessions,
         interview: item.stage === INTERVIEW_STAGE && item.status === 'active' ? this.interviewFields(item) : [],
+        interview_note:
+          typeof item.carried.repo_not_found === 'string'
+            ? `No repository your GitHub sign-in reaches is called '${item.carried.repo_not_found}'. Give its full name, like github:<owner>/<name>, or the name as it is on GitHub.`
+            : null,
         running: runs
           .filter((r) => r.status === 'running' && r.entry === item.entry)
           .map((r) => ({ step: r.step, session: r.session_id, talk: wf.stages[r.stage]?.steps.find((x) => x.id === r.step)?.session?.talk === 'required' })),
@@ -840,7 +844,7 @@ export class Hub {
     if (!item) return { allow: true };
     const perms = row.flags.permissions;
     const readOnly = row.role === 'helper' || perms === 'read_only' || perms === 'review';
-    const part = needsPerson(command, this.e.commandPolicy(item, readOnly));
+    const part = needsPerson(command, this.e.commandPolicy(item, readOnly, row.actor));
     if (!part) return { allow: true, decision: 'allow' };
     // in Claude's auto mode (AGT-2), auto mode's own check decides the rest
     if (perms === 'auto' || perms === 'review') return { allow: true };
@@ -900,7 +904,11 @@ export class Hub {
       if (!OWN_INITIATIVE.includes(action)) return false;
       if (action === 'rerun') return this.e.store.lastStepRun(item.id, opArgs[0] ?? '', item.stage)?.status === 'failed';
       if (action === 'set_autonomy') {
-        const lv = this.e.flow(item.version_id).autonomy.levels;
+        const wf = this.e.flow(item.version_id);
+        const lv = wf.autonomy.levels;
+        // ENG-29: version 3 levels may be listed in any order: a level that asks at least as much is harmless
+        // a task held on a level the flow does not have waits for the person's pick, never the coordinator's
+        if (wf.version === 3) return lv.includes(opArgs[0]) && (item.autonomy === '' || lv.includes(item.autonomy)) && stepsNoLongerAsked(wf, item, opArgs[0]).length === 0;
         return lv.indexOf(opArgs[0]) >= 0 && lv.indexOf(opArgs[0]) < lv.indexOf(item.autonomy);
       }
       return true;

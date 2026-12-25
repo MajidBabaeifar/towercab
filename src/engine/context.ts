@@ -76,6 +76,10 @@ export function exprEnv(store: Store, wf: Workflow, item: Item, mode: string): E
           return visits[item.stage] ?? 0;
         case 'carried':
           return dig(item.carried, rest);
+        case 'feedback':
+          // WF-21: version 3: which step sent the work back and why, in words; empty the first time
+          if (wf.version === 3) return typeof item.carried.feedback === 'string' ? item.carried.feedback : '';
+          return resolveRef(store, item, path);
         default:
           return resolveRef(store, item, path);
       }

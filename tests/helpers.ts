@@ -4,12 +4,16 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { Engine } from '../src/engine/engine.ts';
+import { Engine, type EngineOpts } from '../src/engine/engine.ts';
 import { Hub } from '../src/engine/hub.ts';
 import { WfServer } from '../src/server/server.ts';
 import { Sessions } from '../src/sessions.ts';
 import { Store } from '../src/store.ts';
 import { Clock } from '../src/util/clock.ts';
+
+// Tests are hermetic: git settings the runner inherited (a Towercab session's no-push config, a git
+// hook's GIT_DIR) must not reach the local repositories the tests make and push to.
+for (const k of Object.keys(process.env)) if (/^GIT_(CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)|DIR|WORK_TREE|INDEX_FILE|NAMESPACE)$/.test(k)) delete process.env[k];
 
 export const REPORT_SCHEMA = JSON.stringify({ type: 'object', required: ['summary'], properties: { summary: { type: 'string' } } });
 export const VERDICT_SCHEMA = JSON.stringify({ type: 'object', required: ['verdict'], properties: { verdict: { enum: ['pass', 'fail'] } } });
@@ -70,9 +74,9 @@ export class FakeClock extends Clock {
   }
 }
 
-export async function boot(home: string, o: { scale?: number; mock?: boolean; hub?: boolean; clock?: Clock } = {}): Promise<Booted> {
+export async function boot(home: string, o: { scale?: number; mock?: boolean; hub?: boolean; clock?: Clock; engine?: Partial<EngineOpts> } = {}): Promise<Booted> {
   const store = new Store(join(home, 'run', 'tcb.db'));
-  const e = new Engine({ home, store, clock: o.clock ?? new Clock(o.scale ?? 1000), sessions: new Sessions(), adapterOverride: o.mock === false ? {} : { '*': 'mock' } });
+  const e = new Engine({ home, store, clock: o.clock ?? new Clock(o.scale ?? 1000), sessions: new Sessions(), adapterOverride: o.mock === false ? {} : { '*': 'mock' }, ...o.engine });
   const r = e.reload();
   if (!r.ok) throw new Error(`invalid workflow: ${r.diagnostics.map((d) => `${d.line}:${d.col} ${d.message}`).join('; ')}`);
   const hub = new Hub(e);

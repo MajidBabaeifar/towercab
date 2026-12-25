@@ -4,6 +4,10 @@ export type Command = string[] | string;
 
 export interface SourceDef {
   id: string;
+  /** UI-3: how New item names a manual source, says what it does, and what it asks for besides the request */
+  title?: string;
+  description?: string;
+  choose: ('repo' | 'autonomy')[];
   kind: 'manual' | 'mock' | 'plugin' | 'schedule';
   path?: string;
   module?: string;
@@ -54,6 +58,10 @@ export interface AgentActor {
   keep_env: string[];
   /** SAF-7: its sessions run in the sandbox */
   sandbox: boolean;
+  /** WF-22: commands this agent alone may run without asking, on top of the flow's */
+  allowed_commands?: string[];
+  /** WF-22: the agent's instructions (its agents/<name>.md below the settings) */
+  instructions?: string;
 }
 export interface ScriptActor {
   id: string;
@@ -99,15 +107,19 @@ export interface WaitDef {
 
 export interface StepDef {
   id: string;
-  kind: 'agent' | 'script' | 'human' | 'parallel' | 'wait';
+  kind: 'agent' | 'script' | 'human' | 'parallel' | 'wait' | 'command' | 'github';
   actor?: string;
   actors?: string[];
   prompt?: string;
+  /** WF-22: the prompt itself, kept in the flow version (version 3) */
+  prompt_text?: string;
   session?: SessionDef;
   args: string[];
   wait?: WaitDef;
   when?: string;
   retry: number;
+  /** ENG-28: the pause before the first retry; it doubles before each next one */
+  retry_pause?: string;
   timeout?: string;
   idle_timeout?: string;
   allow_failure: boolean;
@@ -117,6 +129,28 @@ export interface StepDef {
   /** outcome enum: the step may end the stage with one of these */
   outcomes?: string[];
   inputs: Record<string, string>;
+  /** WF-21: a version 3 script step */
+  command?: CommandStepDef;
+  /** WF-21, ENG-30: a GitHub step Towercab does itself */
+  github?: GitHubStepDef;
+}
+
+/** WF-21: a script that says pass or fail, once or every so often. */
+export interface CommandStepDef {
+  run: Command;
+  repeat_every?: string;
+  give_up_after: string;
+  push: boolean;
+  network: boolean;
+}
+
+/** WF-21, ENG-30 */
+export interface GitHubStepDef {
+  action: 'open_pull_request' | 'wait_for_checks' | 'merge';
+  method: 'squash' | 'merge' | 'rebase';
+  give_up_after: string;
+  /** open_pull_request: the step whose agent wrote the pull request's title and body */
+  pr_from?: string;
 }
 
 export type GateCond =
@@ -156,6 +190,8 @@ export interface StageDef {
   on_exhausted?: Edge;
   /** ENG-16: what the stage needs from an item: field → what it is */
   needs: Record<string, string>;
+  /** WF-21: version 3: the step a "no" goes back to; without it a "no" asks the person */
+  on_fail?: string;
 }
 
 export interface RouteDef {
@@ -169,6 +205,8 @@ export interface RouteDef {
 export interface AgentHostDef {
   actor: string;
   prompt: string;
+  /** WF-26: the coordinator's instructions, kept in the flow version (version 3) */
+  prompt_text?: string;
   inform: string[];
   debounce: string;
   relay_timeout: string;
@@ -204,7 +242,7 @@ export interface Defaults {
 }
 
 export interface Workflow {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   name: string;
   description?: string;
   variables: Record<string, unknown>;
@@ -215,6 +253,7 @@ export interface Workflow {
     levels: string[];
     /** WF-16: what each level is trusted with */
     defs: Record<string, LevelDef>;
+    /** version 3 may have no default level: '' */
     default: string;
     raise_after_start: 'allow' | 'refuse';
   };
@@ -301,6 +340,8 @@ export interface LevelDef {
   description?: string;
   /** approval ids or stage ids this level decides on its own; '*' = every approval */
   passes: string[] | '*';
+  /** WF-20: version 3: the steps an item at this level waits for the person's approval before */
+  ask_before?: string[];
 }
 
 export interface Diagnostic {

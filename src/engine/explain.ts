@@ -121,6 +121,8 @@ export interface AttentionInput {
   sessions: { id: string; role: string; name: string; glyph: string }[];
   /** ENG-16: what the interview still needs, when the item is in it */
   interview?: InterviewField[];
+  /** WF-27: why the form asks again, for example a repository name that matched nothing */
+  interview_note?: string | null;
   /** the steps running now, with their sessions */
   running: { step: string; session: string | null; talk: boolean }[];
 }
@@ -151,6 +153,10 @@ export function attentionOf(a: AttentionInput): Attention | null {
   const approval = pick('approval');
   if (approval) return { ...base, ...buttons(approval), kind: 'approval', what: `${a.stage_title}?`, who: about, why: approval.prompt && !/: approve\?$/.test(approval.prompt) ? approval.prompt : null };
   const person = pick('person');
+  // ENG-29, WF-27: version 3 asks for a level, a repository, or what to do after a stop, with its own words
+  const asks: Record<string, string> = { level: 'Pick a level for this task', repo: 'Which repository is this task for?', 'your call': 'What should happen now?' };
+  const ask = person ? asks[person.ref.startsWith('level:') ? 'level' : person.ref] : undefined;
+  if (person && ask) return { ...base, ...buttons(person), kind: 'person', what: ask, who: about, why: person.prompt };
   if (person) return { ...base, ...buttons(person), kind: 'person', what: 'Where should this go next?', who: about, why: cameFrom ?? person.prompt };
   const proposal = pick('proposal');
   if (proposal) return { ...base, ...buttons(proposal), kind: 'proposal', what: `${proposal.by ?? 'An agent'} wants to ${proposal.ref.replace(/_/g, ' ')}`, who: proposal.by ?? 'an agent', why: proposal.prompt };
@@ -161,9 +167,9 @@ export function attentionOf(a: AttentionInput): Attention | null {
   if (a.ask) return { ...base, kind: 'ask', what: 'The coordinator has a question', who: 'the coordinator', why: a.ask, session: a.sessions.find((s) => s.role === 'coordinator')?.id ?? null, reply: true };
   const coord = a.sessions.find((s) => s.role === 'coordinator');
   if (a.interview?.length)
-    return { ...base, kind: 'interview', what: 'A few details before work starts', who: 'the flow', why: null, session: coord?.id ?? null, fields: a.interview };
+    return { ...base, kind: 'interview', what: 'A few details before work starts', who: 'the flow', why: a.interview_note ?? null, session: coord?.id ?? null, fields: a.interview };
   const talk = a.running.find((r) => r.talk);
-  if (talk && a.reason.startsWith('talk to')) return { ...base, kind: 'talk', what: `${talk.step} wants to talk it through with you`, who: talk.step, why: 'It does not finish until you have talked to it. Reply here, or open its terminal.', session: talk.session, reply: true };
+  if (talk && a.reason.startsWith('talk to')) return { ...base, kind: 'talk', what: a.reason.includes('waits for your reply') ? `${talk.step} waits for your reply` : `${talk.step} wants to talk it through with you`, who: talk.step, why: 'The conversation is in its terminal: read its question there and type your answer.', session: talk.session };
   if (a.reason.endsWith('seems idle')) {
     const r = a.running.find((x) => a.reason.startsWith(x.step)) ?? a.running[0];
     return { ...base, kind: 'idle', what: `${r?.step ?? 'An agent'} has gone quiet`, who: r?.step ?? 'an agent', why: 'It is still running but has not written anything for a while. Tell it to carry on, or look at its terminal.', session: r?.session ?? null, reply: true };
@@ -264,6 +270,30 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         if (d.kind === 'wait') break;
         if (typeof d.comment === 'string' && /^(autonomy |standing order|remembered)/i.test(d.comment)) break;
         add(d.choice === 'superseded' ? 'tcb' : 'you', d.kind === 'question' ? 'answered a question' : `chose ${str('choice')}${d.ref ? ` on ${str('ref').replace(/_/g, ' ')}` : ''}`, 'you', typeof d.comment === 'string' ? d.comment : null);
+        break;
+      case 'sent_back':
+        add(d.by === 'you' ? 'you' : str('from'), `sent it back to ${stageTitle(wf, str('to'))}`, d.by === 'you' ? 'you' : 'bad', str('why') || null);
+        break;
+      case 'asks_you':
+        add('tcb', 'Asks you: try again, skip or drop', 'ask', str('why') || null);
+        break;
+      case 'skipped':
+        add('you', `skipped ${stageTitle(wf, str('stage'))}`, 'you');
+        break;
+      case 'level_picked':
+        add('you', `picked the level ${str('to')}`, 'you');
+        break;
+      case 'repo_lookup':
+        add('tcb', `Looking up the repository ${str('name')} on GitHub`);
+        break;
+      case 'repo_lookup_failed':
+        add('tcb', `Could not ask GitHub about ${str('name')} (try ${str('try')} of ${str('tries')})`, 'bad', str('error') || null);
+        break;
+      case 'repo_found':
+        add('tcb', `Found ${str('name')} on GitHub: ${str('repo').replace(/^github:/, '')}, main branch ${str('base')}`);
+        break;
+      case 'pull_request':
+        add('tcb', 'Opened or updated the pull request', 'good', str('url'));
         break;
       case 'autonomy_passed':
         add('tcb', `Passed ${str('ref').replace(/_/g, ' ')} on its own (autonomy ${str('level')})`);
@@ -379,6 +409,13 @@ export function informText(e: Engine, item: Item, type: string, data: Record<str
       return `${String(data.step)} needs the owner to talk to it before it can finish`;
     case 'done':
       return `finished (${short(String(data.reason ?? ''))})`;
+    case 'sent_back':
+      return `${data.by === 'you' ? `the owner sent the work back before ${stageTitle(wf, String(data.from))}` : `${stageTitle(wf, String(data.from))} said no and sent the work back`} to ${stageTitle(wf, String(data.to))}: ${short(String(data.why ?? ''))}`;
+    case 'asks_you':
+      return `stopped at ${stageTitle(wf, String(data.stage))} and asks the owner to try again, skip the step or drop the task: ${short(String(data.why ?? ''))}`;
+    case 'dropped':
+    case 'cancelled':
+      return `${type} (${short(String(data.reason ?? ''))})`;
     default:
       return `${type} ${short(JSON.stringify(data))}`;
   }

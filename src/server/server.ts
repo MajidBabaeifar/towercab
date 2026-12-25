@@ -325,7 +325,7 @@ export class WfServer {
     const live = [...e.sessions.live.keys()].map((id) => e.store.session(id));
     const g = e.latest ? e.global() : null;
     return {
-      workflow: e.latest ? { name: e.latest.wf.name, version: e.latest.id, levels: e.latest.wf.autonomy.levels, level_notes: Object.fromEntries(Object.entries(e.latest.wf.autonomy.defs).map(([k, d]) => [k, d.description ?? ''])) } : null,
+      workflow: e.latest ? { name: e.latest.wf.name, version: e.latest.id, levels: e.latest.wf.autonomy.levels, default_level: e.latest.wf.autonomy.default, level_notes: Object.fromEntries(Object.entries(e.latest.wf.autonomy.defs).map(([k, d]) => [k, d.description ?? ''])) } : null,
       invalid: e.invalid?.map(formatDiagnostic) ?? null,
       stale: staleNotice(this.commit, this.checkout()),
       counts: { working: rows.filter((r) => r.section === 'agent_working').length },
@@ -351,7 +351,7 @@ export class WfServer {
         queued: e.admission.queue.length,
         polls: e.poller.view(),
         repos: g ? Object.keys(g.repos) : [],
-        sources: g ? Object.entries(g.sources).map(([id, x]) => ({ id, kind: x.kind })) : [],
+        sources: g ? Object.entries(g.sources).map(([id, x]) => ({ id, kind: x.kind, title: x.title ?? id, description: x.description ?? null, choose: x.choose })) : [],
         routes: g ? g.workflows.map((w) => ({ id: w.id, title: w.title ?? w.id })) : [],
       },
       sections,

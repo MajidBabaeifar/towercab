@@ -24,6 +24,13 @@ export const HARMLESS = [
   'make test', 'make check', 'make lint',
 ];
 
+/** WF-22, SAF-8: what a version 3 flow also lets every agent run without asking: more checks and
+ * local git work on the item's own branch. Pushing stays as it is (SAF-2, SAF-5). */
+export const V3_ALLOWED = [
+  'npx vitest', 'npx biome', 'gofmt', 'mkdir',
+  'git checkout -b', 'git switch', 'git restore', 'git stash', 'git rebase', 'git merge', 'git cherry-pick',
+];
+
 /** The parts of a shell line that each start a command: split on && || ; | & and newlines outside
  * quotes. Each part keeps its text with quoted spans blanked out (`'…'` → `''`), so a `>` or `|`
  * inside quotes is not read as shell syntax. */
