@@ -1,0 +1,26 @@
+# CLI-14: checks a Towercab flow on every pull request. A thin wrapper: the check is `tcb validate` itself.
+# It reads the flow and runs nothing from the flow's repository, so it needs no secrets, sign-in or network.
+name: Towercab validate
+description: Checks a Towercab flow with tcb validate and shows each problem on its line in the pull request.
+inputs:
+  path:
+    description: The folder with the flow (its workflow.yaml), relative to the repository's root.
+    required: false
+    default: .
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: 24
+    - name: Install Towercab's runtime dependencies
+      shell: bash
+      working-directory: ${{ github.action_path }}/..
+      # no install scripts: node-pty ships its prebuilt binaries, and validate needs nothing else built
+      run: npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
+    - name: tcb validate
+      shell: bash
+      env:
+        TCB: ${{ github.action_path }}/../src/cli/tcb.ts
+        FLOW: ${{ inputs.path }}
+      run: node "$TCB" --home "$FLOW" validate --format github
