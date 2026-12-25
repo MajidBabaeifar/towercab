@@ -22,7 +22,7 @@ The CLI covers serving, checking, listing, creating, attaching and deciding.
 
 - `serve [--port] [--open] [--time-scale f] [--adapter-override a=mock] [--workflow f]`,
   `validate [--workflow f] [--format github]` (CLI-14), `doctor [--workflow f]` (CLI-8), `reload`, `status`, `items [--section] [--stage] [--status] [--all]` (CLI-13),
-  `show <item>`, `create --title T [...]` / `create --line "a3 KEY title"`, `load <source> [--repo name]` (CLI-6),
+  `show <item>`, `create --title T [...]` / `create --line "a3 KEY title"`, `load <source> [--repo name]` (CLI-6; a version 3 schedule starts its task now, ENG-31),
   `attach <item|session> [--child step] [--ro]` (Ctrl-] detaches),
   `answer <item> "text" [--decision n]` (to the agent that asked, else the one working, UI-16),
   `interview <item> field=value ...` (what an item needs before work starts, ENG-16),

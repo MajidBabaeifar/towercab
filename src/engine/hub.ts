@@ -543,6 +543,8 @@ export class Hub {
       activity: activityOf(wf, this.e.store.events(item.id), (sid) => this.e.store.session(sid)?.name ?? sid).slice(-200),
       description: typeof item.fields.description === 'string' ? item.fields.description : typeof item.fields.body === 'string' ? item.fields.body : null,
       acceptance: typeof item.fields.acceptance === 'string' ? item.fields.acceptance : null,
+      // UI-29: an item a schedule started says so
+      started_by: wf.sources[item.source]?.kind === 'schedule' ? item.source : null,
       coordinator: { configured: !!this.e.global().coordinator, started: !!this.e.store.session(this.coordId(item.id)) },
       usage: this.usage(sessions),
       created_at: item.created_at,

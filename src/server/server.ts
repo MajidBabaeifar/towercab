@@ -350,6 +350,8 @@ export class WfServer {
         coordinators: live.filter((x) => x?.role === 'coordinator').length,
         queued: e.admission.queue.length,
         polls: e.poller.view(),
+        // UI-29: version 3 schedules, with their next run in words
+        schedules: e.scheduler.view().filter((x) => x.next_words !== undefined),
         repos: g ? Object.keys(g.repos) : [],
         sources: g ? Object.entries(g.sources).map(([id, x]) => ({ id, kind: x.kind, title: x.title ?? id, description: x.description ?? null, choose: x.choose })) : [],
         routes: g ? g.workflows.map((w) => ({ id: w.id, title: w.title ?? w.id })) : [],

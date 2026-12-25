@@ -22,6 +22,7 @@ flows:
   try a change:
     starts_from:
       - try it
+      - every monday
     needs:
       acceptance: what must be true when this is done
     steps:

@@ -127,6 +127,7 @@ function Header({ d, state, reload, now }: { d: Detail; state: State | null; rel
         <span class="pill" title={note ? `Level ${d.autonomy}: ${note}` : d.autonomy ? 'Level' : 'No level: asks you before every step'}>
           {d.autonomy || 'no level'}
         </span>
+        {d.started_by && <span class="muted">Started by the schedule {d.started_by}</span>}
         {d.commands.mode && <span class="pill" title={d.commands.modes[d.commands.mode]}>commands: {d.commands.mode}</span>}
         {d.links.map((l) => (
           <a class="pill link-pill" href={l.url} target="_blank" rel="noreferrer">

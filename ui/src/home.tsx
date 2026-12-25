@@ -1,9 +1,9 @@
 // The home page (UI-18): everything that needs you, answerable in place; what is moving; what
 // finished. It is what you read when you come back, instead of opening items one by one.
 
-import { ago, age, clock, plain, repoName, type Brief, type State } from './api.ts';
+import { ago, age, api, clock, go, plain, repoName, type Brief, type Schedule, type State } from './api.ts';
 import { NeedsCard } from './needs.tsx';
-import { Dot, Empty, sectionDot, Stepper } from './parts.tsx';
+import { Act, Dot, Empty, sectionDot, Stepper, toast } from './parts.tsx';
 
 function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
@@ -40,6 +40,45 @@ function BriefRow({ b, now }: { b: Brief; now: number }) {
         <span class="muted nowrap">{done ? ago(b.updated_at, now) : age(b.section_since, now)}</span>
       </div>
     </a>
+  );
+}
+
+/** UI-29: each schedule with its next run in words, and Start now, which makes its task at once. */
+export function Schedules({ list, onStart }: { list: Schedule[]; onStart?: () => void }) {
+  const start = async (id: string) => {
+    const r = await api<{ created: { id: number; name: string }[] }>('POST', '/api/load', { source: id });
+    onStart?.();
+    const it = r.created[0];
+    if (!it) return;
+    toast(`Started WI-${it.id}`);
+    go(`/WI-${it.id}`);
+  };
+  return (
+    <div class="briefs">
+      {list.map((s) => (
+        <div class="brief schedule">
+          <div class="brief-main">
+            <div class="brief-t">
+              <span class="title">{s.source}</span>
+              <span class="muted nowrap">every {s.schedule}</span>
+            </div>
+            <div class="brief-s">
+              {s.paused ? 'Paused' : `Next: ${s.next_words}`}
+              {s.error && <span class="bad"> · Could not start: {s.error}</span>}
+              {s.skipped && (
+                <span>
+                  {' '}
+                  · <a href={`#/${s.skipped.item}`}>{s.skipped.text}</a>
+                </span>
+              )}
+            </div>
+          </div>
+          <div class="brief-side">
+            <Act onAct={() => start(s.source)}>Start now</Act>
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -120,6 +159,13 @@ export function Home({ state, now, reload, seenAt }: { state: State; now: number
               <BriefRow b={b} now={now} />
             ))}
           </div>
+        </section>
+      )}
+
+      {s.schedules.length > 0 && (
+        <section class="block">
+          <h2>Schedules</h2>
+          <Schedules list={s.schedules} onStart={reload} />
         </section>
       )}
 

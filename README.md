@@ -120,6 +120,11 @@ flows:
     max_tries: 6     # then Towercab asks you: try again, skip or drop
 ```
 
+Work starts from the sources in `settings.yaml`: New item in the app, a plugin that brings in
+tickets, or a schedule (`every: monday 09:00`, `task: Write this week's post about {date}`) that
+starts a task on its own. Whichever source it came from, the task then goes through its flow like
+any other, with the same steps, approvals and levels.
+
 The names (levels, flows, steps, sources, agents) are your words; every other key is Towercab's,
 and an unknown one is an error that names it. A technical problem (GitHub unreachable, an agent
 that crashed) is not a "no": Towercab tries again three times, then asks you. Agents in parallel,
@@ -135,7 +140,7 @@ The words Towercab uses:
 | Flow | The steps a task goes through, from the sources it starts from. |
 | Step | One agent, one script or one GitHub action. It says yes or no. |
 | Level | How much you want to be asked: the steps before which a task at that level waits for your approval. |
-| Source | Where tasks come from: New item, or a plugin that brings in tickets. |
+| Source | Where tasks come from: New item, a plugin that brings in tickets, or a schedule. |
 | Coordinator | An agent that knows one item. It runs only when you start it, to talk an item through or act on your word. |
 
 ## Safety

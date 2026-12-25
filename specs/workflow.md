@@ -7,7 +7,8 @@ Prefix: WF
 
 One YAML file, `<home>/workflow.yaml`, says which stages a work item goes through, who runs each
 step, and where the item goes next. tcb checks it before using it. Version 3 (WF-19..WF-29) is a
-plainer form in three places: levels and flows, settings, and one file per agent.
+plainer form in three places: levels and flows, settings, and one file per agent; WF-30 adds
+schedules to it.
 
 ## Requirements
 
@@ -402,6 +403,45 @@ and changing any of the three places is a new flow version.
   that file's line, like one in `workflow.yaml`.
 - Verified by: `v3: tcb validate and doctor read version 3`,
   `v3: validate --format github puts problems in settings and agent files on their lines`
+
+### WF-30 · Schedules in version 3
+
+A schedule is one more kind of source in `settings.yaml`: it says when recurring work is due, in
+the words a person would use, and the title of the task it starts. A flow lists it in
+`starts_from`, and from then on its task is ordinary work in that flow.
+
+```yaml
+sources:
+  weekly post:
+    every: monday 09:00
+    task: Write this week's post about {date}
+    repo: personal-blog
+    autonomy: normal
+```
+
+- A source with `every` (or `task`) is a schedule. Keys: `every` (required), `task` (required, the
+  task's title; `{date}` is filled with the due time's local date), `repo`, `autonomy` (a level of
+  `workflow.yaml`, else an error naming the levels), `paused: true`, and any field the flow it starts
+  `needs` (for example `acceptance`, `{date}` filled in the same way). Any other key is an error
+  that lists these. A field the schedule does not give is asked for as for any task (ENG-16), and
+  without `autonomy` the task gets the default level.
+- `every` is one of these, or a list of them (any one of them is a due time): a length of time
+  (`30m`, `6h`, `1h30m`, at least `1m`), counted from when Towercab first saw the schedule; `day
+  09:00` (every day), `weekday 09:00` (Monday to Friday), or a day of the week with a time
+  (`monday 09:00`, `mon 9:00`). Times are the computer's local time and stay at that hour through a
+  clock change. There is no cron syntax: a value Towercab cannot read is an error that shows the
+  forms it knows ("Write it like one of: 30m, 6h, day 09:00, weekday 09:00, monday 09:00, or a list
+  of these.").
+- `paused: true` stops it without deleting it; when the line goes, it counts from then and makes up
+  nothing it missed while paused. Start now (ENG-31) still works while paused.
+- It becomes a `schedule` source (WF-18) with its due times in `schedule.plain`; ENG-23 and ENG-31
+  say how Towercab runs it.
+- `examples/plain` has one, paused: `every monday`.
+- Verified by: `schedule: a version 3 schedule is a source with every and task`,
+  `schedule: every is read as a person writes it, and an unknown form shows the forms it knows`,
+  `schedule: a version 3 schedule keeps its local time through a clock change`,
+  `schedule: paused stops a schedule without deleting it`,
+  `schedule: a field the schedule does not give is asked for like for any task`
 
 ## Out of scope
 

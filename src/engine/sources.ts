@@ -1,4 +1,4 @@
-// Loading items from sources (WF-5): manual, mock fixtures, plugin modules.
+// Loading items from sources (WF-5): manual, mock fixtures, plugin modules, and starting a schedule now (ENG-31).
 
 import { globSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -50,7 +50,12 @@ export async function loadSource(e: Engine, sourceId: string, opts: { repo?: str
   if (!src) throw new Error(`unknown source '${sourceId}'`);
   let fixtures: Fixture[] = [];
   if (src.kind === 'manual') throw new Error(`${sourceId} is a manual source; create items with tcb create`);
-  if (src.kind === 'schedule') throw new Error(`${sourceId} is a schedule source; it creates its items on its own (tcb status shows the next run)`);
+  if (src.kind === 'schedule') {
+    // ENG-31: a version 3 schedule starts its task now; a version 2 one keeps to its times
+    if (!src.schedule?.plain) throw new Error(`${sourceId} is a schedule source; it creates its items on its own (tcb status shows the next run)`);
+    const it = e.scheduler.startNow(sourceId);
+    return { created: [{ id: it.id, name: it.name }], refused: [], skipped: [], other_repos: 0 };
+  }
   if (src.kind === 'mock') {
     const files = globSync(src.path as string, { cwd: e.home }).sort();
     for (const f of files) {

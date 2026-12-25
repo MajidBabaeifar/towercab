@@ -324,6 +324,23 @@ When the item you are on needs nothing from you and others do, a bar on top name
   Ctrl+Shift+Y, opens that item. It is not shown while the open item still needs you.
 - Verified by: `manual: answer an item while another waits`
 
+### UI-29 · Schedules on the page
+
+Where you start work, each schedule says when it runs next and can start its task at once, and a
+task a schedule started says so.
+
+- The home page has a Schedules block (when the flow has version 3 schedules, WF-30), and New item
+  lists them under "Or start a schedule's task now". Each shows its name, its `every` as written,
+  the next run in words (`Next: Today 14:30`, `Tomorrow 09:00`, `Monday 09:00`, `Monday 4 January
+  09:00` beyond a week), or `Paused`, why its last run could not start, and a skipped run
+  (ENG-31). Start now makes the task and opens it.
+- The item's header says `Started by the schedule <name>`, and its history starts with the same
+  sentence instead of `Created`.
+- `GET /api/state` carries them in `system.schedules`; `tcb status` lists them under `schedules`
+  with `paused`, `next_words` and `skipped` besides ENG-23's fields. A version 2 schedule shows as
+  before.
+- Verified by: `schedule: the page shows the next run in words and who started a task`
+
 ## Out of scope
 
 - Several people on one tcb, sign-in, roles: one person runs it on their own machine (SAF-1).

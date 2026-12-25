@@ -70,7 +70,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   show <item>
   create --title T [--key K] [--autonomy a2] [--label l] [--repo p] [--workflow w] [--source s]
   create --line "a3 KEY title"
-  load <source> [--repo p]
+  load <source> [--repo p]                                (a version 3 schedule: starts its task now)
   attach <item|session> [--child step] [--ro]             (Ctrl-] detaches)
   answer <item> "text" [--decision n]                     (to the agent that asked, or the one working)
   interview <item> field=value [field=value ...]          (what an item needs before work starts)

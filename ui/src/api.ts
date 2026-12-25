@@ -112,6 +112,8 @@ export type Detail = {
   activity: Activity[];
   description: string | null;
   acceptance: string | null;
+  /** UI-29: the schedule that started the item */
+  started_by: string | null;
   coordinator: { configured: boolean; started: boolean };
   usage: Usage & { agent_ms: number; known: boolean };
 };
@@ -149,10 +151,22 @@ export type State = {
     coordinators: number;
     queued: number;
     polls: { source: string; every: string; last_at: number | null; next_at: number | null; error: string | null }[];
+    schedules: Schedule[];
     repos: string[];
     sources: { id: string; kind: string; title: string; description: string | null; choose: string[] }[];
     routes: { id: string; title: string }[];
   };
+};
+
+/** UI-29: a schedule with its next run in words */
+export type Schedule = {
+  source: string;
+  schedule: string;
+  next_at: number;
+  next_words: string;
+  paused: boolean;
+  error: string | null;
+  skipped: { at: number; item: string; text: string } | null;
 };
 
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
