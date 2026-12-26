@@ -376,7 +376,8 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'app': {
       const s = await startServer(home, serveArgs(argv));
-      const { launchApp } = await import('./app.ts');
+      const { installDesktopEntry, launchApp } = await import('./app.ts');
+      installDesktopEntry(home);
       const r = await launchApp(s.url, home);
       if (a.flags.json) print(a, { opened: r.opened, log: r.log }, () => '');
       else if (r.message) (r.opened === 'none' ? console.error : console.log)(r.message);
