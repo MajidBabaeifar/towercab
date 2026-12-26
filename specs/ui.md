@@ -292,7 +292,8 @@ You can write to any running agent of an item, and what you tell it is part of t
   person talking to the agent.
 - A line is what the person typed (AGT-14), never what the terminal sent by itself. An answer
   picked in a menu of the terminal, a single key and Enter, is kept as keys (`keys: true`) and not
-  shown as a message.
+  shown as a message. It still answers an open question, as any line does: the agent's question
+  closes and the coordinator's ask is settled (UI-12).
 - For an agent that talks with the person in its terminal (`talks_to_me`, `talk: required`) on the
   `claude` adapter, the conversation also shows what the agent said, so a short answer has its
   question before it: the text of its replies from the conversation file Claude Code keeps (AGT-11),
@@ -301,6 +302,7 @@ You can write to any running agent of an item, and what you tell it is part of t
   messages are folded. An agent without such a file shows as before.
 - Verified by: `server: the page types into any agent, and it is kept in the history`,
   `talk: what an agent that talks with you said is part of the conversation`,
+  `input: a one-key answer closes the question and is not shown as a message`,
   `coordinator: on demand, an item starts without one and its question reaches the person at once`
 
 ### UI-18 · Home: Today

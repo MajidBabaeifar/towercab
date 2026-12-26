@@ -416,20 +416,17 @@ export class Hub {
       const line = raw.trim();
       if (!line) continue;
       this.e.store.addOwnerPrompt(sid, line, this.e.now());
-      // UI-17: one key and Enter picks from a menu in the terminal; it answers no question and is no message
-      const keys = menuPick(line);
-      if (!keys) {
-        // UI-12: the owner answering in the coordinator's terminal settles the coordinator's question
-        const it = row.role === 'coordinator' && row.item_id !== null ? this.e.store.item(row.item_id) : undefined;
-        if (it?.ask) {
-          this.e.store.patchItem(it.id, { ask: null }, this.e.now());
-          this.e.event(it.id, 'ask_answered', { text: line });
-        }
-        // a person answering a child agent closes its question
-        for (const d of this.e.store.openDecisions(row.item_id ?? -1)) if (d.kind === 'question' && d.data.from === sid) this.e.store.closeDecision(d.id, 'answered', line, this.e.now());
+      // UI-12: the owner answering in the coordinator's terminal settles the coordinator's question
+      const it = row.role === 'coordinator' && row.item_id !== null ? this.e.store.item(row.item_id) : undefined;
+      if (it?.ask) {
+        this.e.store.patchItem(it.id, { ask: null }, this.e.now());
+        this.e.event(it.id, 'ask_answered', { text: line });
       }
-      // UI-17: what the person tells an agent is part of the item's history
-      if (row.role !== 'coordinator' && row.item_id !== null) this.e.event(row.item_id, 'relayed', { from: 'you', to: row.name, session: sid, text: line, keys });
+      // a person answering a child agent closes its question, with a single key ('1', 'y') too
+      for (const d of this.e.store.openDecisions(row.item_id ?? -1)) if (d.kind === 'question' && d.data.from === sid) this.e.store.closeDecision(d.id, 'answered', line, this.e.now());
+      // UI-17: what the person tells an agent is part of the item's history; one key and Enter (a
+      // menu pick) is kept as keys, not shown as a message
+      if (row.role !== 'coordinator' && row.item_id !== null) this.e.event(row.item_id, 'relayed', { from: 'you', to: row.name, session: sid, text: line, keys: menuPick(line) });
     }
     this.e.changed(row.item_id ?? undefined);
     return true;

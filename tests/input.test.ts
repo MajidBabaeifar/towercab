@@ -47,6 +47,30 @@ test('input: terminal reports in a line with real text leave only the text', asy
   }
 });
 
+test('input: a one-key answer closes the question and is not shown as a message', async () => {
+  const b = await boot(tmpHome(wf(`actors:\n  agent: { adapter: mock }\n  asker: { adapter: mock, mock: mocks/ask.yaml }\nstages:\n  - { id: a, steps: [{ id: x, actor: asker, prompt: prompts/p.md }] }\n`), asks));
+  try {
+    const it = b.e.create({ title: 'one key' });
+    const q = await until(() => b.store.openDecisions(it.id).find((d) => d.kind === 'question'), 10_000, 'the question');
+    // an agent's question answered with its option's number in the terminal
+    b.hub.personInput(String(q.data.from), '1\r');
+    assert.equal(b.store.openDecisions(it.id).some((d) => d.id === q.id), false, 'the question is closed');
+    assert.equal(b.store.decisions(it.id).find((d) => d.id === q.id)?.comment, '1');
+    const d = b.hub.describe(b.e.mustItem(it.id));
+    assert.equal(d.messages.find((m) => m.kind === 'question')?.answer, '1', 'it shows as the answer to the question');
+    assert.deepEqual(d.messages.filter((m) => m.kind === 'relayed'), [], 'not as a message');
+    assert.deepEqual(d.activity.filter((a) => a.text.startsWith('told')), [], 'nor in the history');
+    // the coordinator's own question, answered with one key in its terminal
+    const coord = b.hub.coordId(it.id);
+    await b.hub.tool(coord, 'tcb_ask', { question: 'ship it today? y or n' });
+    await until(() => b.e.sessions.get(coord), 10_000, 'the coordinator');
+    b.hub.personInput(coord, 'y\r');
+    assert.equal(b.e.mustItem(it.id).ask, null, "the coordinator's ask is settled");
+  } finally {
+    await b.close();
+  }
+});
+
 test('input: a report split over two inputs is still a report', async () => {
   const t = newTyping();
   for (const [a, rest] of [
