@@ -7,6 +7,7 @@ import { WebSocket } from 'ws';
 import { flowSize, formatDiagnostic, loadWorkflowFile } from '../config/load.ts';
 import { Engine } from '../engine/engine.ts';
 import { Hub } from '../engine/hub.ts';
+import { formatSelf, type SelfReport } from '../footprint.ts';
 import { formatReport, type Report } from '../metrics.ts';
 import { parseLine } from '../engine/sources.ts';
 import { WfServer } from '../server/server.ts';
@@ -79,7 +80,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   approve <item> [--comment c] | reject <item> --comment c | decide <item> <choice> [--comment c] | done <item>
   op <item> <action> [args...] --reason r [--carry n=ref] [--to stage] [--if verdict_pass|always] [--rev n]
   op --all upgrade --reason r                             (every active item to the latest flow)
-  stats [--flow f] [--since 30d] [--change]               (how each flow is doing; --change: before and after its last change)
+  stats [--flow f] [--since 30d] [--change]               (how each flow is doing, and what Towercab itself uses; --change: before and after the flow's last change)
   log <item> [-f] | diff <item> [--attempt] [--stat] | purge <item> --yes
   wait [item] [--for your_move|done|blocked] [--timeout PT30M]   (exit 4 on timeout)
   screen <item|session> [--child step] [--lines n]
@@ -379,14 +380,14 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'stats': {
-      // CLI-15, MET-44
+      // CLI-15, MET-44, UI-36
       if (a.flags.since === true || a.flags.flow === true) throw new Usage('stats [--flow f] [--since 30d] [--change]');
       const qs = new URLSearchParams();
       if (a.flags.flow) qs.set('flow', String(a.flags.flow));
       if (a.flags.since) qs.set('since', String(a.flags.since));
       if (a.flags.change) qs.set('compare', 'change');
-      const r = (await api(home, 'GET', `/api/stats?${qs}`)) as Report;
-      print(a, r, () => formatReport(r, Date.now()));
+      const r = (await api(home, 'GET', `/api/stats?${qs}`)) as Report & { self: SelfReport };
+      print(a, r, () => `${formatReport(r, Date.now())}\n\n${formatSelf(r.self)}`);
       return 0;
     }
     case 'show': {

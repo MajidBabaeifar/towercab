@@ -102,6 +102,38 @@ export interface SessionRow {
   exit_code: number | null;
 }
 
+/** MET-50: what one part of Towercab, or its agents, used at one minute (`n` 1) or over one hour.
+ * CPU as a share of one core, memory in bytes; null when not known. */
+export interface Reading {
+  part: string;
+  ts: number;
+  n: number;
+  cpu_avg: number | null;
+  cpu_mid: number | null;
+  cpu_max: number | null;
+  mem_avg: number | null;
+  mem_mid: number | null;
+  mem_max: number | null;
+}
+
+const HOUR = 3_600_000;
+/** MET-50: readings by the minute this long, then by the hour, then gone */
+export const MINUTES_KEPT = 48 * HOUR;
+export const HOURS_KEPT = 90 * 24 * HOUR;
+
+/** The middle value, each counted with its weight; null without values. */
+export function weightedMedian(xs: { v: number; n: number }[]): number | null {
+  const s = [...xs].sort((a, b) => a.v - b.v);
+  const half = s.reduce((n, x) => n + x.n, 0) / 2;
+  let seen = 0;
+  for (const [i, x] of s.entries()) {
+    seen += x.n;
+    if (seen === half) return (x.v + s[i + 1].v) / 2;
+    if (seen > half) return x.v;
+  }
+  return null;
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS versions (id INTEGER PRIMARY KEY, created_at INTEGER, source TEXT, json TEXT);
@@ -130,6 +162,9 @@ CREATE TABLE IF NOT EXISTS standing_orders (stage TEXT PRIMARY KEY, choice TEXT,
 CREATE TABLE IF NOT EXISTS owner_prompts (id INTEGER PRIMARY KEY, session_id TEXT, ts INTEGER, text TEXT);
 CREATE TABLE IF NOT EXISTS agent_actions (id INTEGER PRIMARY KEY, session_id TEXT, item_id INTEGER, ts INTEGER, action TEXT);
 CREATE TABLE IF NOT EXISTS item_sections (item_id INTEGER PRIMARY KEY, section TEXT, since INTEGER);
+CREATE TABLE IF NOT EXISTS readings (
+  part TEXT, ts INTEGER, n INTEGER, cpu_avg REAL, cpu_mid REAL, cpu_max REAL, mem_avg REAL, mem_mid REAL, mem_max REAL,
+  PRIMARY KEY (part, ts)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS items_status ON items (status);
 CREATE INDEX IF NOT EXISTS trail_item ON trail (item_id);
 CREATE INDEX IF NOT EXISTS step_runs_item ON step_runs (item_id);
@@ -432,5 +467,42 @@ export class Store {
   }
   agentActionsSince(session: string, since: number): number {
     return (this.sql('SELECT COUNT(*) AS n FROM agent_actions WHERE session_id = ? AND ts >= ?').get(session, since) as { n: number }).n;
+  }
+
+  // readings (MET-50)
+  addReading(r: Reading) {
+    this.run(
+      'INSERT OR REPLACE INTO readings (part, ts, n, cpu_avg, cpu_mid, cpu_max, mem_avg, mem_mid, mem_max) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      r.part, r.ts, r.n, r.cpu_avg, r.cpu_mid, r.cpu_max, r.mem_avg, r.mem_mid, r.mem_max,
+    );
+  }
+  readings(part: string, from: number): Reading[] {
+    return this.sql('SELECT * FROM readings WHERE part = ? AND ts >= ? ORDER BY ts').all(part, from) as never;
+  }
+  /** Whole hours older than two days become one row per part; rows older than 90 days go. */
+  foldReadings(now: number) {
+    this.run('DELETE FROM readings WHERE ts < ?', now - HOURS_KEPT);
+    const until = Math.floor((now - MINUTES_KEPT) / HOUR) * HOUR;
+    const old = this.sql('SELECT * FROM readings WHERE n = 1 AND ts < ? ORDER BY part, ts').all(until) as never as Reading[];
+    const hours = new Map<string, Reading[]>();
+    for (const r of old) {
+      const k = `${r.part} ${Math.floor(r.ts / HOUR)}`;
+      const list = hours.get(k);
+      if (list) list.push(r);
+      else hours.set(k, [r]);
+    }
+    for (const rs of hours.values()) {
+      const ts = Math.floor(rs[0].ts / HOUR) * HOUR;
+      // an hour with one reading is already one row
+      if (rs.length === 1 && rs[0].ts === ts) continue;
+      for (const r of rs) this.run('DELETE FROM readings WHERE part = ? AND ts = ?', r.part, r.ts);
+      const of = (k: 'cpu_avg' | 'mem_avg') => {
+        const v = rs.flatMap((r) => (r[k] == null ? [] : [{ v: r[k], n: 1 }]));
+        return v.length ? { avg: v.reduce((n, x) => n + x.v, 0) / v.length, mid: weightedMedian(v), max: Math.max(...v.map((x) => x.v)) } : { avg: null, mid: null, max: null };
+      };
+      const cpu = of('cpu_avg');
+      const mem = of('mem_avg');
+      this.addReading({ part: rs[0].part, ts, n: rs.length, cpu_avg: cpu.avg, cpu_mid: cpu.mid, cpu_max: cpu.max, mem_avg: mem.avg, mem_mid: mem.mid, mem_max: mem.max });
+    }
   }
 }

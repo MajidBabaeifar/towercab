@@ -281,4 +281,24 @@ export type FlowStats = {
   headline: string[];
   tables: StatTable[];
 };
-export type Stats = { compare: 'period' | 'change'; since: number; flows: FlowStats[]; all: { flow: string; title: string }[] };
+export type Stats = { compare: 'period' | 'change'; since: number; flows: FlowStats[]; all: { flow: string; title: string }[]; self: SelfStats };
+// MET-51, UI-36: what Towercab itself uses, in the same answer
+export type SelfFigures = { text: { now: string; usual: string; highest: string } };
+export type SelfChart = {
+  id: string;
+  title: string;
+  whose: 'own' | 'agents';
+  text: string;
+  max: number;
+  marks: { v: number; text: string }[];
+  points: { ts: number; v: number | null; text: string }[];
+};
+export type SelfStats = {
+  headline: string[];
+  period: string;
+  read: string | null;
+  rows: { key: string; title: string; text: string; item: string | null; cpu: SelfFigures; memory: SelfFigures }[];
+  axis: { from: number; to: number; ticks: { ts: number; text: string }[] };
+  charts: SelfChart[];
+  notes: string[];
+};

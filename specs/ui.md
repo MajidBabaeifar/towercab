@@ -24,7 +24,7 @@ The page is a rail of items on the left and, on the right, either the home page 
 The rail lists every item under who has to act, and each row says where the item is and why.
 
 - Top to bottom: the name, a search button (UI-22), a link to the home page with the counts of
-  items that need you and items in progress, a filter field, the sections, and New item.
+  items that need you and items in progress, a link to How it's going (UI-37), a filter field, the sections, and New item.
 - Four sections with counts: Needs you, Working, Waiting, Done (collapsed). Needs you and the
   working sections are sorted oldest first (time in the section), Done newest first. Done leaves
   out items cancelled or dropped more than a day ago until you click `Show n older` (CLI-13).
@@ -417,10 +417,10 @@ task a schedule started says so.
 
 ### UI-30 · How it's going
 
-One calm page, reached from Today, shows how each flow is doing over time (specs/metrics.md):
+One calm page, reached from the rail (UI-37), shows how each flow is doing over time (specs/metrics.md):
 first what stands out, in a sentence or two, then the tables.
 
-- `#/stats`, linked under Today's summary and in Ctrl+K. It reads `GET /api/stats?since=<30d>&compare=period|change`
+- `#/stats`, linked in the rail, under Today's summary and in Ctrl+K. It reads `GET /api/stats?since=<30d>&compare=period|change`
   (MET-44) and shows one flow at a time, chosen in a list when there are several. The owner picks
   the comparison (against the period before, or before and after the flow last changed) and the
   period (7, 30 or 90 days); the browser remembers the choice.
@@ -430,10 +430,43 @@ first what stands out, in a sentence or two, then the tables.
   hover by its measure's text, each figure with what it was before when that is shown, and a share
   with a thin bar under it once five tasks are behind it. Under the steps, why each step sent work
   back, newest first, each linked to its task.
-- No scores, no grades for people, no charts beyond the bar. Every text comes from the server, so
+- No scores, no grades for people, no charts beyond the bar; the one exception is the section
+  Towercab itself (UI-36), at the end of the page. Every text comes from the server, so
   the page and `tcb stats` (CLI-15) say the same. With no tasks it says each step is measured from
   its first run and nothing needs setting up.
 - Verified by: `cli: stats shows each flow from the server`, `manual: open How it's going from Today, switch the comparison`
+
+### UI-36 · Towercab itself
+
+The last section of How it's going shows how much CPU and memory Towercab itself uses, now and over
+time, apart from what the agents use.
+
+- First the sentences (MET-52), then a table with a row for the server, the helpers beside agents,
+  all agents together and each running agent (linked to its item), and for CPU and for memory now,
+  usual and highest (MET-51).
+- Then four small line charts, one line each: CPU and memory of Towercab's own part (server and
+  helpers), and CPU and memory of all agents together. The axis below has hours up to two days and
+  days beyond, and covers the chosen period, or the time since the first reading when that is
+  shorter. A line shows averages of about 200 equal stretches of time at most, each of at least
+  five minutes, with each point's figure on hover or touch; the text for a screen reader gives
+  lowest, highest and latest. Time without readings is a gap in the line. No agents running is a
+  true zero.
+- The charts have their own scale each, use the page's colors in light and dark, and stack in one
+  column in a narrow window; their labels keep their size.
+- It shows with no tasks and with no readings yet, and then says when the first ones come. The
+  period can be chosen beside it when the controls on top do not show one (no tasks yet, or
+  comparing by change).
+- The page shows what was read when it was opened and says when that was; it asks for no reading.
+- Verified by: `footprint: the charts have hours or days on the axis and one point per stretch`,
+  `footprint: the section comes with no tasks and no readings, from the server and in tcb stats`,
+  `manual: open How it's going in light, dark and at 400 px wide`
+
+### UI-37 · How it's going, from anywhere
+
+The rail has a link to How it's going right under Today, so the page is one click away from any item.
+
+- It is marked while the page is open, and in a narrow window it closes the drawer like any link.
+- Verified by: `manual: open an item, click How it's going in the rail`
 
 ## Out of scope
 
