@@ -8,6 +8,7 @@ import type { Workflow } from '../config/types.ts';
 import { SRC_DIR } from '../adapters.ts';
 import { resolveRepo } from '../repos.ts';
 import { probeSandbox } from '../sandbox.ts';
+import { appArmorBlocks, appArmorFix, findElectron, type Host } from './app.ts';
 import { runningServer } from './headless.ts';
 
 /** The `engines` floor in package.json: what tcb is tested on. */
@@ -146,12 +147,19 @@ function sandboxCheck(): Check {
   return { name: 'sandbox', state: 'fail', detail: 'sandboxed agents cannot start', fix: p.why };
 }
 
+/** UI-10: can `tcb app` open its window? Never fails: the page opens in a browser without it. */
+export function appCheck(electron = findElectron(), host?: Host): Check {
+  if (!electron) return { name: 'app', state: 'warn', detail: 'the optional package electron is not installed, so `tcb app` opens a browser instead', fix: `run \`npm install\` in ${resolve(SRC_DIR, '..')}` };
+  if (appArmorBlocks(electron, host)) return { name: 'app', state: 'warn', detail: "AppArmor will stop the desktop window: it blocks the user namespaces Electron's sandbox needs, so `tcb app` opens a browser instead", fix: `allow it for this Electron only: ${appArmorFix(electron)}` };
+  return { name: 'app', state: 'ok', detail: electron };
+}
+
 /** Every check, in a fixed order; the slow ones run side by side. */
 export async function doctor(home: string, workflowFile = 'workflow.yaml'): Promise<Check[]> {
   const flow = flowCheck(home, workflowFile);
   const [git, claude, gh, server] = await Promise.all([gitCheck(), claudeCheck(), ghCheck(flow.wf ? githubHosts(flow.wf, home) : []), serverCheck(home)]);
   // SAF-7: only a flow that sandboxes an agent needs bwrap
-  return [nodeCheck(), git, claude, gh, tcbCheck(), flow.check, ...(flow.wf && usesSandbox(flow.wf) ? [sandboxCheck()] : []), server];
+  return [nodeCheck(), git, claude, gh, tcbCheck(), flow.check, ...(flow.wf && usesSandbox(flow.wf) ? [sandboxCheck()] : []), server, appCheck()];
 }
 
 export function formatChecks(checks: Check[]): string {

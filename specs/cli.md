@@ -124,11 +124,15 @@ about anything that is missing; it never installs, signs in or changes anything.
   - `sandbox`: only when the flow sandboxes an agent (SAF-7): the sandbox test passes; otherwise
     it says why and what to do.
   - `server`: the home's server answers `/api/status`; otherwise it says to run `tcb start`.
+  - `app`: the desktop window of `tcb app` (UI-10) can start. It warns, never fails, when Electron is
+    not installed, or when AppArmor will stop it (the UI-10 cause), then with the same profile
+    command `tcb app` gives.
 - Each check prints one line: `ok`, `warn` or `FAIL`, its name, what it found and, when not ok,
   `→` what to do. The last line is `ready` or how many checks failed. With `--json` it prints
   `{ ok, checks: [{ name, state, detail, fix? }] }`. Exit 0 when no check fails, otherwise 1.
 - Verified by: `cli: doctor says ready when every check passes`,
-  `cli: doctor says what to do and exits 1 when a check fails`
+  `cli: doctor says what to do and exits 1 when a check fails`,
+  `cli: doctor warns when AppArmor will stop the desktop window`
 
 ### CLI-9 · Age and level in the list
 

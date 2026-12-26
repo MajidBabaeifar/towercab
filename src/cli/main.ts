@@ -377,8 +377,10 @@ export async function main(argv: string[]): Promise<number> {
     case 'app': {
       const s = await startServer(home, serveArgs(argv));
       const { launchApp } = await import('./app.ts');
-      await launchApp(s.url);
-      return 0;
+      const r = await launchApp(s.url, home);
+      if (a.flags.json) print(a, { opened: r.opened, log: r.log }, () => '');
+      else if (r.message) (r.opened === 'none' ? console.error : console.log)(r.message);
+      return r.opened === 'none' ? 1 : 0;
     }
     case 'wait': {
       const what = String(a.flags.for ?? 'your_move') as WaitFor;

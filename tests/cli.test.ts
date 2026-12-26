@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
+import { appArmorFix, appArmorProfile } from '../src/cli/app.ts';
+import { appCheck } from '../src/cli/doctor.ts';
 import { parseLine } from '../src/engine/sources.ts';
 import { codeCommit, staleNotice } from '../src/util/commit.ts';
 import { formatAge } from '../src/util/duration.ts';
@@ -236,7 +238,8 @@ test('cli: doctor says ready when every check passes', () => {
     assert.match(r.stdout, /\nready\n$/);
     const j = JSON.parse(runWith(path, home, '--json', 'doctor').stdout);
     assert.equal(j.ok, true);
-    assert.deepEqual(j.checks.map((c: { name: string }) => c.name), ['node', 'git', 'claude', 'gh', 'tcb', 'flow', 'server']);
+    assert.deepEqual(j.checks.map((c: { name: string }) => c.name), ['node', 'git', 'claude', 'gh', 'tcb', 'flow', 'server', 'app']);
+    assert.match(r.stdout, /^(ok|warn)\s+app\s/m);
   } finally {
     run(home, 'stop');
   }
@@ -260,6 +263,29 @@ test('cli: doctor says what to do and exits 1 when a check fails', () => {
   assert.equal(bad.status, 1);
   assert.match(bad.stdout, /^warn\s+gh\s+not signed in to github\.com \(this flow names no GitHub repository\)/m);
   assert.match(bad.stdout, /^FAIL\s+flow\s+.* → fix it; `tcb validate` lists every problem$/m);
+});
+
+test('cli: doctor warns when AppArmor will stop the desktop window', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tcb-aa-'));
+  mkdirSync(join(dir, 'apparmor.d'));
+  writeFileSync(join(dir, 'userns'), '1\n');
+  const host = { platform: 'linux' as const, usernsFile: join(dir, 'userns'), apparmorDir: join(dir, 'apparmor.d') };
+  const bin = '/opt/tcb/node_modules/electron/dist/electron';
+  const c = appCheck(bin, host);
+  assert.equal(c.state, 'warn');
+  assert.match(c.detail, /AppArmor will stop the desktop window/);
+  assert.equal(c.fix, `allow it for this Electron only: ${appArmorFix(bin)}`);
+  assert.match(c.fix ?? '', /profile towercab-electron "\/opt\/tcb\/node_modules\/electron\/dist\/electron" flags=\(unconfined\)/);
+  assert.doesNotMatch(c.fix ?? '', /sysctl|--no-sandbox/);
+
+  // installed profile, no restriction, another system, or no Electron
+  writeFileSync(join(dir, 'apparmor.d', 'towercab-electron'), appArmorProfile(bin).join('\n'));
+  assert.equal(appCheck(bin, host).state, 'ok');
+  writeFileSync(join(dir, 'userns'), '0\n');
+  rmSync(join(dir, 'apparmor.d', 'towercab-electron'));
+  assert.equal(appCheck(bin, host).state, 'ok');
+  assert.equal(appCheck(bin, { ...host, platform: 'darwin' }).state, 'ok');
+  assert.equal(appCheck(null, host).state, 'warn');
 });
 
 test('cli: load prints why each ticket was refused', () => {
