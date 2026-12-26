@@ -258,68 +258,6 @@ async function serve(a: Args, home: string) {
   return port;
 }
 
-// ------------------------------------------------------------ mcp (AGT-7)
-
-async function mcp() {
-  const url = process.env.TCB_URL ?? '';
-  const token = process.env.TCB_TOKEN ?? '';
-  const session = process.env.TCB_SESSION ?? '';
-  const call = async (path: string, method: string, body?: unknown) => {
-    const r = await fetch(`${url}${path}`, { method, headers: { authorization: `Bearer ${token}`, 'x-tcb-session': session, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
-    return r.json() as Promise<unknown>;
-  };
-  let buf = '';
-  process.stdin.setEncoding('utf8');
-  const reply = (id: unknown, result: unknown) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
-  for await (const chunk of process.stdin) {
-    buf += chunk;
-    let i = buf.indexOf('\n');
-    while (i >= 0) {
-      const line = buf.slice(0, i).trim();
-      buf = buf.slice(i + 1);
-      i = buf.indexOf('\n');
-      if (!line) continue;
-      const msg = JSON.parse(line) as { id?: unknown; method: string; params?: Record<string, unknown> };
-      if (msg.id === undefined) continue;
-      if (msg.method === 'initialize') reply(msg.id, { protocolVersion: (msg.params?.protocolVersion as string) ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'tcb', version: '0.1.0' } });
-      else if (msg.method === 'tools/list') {
-        const tools = (await call('/api/agent/tools', 'GET')) as { name: string; description: string; properties: object; required?: string[] }[];
-        reply(msg.id, { tools: tools.map((t) => ({ name: t.name, description: t.description, inputSchema: { type: 'object', properties: t.properties, required: t.required ?? [] } })) });
-      } else if (msg.method === 'tools/call') {
-        const res = await call(`/api/agent/${String(msg.params?.name)}`, 'POST', msg.params?.arguments ?? {});
-        const isError = typeof res === 'object' && res !== null && 'error' in res;
-        reply(msg.id, { content: [{ type: 'text', text: JSON.stringify(res, null, 2) }], isError });
-      } else if (msg.method === 'ping') reply(msg.id, {});
-      else process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `unknown method ${msg.method}` } })}\n`);
-    }
-  }
-}
-
-/** Claude Code PreToolUse hook: writer lock and remote-command deny (AGT-6, SAF-3). */
-async function hookPretool() {
-  let input = '';
-  for await (const c of process.stdin) input += c;
-  const ev = JSON.parse(input || '{}') as { tool_name?: string; tool_input?: { command?: string } };
-  const url = process.env.TCB_URL;
-  if (!url) return;
-  const r = await fetch(`${url}/api/agent/tcb_can_edit`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${process.env.TCB_TOKEN}`, 'x-tcb-session': process.env.TCB_SESSION ?? '', 'content-type': 'application/json' },
-    body: JSON.stringify({ tool: ev.tool_name, command: ev.tool_input?.command }),
-  }).catch(() => null);
-  const res = (await r?.json().catch(() => null)) as { allow?: boolean; reason?: string; decision?: string } | null;
-  if (res && res.allow === false) {
-    process.stderr.write(`${res.reason ?? 'tcb: not allowed'}\n`);
-    process.exit(2);
-  }
-  // ENG-18: a command the item's mode allows runs without Claude Code's own prompt; without command
-  // modes anything not harmless gets Claude Code's prompt, as before
-  if (res?.decision === 'allow' || res?.decision === 'ask') {
-    const why = res.decision === 'allow' ? 'tcb: allowed by the command mode' : 'tcb: this flow has no command modes, so Claude Code asks';
-    process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: res.decision, permissionDecisionReason: why } })}\n`);
-  }
-}
-
 // ------------------------------------------------------------ main
 
 export async function main(argv: string[]): Promise<number> {
@@ -571,10 +509,10 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'mcp':
-      await mcp();
+      await import('./mcp.mjs');
       return 0;
     case 'hook':
-      if (rest[0] === 'pretool') await hookPretool();
+      if (rest[0] === 'pretool') await import('./hook.mjs');
       return 0;
     case 'parse-line':
       console.log(JSON.stringify(parseLine(rest.join(' '), ['a1', 'a2', 'a3', 'a4'])));

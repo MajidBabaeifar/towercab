@@ -43,7 +43,7 @@ test('adapters: claude argv carries permission mode and mcp config', () => {
   assert.equal(rv.argv[rv.argv.indexOf('--permission-mode') + 1], 'auto');
   assert.ok(JSON.parse(rv.argv[rv.argv.indexOf('--settings') + 1]).permissions.deny.includes('Edit'));
   const mcp = JSON.parse(at('--mcp-config'));
-  assert.deepEqual(mcp.mcpServers.tcb.args.slice(-1), ['mcp']);
+  assert.match(mcp.mcpServers.tcb.args.at(-1), /cli\/mcp\.mjs$/);
   assert.equal(mcp.mcpServers.tcb.env.TCB_SESSION, 's1');
   const settings = JSON.parse(at('--settings'));
   assert.equal(settings.permissions.allow[0], 'mcp__tcb');

@@ -312,8 +312,7 @@ export class WfServer {
       autonomy: item.autonomy,
       section: s.section,
       section_since: s.since,
-      // cancelled or dropped more than a day ago: out of the way unless asked for (CLI-13)
-      old: (item.status === 'cancelled' || item.status === 'dropped') && this.e.now() - s.since > OLD_AFTER,
+      old: this.old(item.status, s.since),
       reason: s.reason,
       progress: this.e.progress(item),
       rev: item.rev,
@@ -322,10 +321,22 @@ export class WfServer {
     };
   }
 
+  /** Cancelled or dropped more than a day ago: out of the way unless asked for (CLI-13). */
+  private old(status: string, since: number) {
+    return (status === 'cancelled' || status === 'dropped') && this.e.now() - since > OLD_AFTER;
+  }
+
+  /** A finished item's row, read again only after something about the item was written (ENG-35); only
+   * its age goes on by itself. */
+  private finishedRow(id: number) {
+    const r = this.e.store.keep(id, 'row', () => this.row(this.e.mustItem(id)));
+    return { ...r, old: this.old(r.status, r.section_since) };
+  }
+
   items(section?: string | null, stage?: string | null, status?: string | null, all = false) {
-    return this.e.store
-      .items()
-      .map((i) => this.row(i))
+    const { store } = this.e;
+    return [...store.openItems().map((i) => this.row(i)), ...store.finishedIds().map((id) => this.finishedRow(id))]
+      .sort((a, b) => a.id - b.id)
       .filter((r) => (!section || r.section === section) && (!stage || r.stage === stage) && (!status || r.status === status) && (all || !!status || !r.old));
   }
 
@@ -337,6 +348,14 @@ export class WfServer {
     for (const sec of sections) sec.items.sort((a, b) => (sec.id === 'done' ? b.updated_at - a.updated_at : a.entered_at - b.entered_at));
     const live = [...e.sessions.live.keys()].map((id) => e.store.session(id));
     const g = e.latest ? e.global() : null;
+    // ENG-35: what a finished item says changes only with a write about it, or while a session of it still runs
+    const brief = (id: number) => (live.some((s) => s?.item_id === id) ? this.brief(id) : e.store.keep(id, 'brief', () => this.brief(id)));
+    const lately = (r: (typeof rows)[number]) => {
+      const it = e.mustItem(r.id);
+      return activityOf(e.flow(it.version_id), e.store.events(it.id).slice(-80), (sid) => e.store.session(sid)?.name ?? sid)
+        .filter(notable)
+        .map((a) => ({ ...a, item: r.key, title: r.title }));
+    };
     return {
       workflow: e.latest ? { name: e.latest.wf.name, version: e.latest.id, levels: e.latest.wf.autonomy.levels, default_level: e.latest.wf.autonomy.default, level_notes: Object.fromEntries(Object.entries(e.latest.wf.autonomy.defs).map(([k, d]) => [k, d.description ?? ''])) } : null,
       invalid: e.invalid?.map(formatDiagnostic) ?? null,
@@ -345,16 +364,11 @@ export class WfServer {
       // UI-18: what the home page answers from, without opening each item
       inbox: sections[0].items.map((r) => this.hub.describe(e.mustItem(r.id))),
       running: [...sections[1].items, ...sections[2].items].map((r) => this.brief(r.id)),
-      finished: sections[3].items.filter((r) => !r.old).slice(0, 8).map((r) => this.brief(r.id)),
+      finished: sections[3].items.filter((r) => !r.old).slice(0, 8).map((r) => brief(r.id)),
       // UI-18: what a person coming back would want to know, across items, newest first
       feed: rows
         .filter((r) => !r.old && e.now() - r.updated_at < 3 * 86_400_000)
-        .flatMap((r) => {
-          const it = e.mustItem(r.id);
-          return activityOf(e.flow(it.version_id), e.store.events(it.id).slice(-80), (sid) => e.store.session(sid)?.name ?? sid)
-            .filter(notable)
-            .map((a) => ({ ...a, item: r.key, title: r.title }));
-        })
+        .flatMap((r) => (r.section === 'done' ? e.store.keep(r.id, 'feed', () => lately(r)) : lately(r)))
         .sort((a, b) => b.ts - a.ts)
         .slice(0, 40),
       system: {

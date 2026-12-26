@@ -1,0 +1,1456 @@
+{
+ "workflow": {
+  "name": "t",
+  "version": 1,
+  "levels": [
+   "a1",
+   "a2",
+   "a3",
+   "a4"
+  ],
+  "default_level": "a1",
+  "level_notes": {
+   "a1": "",
+   "a2": "",
+   "a3": "",
+   "a4": ""
+  }
+ },
+ "invalid": null,
+ "stale": null,
+ "counts": {
+  "working": 1
+ },
+ "inbox": [
+  {
+   "attention": {
+    "session": null,
+    "decision": null,
+    "choices": [],
+    "comment_for": [],
+    "reply": false,
+    "fields": [],
+    "kind": "blocked",
+    "what": "This item is blocked",
+    "who": "the item",
+    "why": "no such file"
+   },
+   "commands": {
+    "mode": null,
+    "modes": {},
+    "allowed": []
+   },
+   "messages": [],
+   "repo": "/repos/shop",
+   "branch": null,
+   "summary": "Built WI-1, see https://github.com/o/shop/pull/1",
+   "links": [
+    {
+     "url": "https://github.com/o/shop/pull/1",
+     "label": "Pull request #1"
+    }
+   ],
+   "activity": [
+    {
+     "id": 1,
+     "ts": 1799978400000,
+     "who": "tcb",
+     "text": "Created",
+     "detail": null,
+     "tone": "plain"
+    },
+    {
+     "id": 2,
+     "ts": 1799982000000,
+     "who": "tcb",
+     "text": "Started Build",
+     "detail": null,
+     "tone": "plain"
+    },
+    {
+     "id": 3,
+     "ts": 1799992800000,
+     "who": "build",
+     "text": "finished",
+     "detail": null,
+     "tone": "good"
+    }
+   ],
+   "description": "About open blocked",
+   "acceptance": null,
+   "started_by": null,
+   "coordinator": {
+    "configured": true,
+    "started": false
+   },
+   "usage": {
+    "output": 0,
+    "input": 0,
+    "cached": 0,
+    "turns": 0,
+    "agent_ms": 7200000,
+    "known": false
+   },
+   "created_at": 1799978400000,
+   "id": "WI-1",
+   "key": null,
+   "title": "open blocked",
+   "route_title": "default",
+   "stage_title": "Build",
+   "stage_description": null,
+   "visit": 1,
+   "max_visits": "unbounded",
+   "entered_at": 1799982000000,
+   "context": {
+    "from": null,
+    "fromTitle": null,
+    "outcome": null,
+    "reason": "created",
+    "text": null,
+    "question": null,
+    "step": null
+   },
+   "blocked_reason": "no such file",
+   "ask": null,
+   "name": "open blocked",
+   "status": "blocked",
+   "autonomy": "a2",
+   "route": "default",
+   "stage": "a",
+   "section": "your_move",
+   "section_since": 1799982000000,
+   "reason": "blocked: no such file",
+   "rev": 2,
+   "carried": {},
+   "progress": [],
+   "steps": [
+    {
+     "meaning": "It finished; the item is blocked.",
+     "id": 1,
+     "stage": "a",
+     "stage_title": "Build",
+     "entry": 1,
+     "visit": 1,
+     "step": "build",
+     "actor": "agent",
+     "kind": "agent",
+     "attempt": 1,
+     "status": "passed",
+     "outcome": "pass",
+     "error": null,
+     "outputs": {
+      "report": {
+       "summary": "Built WI-1, see https://github.com/o/shop/pull/1"
+      }
+     },
+     "session": "wi1-build-1",
+     "started_at": 1799985600000,
+     "ended_at": 1799992800000
+    }
+   ],
+   "open": [],
+   "sessions": [
+    {
+     "id": "wi1-build-1",
+     "role": "step",
+     "name": "build",
+     "state": "ended",
+     "glyph": "done",
+     "live": false,
+     "adapter": "mock",
+     "actor": "agent",
+     "permissions": "edit",
+     "sandboxed": false,
+     "interactive": true,
+     "step_run": 1,
+     "started_at": 1799989200000,
+     "ended_at": 1799996400000,
+     "exit_code": 0,
+     "agent_session": "conversation-wi1-build-1",
+     "usage": null
+    }
+   ],
+   "trail": [
+    {
+     "id": 1,
+     "ts": 1799982000000,
+     "stage": "a",
+     "visit": 1,
+     "reason": "created"
+    }
+   ],
+   "fields": {
+    "description": "About open blocked"
+   },
+   "labels": [
+    "x"
+   ]
+  },
+  {
+   "attention": {
+    "session": "wi3-build-1",
+    "decision": 2,
+    "choices": [],
+    "comment_for": [],
+    "reply": true,
+    "fields": [],
+    "kind": "question",
+    "what": "A question from build",
+    "who": "build",
+    "why": "Which VAT table?"
+   },
+   "commands": {
+    "mode": null,
+    "modes": {},
+    "allowed": []
+   },
+   "messages": [
+    {
+     "ts": 1799996400000,
+     "kind": "question",
+     "from": "build",
+     "to": "coordinator",
+     "text": "Which VAT table?",
+     "session": "wi3-build-1",
+     "open": true,
+     "answer": null
+    }
+   ],
+   "repo": "/repos/shop",
+   "branch": null,
+   "summary": null,
+   "links": [],
+   "activity": [
+    {
+     "id": 7,
+     "ts": 1799978400000,
+     "who": "tcb",
+     "text": "Created",
+     "detail": null,
+     "tone": "plain"
+    },
+    {
+     "id": 8,
+     "ts": 1799982000000,
+     "who": "tcb",
+     "text": "Started Build",
+     "detail": null,
+     "tone": "plain"
+    }
+   ],
+   "description": "About open question",
+   "acceptance": null,
+   "started_by": null,
+   "coordinator": {
+    "configured": true,
+    "started": false
+   },
+   "usage": {
+    "output": 0,
+    "input": 0,
+    "cached": 0,
+    "turns": 0,
+    "agent_ms": 10800000,
+    "known": false
+   },
+   "created_at": 1799978400000,
+   "id": "WI-3",
+   "key": null,
+   "title": "open question",
+   "route_title": "default",
+   "stage_title": "Build",
+   "stage_description": null,
+   "visit": 1,
+   "max_visits": "unbounded",
+   "entered_at": 1799982000000,
+   "context": {
+    "from": null,
+    "fromTitle": null,
+    "outcome": null,
+    "reason": "created",
+    "text": null,
+    "question": "Which VAT table?",
+    "step": null
+   },
+   "blocked_reason": null,
+   "ask": null,
+   "name": "open question",
+   "status": "active",
+   "autonomy": "a2",
+   "route": "default",
+   "stage": "a",
+   "section": "your_move",
+   "section_since": 1799982000000,
+   "reason": "agent asks: Which VAT table?",
+   "rev": 2,
+   "carried": {},
+   "progress": [],
+   "steps": [
+    {
+     "meaning": "Still running; Build goes on when it finishes.",
+     "id": 3,
+     "stage": "a",
+     "stage_title": "Build",
+     "entry": 4,
+     "visit": 1,
+     "step": "build",
+     "actor": "agent",
+     "kind": "agent",
+     "attempt": 1,
+     "status": "running",
+     "outcome": null,
+     "error": null,
+     "outputs": {},
+     "session": "wi3-build-1",
+     "started_at": 1799985600000,
+     "ended_at": null
+    }
+   ],
+   "open": [
+    {
+     "id": 2,
+     "kind": "question",
+     "ref": "build",
+     "prompt": "Which VAT table?",
+     "choices": [],
+     "labels": {},
+     "comment": null,
+     "relayed": true,
+     "from": "wi3-build-1",
+     "from_session": "wi3-build-1",
+     "by": null
+    }
+   ],
+   "sessions": [
+    {
+     "id": "wi3-build-1",
+     "role": "step",
+     "name": "build",
+     "state": "running",
+     "glyph": "done",
+     "live": false,
+     "adapter": "mock",
+     "actor": "agent",
+     "permissions": "edit",
+     "sandboxed": false,
+     "interactive": true,
+     "step_run": 3,
+     "started_at": 1799989200000,
+     "ended_at": null,
+     "exit_code": null,
+     "agent_session": "conversation-wi3-build-1",
+     "usage": null
+    }
+   ],
+   "trail": [
+    {
+     "id": 4,
+     "ts": 1799982000000,
+     "stage": "a",
+     "visit": 1,
+     "reason": "created"
+    }
+   ],
+   "fields": {
+    "description": "About open question"
+   },
+   "labels": [
+    "x"
+   ]
+  },
+  {
+   "attention": {
+    "session": null,
+    "decision": 1,
+    "choices": [
+     {
+      "id": "approve",
+      "label": "Approve",
+      "primary": true
+     },
+     {
+      "id": "rework",
+      "label": "Rework",
+      "primary": false
+     }
+    ],
+    "comment_for": [],
+    "reply": false,
+    "fields": [],
+    "kind": "approval",
+    "what": "Ship?",
+    "who": "build",
+    "why": null
+   },
+   "commands": {
+    "mode": null,
+    "modes": {},
+    "allowed": []
+   },
+   "messages": [],
+   "repo": "/repos/shop",
+   "branch": null,
+   "summary": "Built WI-2, see https://github.com/o/shop/pull/2",
+   "links": [
+    {
+     "url": "https://github.com/o/shop/pull/2",
+     "label": "Pull request #2"
+    }
+   ],
+   "activity": [
+    {
+     "id": 4,
+     "ts": 1799978400000,
+     "who": "tcb",
+     "text": "Created",
+     "detail": null,
+     "tone": "plain"
+    },
+    {
+     "id": 5,
+     "ts": 1799982000000,
+     "who": "tcb",
+     "text": "Started Build",
+     "detail": null,
+     "tone": "plain"
+    },
+    {
+     "id": 6,
+     "ts": 1799992800000,
+     "who": "build",
+     "text": "finished",
+     "detail": null,
+     "tone": "good"
+    }
+   ],
+   "description": "About open approval",
+   "acceptance": null,
+   "started_by": null,
+   "coordinator": {
+    "configured": true,
+    "started": false
+   },
+   "usage": {
+    "output": 0,
+    "input": 0,
+    "cached": 0,
+    "turns": 0,
+    "agent_ms": 7200000,
+    "known": false
+   },
+   "created_at": 1799978400000,
+   "id": "WI-2",
+   "key": null,
+   "title": "open approval",
+   "route_title": "default",
+   "stage_title": "Ship",
+   "stage_description": null,
+   "visit": 1,
+   "max_visits": "unbounded",
+   "entered_at": 1799996400000,
+   "context": {
+    "from": "a",
+    "fromTitle": "Build",
+    "outcome": "pass",
+    "reason": "a: pass",
+    "text": "Built WI-2, see https://github.com/o/shop/pull/2",
+    "question": null,
+    "step": "build"
+   },
+   "blocked_reason": null,
+   "ask": null,
+   "name": "open approval",
+   "status": "active",
+   "autonomy": "a2",
+   "route": "default",
+   "stage": "b",
+   "section": "your_move",
+   "section_since": 1799996400000,
+   "reason": "waits for your approval (G1)",
+   "rev": 3,
+   "carried": {},
+   "progress": [],
+   "steps": [
+    {
+     "meaning": "It finished, so the item went to Ship.",
+     "id": 2,
+     "stage": "a",
+     "stage_title": "Build",
+     "entry": 2,
+     "visit": 1,
+     "step": "build",
+     "actor": "agent",
+     "kind": "agent",
+     "attempt": 1,
+     "status": "passed",
+     "outcome": "pass",
+     "error": null,
+     "outputs": {
+      "report": {
+       "summary": "Built WI-2, see https://github.com/o/shop/pull/2"
+      }
+     },
+     "session": "wi2-build-1",
+     "started_at": 1799985600000,
+     "ended_at": 1799992800000
+    }
+   ],
+   "open": [
+    {
+     "id": 1,
+     "kind": "approval",
+     "ref": "G1",
+     "prompt": "G1: approve?",
+     "choices": [
+      "approve",
+      "rework"
+     ],
+     "labels": {
+      "approve": "Approve",
+      "rework": "Rework"
+     },
+     "comment": null,
+     "relayed": false,
+     "from": null,
+     "from_session": null,
+     "by": null
+    }
+   ],
+   "sessions": [
+    {
+     "id": "wi2-build-1",
+     "role": "step",
+     "name": "build",
+     "state": "ended",
+     "glyph": "done",
+     "live": false,
+     "adapter": "mock",
+     "actor": "agent",
+     "permissions": "edit",
+     "sandboxed": false,
+     "interactive": true,
+     "step_run": 2,
+     "started_at": 1799989200000,
+     "ended_at": 1799996400000,
+     "exit_code": 0,
+     "agent_session": "conversation-wi2-build-1",
+     "usage": null
+    }
+   ],
+   "trail": [
+    {
+     "id": 2,
+     "ts": 1799982000000,
+     "stage": "a",
+     "visit": 1,
+     "reason": "created"
+    },
+    {
+     "id": 3,
+     "ts": 1799996400000,
+     "stage": "b",
+     "visit": 1,
+     "reason": "a: pass"
+    }
+   ],
+   "fields": {
+    "description": "About open approval"
+   },
+   "labels": [
+    "x"
+   ]
+  }
+ ],
+ "running": [
+  {
+   "id": "WI-4",
+   "title": "open running",
+   "key": null,
+   "status": "active",
+   "section": "agent_working",
+   "section_since": 1799982000000,
+   "reason": "build running",
+   "stage_title": "Build",
+   "progress": [],
+   "repo": "/repos/shop",
+   "summary": null,
+   "links": [],
+   "last": {
+    "id": 10,
+    "ts": 1799982000000,
+    "who": "tcb",
+    "text": "Started Build",
+    "detail": null,
+    "tone": "plain"
+   },
+   "updated_at": 1799996400000,
+   "agents": []
+  }
+ ],
+ "finished": [
+  {
+   "id": "WI-5",
+   "title": "finished 0",
+   "key": null,
+   "status": "done",
+   "section": "done",
+   "section_since": 1800000000000,
+   "reason": "done",
+   "stage_title": "Ship",
+   "progress": [],
+   "repo": "/repos/shop",
+   "summary": "Built WI-5, see https://github.com/o/shop/pull/5",
+   "links": [
+    {
+     "url": "https://github.com/o/shop/pull/5",
+     "label": "Pull request #5"
+    }
+   ],
+   "last": {
+    "id": 16,
+    "ts": 1800000000000,
+    "who": "tcb",
+    "text": "Done",
+    "detail": null,
+    "tone": "good"
+   },
+   "updated_at": 1800000000000,
+   "agents": []
+  },
+  {
+   "id": "WI-6",
+   "title": "finished 1",
+   "key": null,
+   "status": "dropped",
+   "section": "done",
+   "section_since": 1799978400000,
+   "reason": "dropped",
+   "stage_title": "Ship",
+   "progress": [],
+   "repo": "/repos/shop",
+   "summary": "Built WI-6, see https://github.com/o/shop/pull/6",
+   "links": [
+    {
+     "url": "https://github.com/o/shop/pull/6",
+     "label": "Pull request #6"
+    }
+   ],
+   "last": {
+    "id": 22,
+    "ts": 1799978400000,
+    "who": "tcb",
+    "text": "Dropped",
+    "detail": "b: pass",
+    "tone": "plain"
+   },
+   "updated_at": 1799978400000,
+   "agents": []
+  },
+  {
+   "id": "WI-7",
+   "title": "finished 2",
+   "key": null,
+   "status": "cancelled",
+   "section": "done",
+   "section_since": 1799956800000,
+   "reason": "cancelled",
+   "stage_title": "Ship",
+   "progress": [],
+   "repo": "/repos/shop",
+   "summary": "Built WI-7, see https://github.com/o/shop/pull/7",
+   "links": [
+    {
+     "url": "https://github.com/o/shop/pull/7",
+     "label": "Pull request #7"
+    }
+   ],
+   "last": {
+    "id": 28,
+    "ts": 1799956800000,
+    "who": "tcb",
+    "text": "Cancelled",
+    "detail": "b: pass",
+    "tone": "plain"
+   },
+   "updated_at": 1799956800000,
+   "agents": []
+  },
+  {
+   "id": "WI-8",
+   "title": "finished 3",
+   "key": null,
+   "status": "done",
+   "section": "done",
+   "section_since": 1799935200000,
+   "reason": "done",
+   "stage_title": "Ship",
+   "progress": [],
+   "repo": "/repos/shop",
+   "summary": "Built WI-8, see https://github.com/o/shop/pull/8",
+   "links": [
+    {
+     "url": "https://github.com/o/shop/pull/8",
+     "label": "Pull request #8"
+    }
+   ],
+   "last": {
+    "id": 34,
+    "ts": 1799935200000,
+    "who": "tcb",
+    "text": "Done",
+    "detail": null,
+    "tone": "good"
+   },
+   "updated_at": 1799935200000,
+   "agents": []
+  },
+  {
+   "id": "WI-9",
+   "title": "finished 4",
+   "key": null,
+   "status": "dropped",
+   "section": "done",
+   "section_since": 1799913600000,
+   "reason": "dropped",
+   "stage_title": "Ship",
+   "progress": [],
+   "repo": "/repos/shop",
+   "summary": "Built WI-9, see https://github.com/o/shop/pull/9",
+   "links": [
+    {
+     "url": "https://github.com/o/shop/pull/9",
+     "label": "Pull request #9"
+    }
+   ],
+   "last": {
+    "id": 40,
+    "ts": 1799913600000,
+    "who": "tcb",
+    "text": "Dropped",
+    "detail": "b: pass",
+    "tone": "plain"
+   },
+   "updated_at": 1799913600000,
+   "agents": []
+  },
+  {
+   "id": "WI-11",
+   "title": "finished 6",
+   "key": null,
+   "status": "done",
+   "section": "done",
+   "section_since": 1799870400000,
+   "reason": "done",
+   "stage_title": "Ship",
+   "progress": [],
+   "repo": "/repos/shop",
+   "summary": "Built WI-11, see https://github.com/o/shop/pull/11",
+   "links": [
+    {
+     "url": "https://github.com/o/shop/pull/11",
+     "label": "Pull request #11"
+    }
+   ],
+   "last": {
+    "id": 52,
+    "ts": 1799870400000,
+    "who": "tcb",
+    "text": "Done",
+    "detail": null,
+    "tone": "good"
+   },
+   "updated_at": 1799870400000,
+   "agents": []
+  },
+  {
+   "id": "WI-14",
+   "title": "finished 9",
+   "key": null,
+   "status": "done",
+   "section": "done",
+   "section_since": 1799805600000,
+   "reason": "done",
+   "stage_title": "Ship",
+   "progress": [],
+   "repo": "/repos/shop",
+   "summary": "Built WI-14, see https://github.com/o/shop/pull/14",
+   "links": [
+    {
+     "url": "https://github.com/o/shop/pull/14",
+     "label": "Pull request #14"
+    }
+   ],
+   "last": {
+    "id": 70,
+    "ts": 1799805600000,
+    "who": "tcb",
+    "text": "Done",
+    "detail": null,
+    "tone": "good"
+   },
+   "updated_at": 1799805600000,
+   "agents": []
+  },
+  {
+   "id": "WI-17",
+   "title": "finished 12",
+   "key": null,
+   "status": "done",
+   "section": "done",
+   "section_since": 1799740800000,
+   "reason": "done",
+   "stage_title": "Ship",
+   "progress": [],
+   "repo": "/repos/shop",
+   "summary": "Built WI-17, see https://github.com/o/shop/pull/17",
+   "links": [
+    {
+     "url": "https://github.com/o/shop/pull/17",
+     "label": "Pull request #17"
+    }
+   ],
+   "last": {
+    "id": 88,
+    "ts": 1799740800000,
+    "who": "tcb",
+    "text": "Done",
+    "detail": null,
+    "tone": "good"
+   },
+   "updated_at": 1799740800000,
+   "agents": []
+  }
+ ],
+ "feed": [
+  {
+   "id": 16,
+   "ts": 1800000000000,
+   "who": "tcb",
+   "text": "Done",
+   "detail": null,
+   "tone": "good",
+   "item": "WI-5",
+   "title": "finished 0"
+  },
+  {
+   "id": 14,
+   "ts": 1799996400000,
+   "who": "review",
+   "text": "gave the verdict pass",
+   "detail": null,
+   "tone": "good",
+   "item": "WI-5",
+   "title": "finished 0"
+  },
+  {
+   "id": 22,
+   "ts": 1799978400000,
+   "who": "tcb",
+   "text": "Dropped",
+   "detail": "b: pass",
+   "tone": "plain",
+   "item": "WI-6",
+   "title": "finished 1"
+  },
+  {
+   "id": 20,
+   "ts": 1799974800000,
+   "who": "review",
+   "text": "gave the verdict fail",
+   "detail": null,
+   "tone": "bad",
+   "item": "WI-6",
+   "title": "finished 1"
+  },
+  {
+   "id": 28,
+   "ts": 1799956800000,
+   "who": "tcb",
+   "text": "Cancelled",
+   "detail": "b: pass",
+   "tone": "plain",
+   "item": "WI-7",
+   "title": "finished 2"
+  },
+  {
+   "id": 26,
+   "ts": 1799953200000,
+   "who": "review",
+   "text": "gave the verdict pass",
+   "detail": null,
+   "tone": "good",
+   "item": "WI-7",
+   "title": "finished 2"
+  },
+  {
+   "id": 34,
+   "ts": 1799935200000,
+   "who": "tcb",
+   "text": "Done",
+   "detail": null,
+   "tone": "good",
+   "item": "WI-8",
+   "title": "finished 3"
+  },
+  {
+   "id": 32,
+   "ts": 1799931600000,
+   "who": "review",
+   "text": "gave the verdict fail",
+   "detail": null,
+   "tone": "bad",
+   "item": "WI-8",
+   "title": "finished 3"
+  },
+  {
+   "id": 40,
+   "ts": 1799913600000,
+   "who": "tcb",
+   "text": "Dropped",
+   "detail": "b: pass",
+   "tone": "plain",
+   "item": "WI-9",
+   "title": "finished 4"
+  },
+  {
+   "id": 38,
+   "ts": 1799910000000,
+   "who": "review",
+   "text": "gave the verdict pass",
+   "detail": null,
+   "tone": "good",
+   "item": "WI-9",
+   "title": "finished 4"
+  },
+  {
+   "id": 52,
+   "ts": 1799870400000,
+   "who": "tcb",
+   "text": "Done",
+   "detail": null,
+   "tone": "good",
+   "item": "WI-11",
+   "title": "finished 6"
+  },
+  {
+   "id": 50,
+   "ts": 1799866800000,
+   "who": "review",
+   "text": "gave the verdict pass",
+   "detail": null,
+   "tone": "good",
+   "item": "WI-11",
+   "title": "finished 6"
+  },
+  {
+   "id": 70,
+   "ts": 1799805600000,
+   "who": "tcb",
+   "text": "Done",
+   "detail": null,
+   "tone": "good",
+   "item": "WI-14",
+   "title": "finished 9"
+  },
+  {
+   "id": 68,
+   "ts": 1799802000000,
+   "who": "review",
+   "text": "gave the verdict fail",
+   "detail": null,
+   "tone": "bad",
+   "item": "WI-14",
+   "title": "finished 9"
+  }
+ ],
+ "system": {
+  "agents": 0,
+  "max_agents": 4,
+  "coordinators": 0,
+  "queued": 0,
+  "polls": [],
+  "schedules": [],
+  "repos": [],
+  "sources": [
+   {
+    "id": "manual",
+    "kind": "manual",
+    "title": "manual",
+    "description": null,
+    "choose": [
+     "repo",
+     "autonomy"
+    ]
+   }
+  ],
+  "routes": [
+   {
+    "id": "main",
+    "title": "main"
+   }
+  ]
+ },
+ "sections": [
+  {
+   "id": "your_move",
+   "title": "Needs you",
+   "items": [
+    {
+     "id": 1,
+     "key": "WI-1",
+     "ext_key": null,
+     "title": "open blocked",
+     "stage_title": "Build",
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799982000000,
+     "updated_at": 1799996400000,
+     "name": "open blocked",
+     "status": "blocked",
+     "stage": "a",
+     "autonomy": "a2",
+     "section": "your_move",
+     "section_since": 1799982000000,
+     "old": false,
+     "reason": "blocked: no such file",
+     "progress": [],
+     "rev": 2,
+     "repo": "/repos/shop",
+     "created_at": 1799978400000
+    },
+    {
+     "id": 3,
+     "key": "WI-3",
+     "ext_key": null,
+     "title": "open question",
+     "stage_title": "Build",
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799982000000,
+     "updated_at": 1799996400000,
+     "name": "open question",
+     "status": "active",
+     "stage": "a",
+     "autonomy": "a2",
+     "section": "your_move",
+     "section_since": 1799982000000,
+     "old": false,
+     "reason": "agent asks: Which VAT table?",
+     "progress": [],
+     "rev": 2,
+     "repo": "/repos/shop",
+     "created_at": 1799978400000
+    },
+    {
+     "id": 2,
+     "key": "WI-2",
+     "ext_key": null,
+     "title": "open approval",
+     "stage_title": "Ship",
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799996400000,
+     "updated_at": 1799996400000,
+     "name": "open approval",
+     "status": "active",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "your_move",
+     "section_since": 1799996400000,
+     "old": false,
+     "reason": "waits for your approval (G1)",
+     "progress": [],
+     "rev": 3,
+     "repo": "/repos/shop",
+     "created_at": 1799978400000
+    }
+   ]
+  },
+  {
+   "id": "agent_working",
+   "title": "Working",
+   "items": [
+    {
+     "id": 4,
+     "key": "WI-4",
+     "ext_key": null,
+     "title": "open running",
+     "stage_title": "Build",
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799982000000,
+     "updated_at": 1799996400000,
+     "name": "open running",
+     "status": "active",
+     "stage": "a",
+     "autonomy": "a2",
+     "section": "agent_working",
+     "section_since": 1799982000000,
+     "old": false,
+     "reason": "build running",
+     "progress": [],
+     "rev": 2,
+     "repo": "/repos/shop",
+     "created_at": 1799978400000
+    }
+   ]
+  },
+  {
+   "id": "waiting",
+   "title": "Waiting",
+   "items": []
+  },
+  {
+   "id": "done",
+   "title": "Done",
+   "items": [
+    {
+     "id": 5,
+     "key": "WI-5",
+     "ext_key": null,
+     "title": "finished 0",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1800000000000,
+     "updated_at": 1800000000000,
+     "name": "finished 0",
+     "status": "done",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1800000000000,
+     "old": false,
+     "reason": "done",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799982000000
+    },
+    {
+     "id": 6,
+     "key": "WI-6",
+     "ext_key": null,
+     "title": "finished 1",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799978400000,
+     "updated_at": 1799978400000,
+     "name": "finished 1",
+     "status": "dropped",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799978400000,
+     "old": false,
+     "reason": "dropped",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799960400000
+    },
+    {
+     "id": 7,
+     "key": "WI-7",
+     "ext_key": null,
+     "title": "finished 2",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799956800000,
+     "updated_at": 1799956800000,
+     "name": "finished 2",
+     "status": "cancelled",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799956800000,
+     "old": false,
+     "reason": "cancelled",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799938800000
+    },
+    {
+     "id": 8,
+     "key": "WI-8",
+     "ext_key": null,
+     "title": "finished 3",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799935200000,
+     "updated_at": 1799935200000,
+     "name": "finished 3",
+     "status": "done",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799935200000,
+     "old": false,
+     "reason": "done",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799917200000
+    },
+    {
+     "id": 9,
+     "key": "WI-9",
+     "ext_key": null,
+     "title": "finished 4",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799913600000,
+     "updated_at": 1799913600000,
+     "name": "finished 4",
+     "status": "dropped",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799913600000,
+     "old": false,
+     "reason": "dropped",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799895600000
+    },
+    {
+     "id": 10,
+     "key": "WI-10",
+     "ext_key": null,
+     "title": "finished 5",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799892000000,
+     "updated_at": 1799892000000,
+     "name": "finished 5",
+     "status": "cancelled",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799892000000,
+     "old": true,
+     "reason": "cancelled",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799874000000
+    },
+    {
+     "id": 11,
+     "key": "WI-11",
+     "ext_key": null,
+     "title": "finished 6",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799870400000,
+     "updated_at": 1799870400000,
+     "name": "finished 6",
+     "status": "done",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799870400000,
+     "old": false,
+     "reason": "done",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799852400000
+    },
+    {
+     "id": 12,
+     "key": "WI-12",
+     "ext_key": null,
+     "title": "finished 7",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799848800000,
+     "updated_at": 1799848800000,
+     "name": "finished 7",
+     "status": "dropped",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799848800000,
+     "old": true,
+     "reason": "dropped",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799830800000
+    },
+    {
+     "id": 13,
+     "key": "WI-13",
+     "ext_key": null,
+     "title": "finished 8",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799827200000,
+     "updated_at": 1799827200000,
+     "name": "finished 8",
+     "status": "cancelled",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799827200000,
+     "old": true,
+     "reason": "cancelled",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799809200000
+    },
+    {
+     "id": 14,
+     "key": "WI-14",
+     "ext_key": null,
+     "title": "finished 9",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799805600000,
+     "updated_at": 1799805600000,
+     "name": "finished 9",
+     "status": "done",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799805600000,
+     "old": false,
+     "reason": "done",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799787600000
+    },
+    {
+     "id": 15,
+     "key": "WI-15",
+     "ext_key": null,
+     "title": "finished 10",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799784000000,
+     "updated_at": 1799784000000,
+     "name": "finished 10",
+     "status": "dropped",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799784000000,
+     "old": true,
+     "reason": "dropped",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799766000000
+    },
+    {
+     "id": 16,
+     "key": "WI-16",
+     "ext_key": null,
+     "title": "finished 11",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799762400000,
+     "updated_at": 1799762400000,
+     "name": "finished 11",
+     "status": "cancelled",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799762400000,
+     "old": true,
+     "reason": "cancelled",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799744400000
+    },
+    {
+     "id": 17,
+     "key": "WI-17",
+     "ext_key": null,
+     "title": "finished 12",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799740800000,
+     "updated_at": 1799740800000,
+     "name": "finished 12",
+     "status": "done",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799740800000,
+     "old": false,
+     "reason": "done",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799722800000
+    },
+    {
+     "id": 18,
+     "key": "WI-18",
+     "ext_key": null,
+     "title": "finished 13",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799719200000,
+     "updated_at": 1799719200000,
+     "name": "finished 13",
+     "status": "dropped",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799719200000,
+     "old": true,
+     "reason": "dropped",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799701200000
+    },
+    {
+     "id": 19,
+     "key": "WI-19",
+     "ext_key": null,
+     "title": "finished 14",
+     "stage_title": null,
+     "visit": 1,
+     "max_visits": "unbounded",
+     "entered_at": 1799697600000,
+     "updated_at": 1799697600000,
+     "name": "finished 14",
+     "status": "cancelled",
+     "stage": "b",
+     "autonomy": "a2",
+     "section": "done",
+     "section_since": 1799697600000,
+     "old": true,
+     "reason": "cancelled",
+     "progress": [],
+     "rev": 1,
+     "repo": "/repos/shop",
+     "created_at": 1799679600000
+    }
+   ]
+  }
+ ],
+ "your_move": 3
+}

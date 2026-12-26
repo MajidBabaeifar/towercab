@@ -147,8 +147,8 @@ test('mcp: tools listed by role', async () => {
     const it = b.e.create({ title: 'mcp' });
     const coord = b.hub.coordId(it.id);
     await until(() => b.store.session(coord));
-    const list = async (session: string) => {
-      const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/cli/tcb.ts', 'mcp'], {
+    const list = async (session: string, entry: string[]) => {
+      const p = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', ...entry], {
         env: { ...process.env, TCB_URL: `http://127.0.0.1:${b.srv.port}`, TCB_TOKEN: b.srv.token, TCB_SESSION: session },
       });
       let out = '';
@@ -165,8 +165,11 @@ test('mcp: tools listed by role', async () => {
         .split('\n')
         .map((l) => JSON.parse(l));
     };
-    const [init, tools, call] = await list(coord);
+    const [init, tools, call] = await list(coord, ['src/cli/mcp.mjs']);
     assert.equal(init.result.serverInfo.name, 'tcb');
+    // agents already running have the command in their settings
+    const [, viaCommand] = await list(coord, ['src/cli/tcb.ts', 'mcp']);
+    assert.deepEqual(viaCommand, tools);
     const names = tools.result.tools.map((t: { name: string }) => t.name);
     assert.ok(names.includes('tcb_op') && names.includes('tcb_spawn') && !names.includes('tcb_create'));
     assert.match(call.result.content[0].text, /"id": "WI-1"/);

@@ -531,6 +531,25 @@ the person can start its task at once.
   `schedule: Start now makes the task at once, and tcb load does the same`,
   `schedule: a scheduled task goes through its flow like any other`
 
+### ENG-35 · Finished work costs nothing
+
+A server where nothing happens does almost nothing, and showing the page costs the same however
+much work is finished.
+
+- The hub's tick (every 400 ms) reads only live sessions, open decisions and, each second, open
+  items and finished ones not yet seen in Done (CLI-9). It notices the same things as quickly.
+- `GET /api/state` reads open items in full and of finished ones only the list of ids. What it says
+  about a finished item is worked out once and kept in memory (`Store.keep`) until anything about
+  that item is written: the item, its trail, visits, section, step runs, decisions, sessions or
+  events. Every write goes through `Store`, which drops what was kept, so the page never shows
+  something old. An item's age is worked out each time, and so is what its agents do while a session
+  of it still runs.
+- A statement is prepared once. Indexes on the item and the status keep SQLite from walking whole
+  tables; a database from an earlier version gets them when the server starts.
+- Verified by: `light: an idle tick and a page refresh read no more with hundreds of finished items`,
+  `light: the page gets the same answer about open and finished items as before`,
+  `light: whatever changes about a finished item shows at the next refresh`
+
 ## Out of scope
 
 - Several people; items move between workflow versions.
