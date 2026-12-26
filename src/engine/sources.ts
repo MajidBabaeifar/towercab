@@ -1,8 +1,10 @@
 // Loading items from sources (WF-5): manual, mock fixtures, plugin modules, and starting a schedule now (ENG-31).
 
+import { createHash } from 'node:crypto';
 import { globSync, readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { resolveRepo } from '../repos.ts';
 import type { CreateInput, Engine } from './engine.ts';
@@ -44,6 +46,58 @@ function sameRepo(e: Engine, a: string, b: string): boolean {
   return id(a) === id(b);
 }
 
+type PluginModule = { load?: (options: unknown, ctx: { home: string; mode: string }) => Promise<Fixture[]> | Fixture[] };
+
+// WF-31: Node keeps a module for good once imported, so a changed plugin is imported again under a
+// new address (`?tcb-plugin=<n>`), and the hook gives its relative imports the same one.
+const PARAM = 'tcb-plugin';
+const loaded = new Map<string, { hash: string; files: string[]; mod: PluginModule }>();
+const filesOf = new Map<string, Set<string>>();
+let generation = 0;
+
+registerHooks({
+  resolve(specifier, context, next) {
+    const r = next(specifier, context);
+    const tag = context.parentURL && /^\.\.?\//.test(specifier) && r.url.startsWith('file:') ? new URL(context.parentURL).searchParams.get(PARAM) : null;
+    if (!tag) return r;
+    const url = new URL(r.url);
+    filesOf.get(tag)?.add(fileURLToPath(url));
+    url.searchParams.set(PARAM, tag);
+    return { ...r, url: url.href };
+  },
+});
+
+function hashFiles(files: string[]): string {
+  const h = createHash('sha256');
+  for (const f of files) {
+    let body: Buffer | string;
+    try {
+      body = readFileSync(f);
+    } catch {
+      body = 'missing';
+    }
+    h.update(`${f}\0${body.length}\0`).update(body);
+  }
+  return h.digest('hex');
+}
+
+/** The plugin's code as it is on disk: imported again only when it or a helper it imports changed. */
+async function importPlugin(file: string): Promise<PluginModule> {
+  const known = loaded.get(file);
+  if (known && hashFiles(known.files) === known.hash) return known.mod;
+  const tag = String(++generation);
+  const files = new Set([file]);
+  filesOf.set(tag, files);
+  try {
+    // a failed import is thrown, never replaced by the old code; the next check tries a new address
+    const mod = (await import(`${pathToFileURL(file).href}?${PARAM}=${tag}`)) as PluginModule;
+    loaded.set(file, { hash: hashFiles([...files]), files: [...files], mod });
+    return mod;
+  } finally {
+    filesOf.delete(tag);
+  }
+}
+
 /** `poll` (ENG-21): only tickets that never had an item, and no `loaded` event; the poller notes what is new. */
 export async function loadSource(e: Engine, sourceId: string, opts: { repo?: string; poll?: boolean } = {}): Promise<LoadReport> {
   const src = e.global().sources[sourceId];
@@ -63,9 +117,7 @@ export async function loadSource(e: Engine, sourceId: string, opts: { repo?: str
       fixtures.push(...(Array.isArray(data) ? data : [data]));
     }
   } else {
-    const mod = (await import(pathToFileURL(resolve(e.home, src.module as string)).href)) as {
-      load?: (options: unknown, ctx: { home: string; mode: string }) => Promise<Fixture[]> | Fixture[];
-    };
+    const mod = await importPlugin(resolve(e.home, src.module as string));
     if (typeof mod.load !== 'function') throw new Error(`plugin ${src.module} has no load(options, ctx) export`);
     fixtures = await mod.load(src.options ?? {}, { home: e.home, mode: e.mode });
   }

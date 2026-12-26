@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runOp } from '../src/engine/ops.ts';
@@ -234,6 +234,41 @@ stages: [{ id: a, steps: [{ id: x, actor: hold }] }]
     const all = await loadSource(b.e, 'fx');
     assert.deepEqual(all.created.map((c) => c.name), ['elsewhere (T-4)', 'elsewhere too (T-5)']);
     assert.equal(all.other_repos, 0);
+  } finally {
+    await b.close();
+  }
+});
+
+test('sources: a changed plugin and its helper are loaded again, after a reload too', async () => {
+  const yaml = YAML.replace(/ {2}fx:\n {4}kind: mock\n {4}path: fx\/\*\.yaml\n/, '  fx:\n    kind: plugin\n    module: plugin.mjs\n');
+  const plugin = (prefix: string) => `import { appendFileSync } from 'node:fs';
+import { word } from './lib/word.mjs';
+export function load() {
+  return [{ ref: '${prefix}-' + word, title: '${prefix} ' + word, state: 'ready', level: 'a2' }];
+}
+appendFileSync(new URL('imports', import.meta.url), 'x');
+`;
+  const helper = (w: string) => `export const word = '${w}';\n`;
+  const home = tmpHome(yaml, { 'plugin.mjs': plugin('old'), 'lib/word.mjs': helper('one') });
+  const b = await boot(home, { hub: false });
+  const titles = async () => (await loadSource(b.e, 'fx')).created.map((c) => c.name);
+  const imports = () => readFileSync(join(home, 'imports'), 'utf8').length;
+  try {
+    assert.deepEqual(await titles(), ['old one (old-one)']);
+    assert.deepEqual(await titles(), [], 'unchanged: the same ticket is skipped');
+    assert.equal(imports(), 1, 'an unchanged plugin is not imported again');
+    writeFileSync(join(home, 'lib/word.mjs'), helper('two'));
+    assert.deepEqual(await titles(), ['old two (old-two)']);
+    writeFileSync(join(home, 'plugin.mjs'), plugin('new'));
+    assert.equal(b.e.reload().ok, true);
+    assert.deepEqual(await titles(), ['new two (new-two)']);
+    assert.equal(imports(), 3);
+    writeFileSync(join(home, 'lib/word.mjs'), 'export const word = ;\n');
+    await assert.rejects(loadSource(b.e, 'fx'), SyntaxError);
+    await assert.rejects(loadSource(b.e, 'fx'), SyntaxError, 'a broken helper fails every check, never the old code');
+    writeFileSync(join(home, 'lib/word.mjs'), helper('three'));
+    assert.deepEqual(await titles(), ['new three (new-three)']);
+    assert.equal(imports(), 4);
   } finally {
     await b.close();
   }

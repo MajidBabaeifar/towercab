@@ -443,6 +443,24 @@ sources:
   `schedule: paused stops a schedule without deleting it`,
   `schedule: a field the schedule does not give is asked for like for any task`
 
+### WF-31 · A changed plugin is used without a restart
+
+When a source's plugin file changes, Towercab runs the new code from the next check on, without a
+restart of the server.
+
+- Every way a plugin source is read (its regular check, ENG-21; `tcb load`; any check after `tcb
+  reload`) first compares the plugin and the files it imported with what was loaded before
+  (content, not time). A change to any of them imports the plugin again under a new address
+  (`<file>?tcb-plugin=<n>`); an unchanged plugin is not imported again, so a long-running server
+  keeps one copy per version that was actually used.
+- Files the plugin imports by a relative path (`./helper.mjs`, `../lib/x.mjs`), and the relative
+  imports of those, are loaded again with it. Packages (`node_modules`), `node:` modules, absolute
+  paths and files read with `require` are not: a change to those needs a restart of the server.
+- A plugin that fails to load after a change fails that check like any failing source (the error
+  of `tcb load`, or `poll_failed`, ENG-21), and the next check tries it again; the old code is never
+  used in its place.
+- Verified by: `sources: a changed plugin and its helper are loaded again, after a reload too`
+
 ## Out of scope
 
 - Migrating items between workflow versions.
