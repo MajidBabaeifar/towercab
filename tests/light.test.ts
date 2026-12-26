@@ -7,6 +7,14 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { Engine } from '../src/engine/engine.ts';
+import { Hub } from '../src/engine/hub.ts';
+import { runOp } from '../src/engine/ops.ts';
+import { WfServer } from '../src/server/server.ts';
+import { Store } from '../src/store.ts';
+import { countReads, pretendLive, type Reads, seeded, T0 } from './seed.ts';
+
+const plain = (v: unknown) => JSON.parse(JSON.stringify(v)) as unknown;
 
 /** Runs a command of tcb with this input; what it printed, and how it ended. */
 async function run(args: string[], input: string, env: Record<string, string>) {
@@ -81,5 +89,107 @@ test('light: the hook allows, refuses and asks, and lets Claude Code decide when
     }
   } finally {
     srv.close();
+  }
+});
+
+/** No statement may walk a whole table that history fills. */
+function assertNoScans(store: Store, r: Reads) {
+  for (const sql of r.sql)
+    for (const step of store.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[])
+      assert.doesNotMatch(step.detail, /^SCAN (items|sessions|events|trail|step_runs|decisions|visits)\b/, sql);
+}
+
+/** What one more idle tick and one more page refresh read, with this many finished items and two agents running. */
+function idleReads(finished: number) {
+  const s = seeded(finished);
+  try {
+    pretendLive(s.e, 'wi4-build-1');
+    pretendLive(s.e, 'wi4-coordinator');
+    // the last item's coordinator ended with a message still waiting for it
+    s.hub.queue(`wi${4 + finished}-coordinator`, 'finished', false, 4 + finished);
+    const tick = () => {
+      // a second later, so the tick looks at the sections too
+      s.clock.t += 1000;
+      (s.hub as unknown as { tick(): void }).tick();
+    };
+    tick();
+    s.srv.state();
+    const r = { tick: countReads(tick), state: countReads(() => void s.srv.state()) };
+    assertNoScans(s.store, r.tick);
+    assertNoScans(s.store, r.state);
+    return r;
+  } finally {
+    s.close();
+  }
+}
+
+test('light: an idle tick and a page refresh read no more with hundreds of finished items', () => {
+  const few = idleReads(10);
+  const many = idleReads(400);
+  assert.ok(few.tick.calls > 0 && few.state.calls > 0);
+  assert.equal(many.tick.calls, few.tick.calls);
+  assert.equal(many.tick.rows, few.tick.rows);
+  assert.equal(many.state.calls, few.state.calls);
+  // the one thing a refresh reads about finished items is the list of their ids
+  assert.equal(many.state.rows - few.state.rows, 390);
+  assert.equal(many.tick.prepared + many.state.prepared, 0);
+});
+
+test('light: the page gets the same answer about open and finished items as before', () => {
+  const s = seeded(15);
+  try {
+    // tests/fixtures/state.json is what the server answered for this store before finished items were kept
+    const before = JSON.parse(readFileSync('tests/fixtures/state.json', 'utf8')) as unknown;
+    assert.deepEqual(plain(s.srv.state()), before);
+    assert.deepEqual(plain(s.srv.state()), before, 'and again, from what was kept');
+  } finally {
+    s.close();
+  }
+});
+
+test('light: whatever changes about a finished item shows at the next refresh', async () => {
+  const s = seeded(9);
+  /** The answer of a server that has kept nothing. */
+  const fresh = () => {
+    const store = new Store(join(s.home, 'run', 'tcb.db'));
+    const e = new Engine({ home: s.home, store, clock: s.clock, sessions: s.e.sessions });
+    e.latest = s.e.latest;
+    try {
+      return plain(new WfServer(e, new Hub(e)).state());
+    } finally {
+      store.close();
+    }
+  };
+  const id = 5; // finished 0, in the feed and among the last finished
+  let last = plain(s.srv.state());
+  const changed = async (what: string, change: () => unknown) => {
+    await change();
+    const now = plain(s.srv.state());
+    assert.deepEqual(now, fresh(), what);
+    assert.notDeepEqual(now, last, `${what}: the page shows it`);
+    last = now;
+  };
+  try {
+    const run = s.store.stepRuns(id)[0];
+    await changed('renamed', () => runOp(s.e, id, { action: 'name', args: ['better name'], reason: 'clearer' }));
+    await changed('a late report', () => s.store.patchStepRun(run.id, { outputs: { report: { summary: 'Merged it: https://example.com/x' } } }));
+    await changed('an event', () => s.e.event(id, 'proposal_failed', { error: 'too late' }));
+    await changed('its section', () => s.store.setItemSection(id, 'done', T0 - 3 * 3600_000));
+    await changed('its coordinator runs', () => pretendLive(s.e, `wi${id}-coordinator`));
+    await changed('and writes', () => {
+      s.clock.t += 60_000;
+    });
+    await changed('and stops', () => s.e.sessions.live.delete(`wi${id}-coordinator`));
+    await changed('a cancelled one grows old', () => {
+      s.clock.t += 20 * 3600_000;
+    });
+    await changed('visited again', () => {
+      s.store.setVisits(id, 'b', 3);
+      s.store.addTrail(id, 'done', 0, 'again', s.clock.t);
+    });
+    await changed('open again', () => s.store.patchItem(id, { status: 'blocked', blocked_reason: 'reopened' }, s.clock.t));
+    await changed('finished for good', () => s.store.patchItem(id, { status: 'done' }, s.clock.t));
+  } finally {
+    s.close();
   }
 });

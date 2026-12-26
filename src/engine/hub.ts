@@ -63,6 +63,8 @@ export const TOOL_DOCS: Record<string, { description: string; properties: Record
 interface Pending {
   events: string[];
   firstAt: number;
+  /** the item whose coordinator this waits for, when known */
+  item?: number;
   important: boolean;
 }
 
@@ -152,7 +154,10 @@ export class Hub {
   }
 
   liveCoordinators(): SessionRow[] {
-    return this.e.store.sessions().filter((s) => s.role === 'coordinator' && this.e.sessions.get(s.id));
+    return [...this.e.sessions.live.keys()]
+      .map((id) => this.e.store.session(id))
+      .filter((s) => s?.role === 'coordinator')
+      .sort((a, b) => a!.started_at - b!.started_at) as SessionRow[];
   }
 
   async startCoordinator(itemId: number, wake = false): Promise<void> {
@@ -313,19 +318,21 @@ export class Hub {
     if (i >= 0) p.events[i] = `${p.events[i]} · ${text}`;
     else p.events.push(it ? informLine(it, [text]) : text);
     p.important ||= important;
+    p.item ??= item;
     this.pending.set(sid, p);
   }
 
   private tick() {
     const now = this.e.now();
     for (const [sid, p] of this.pending) {
-      const row = this.e.store.session(sid);
+      const live = this.e.sessions.get(sid);
+      // ENG-35: a sleeping or ended coordinator is read again only after something about its item changed
+      const row = live || p.item === undefined ? this.e.store.session(sid) : this.e.store.keep(p.item, 'coordinator', () => this.e.store.session(sid));
       const host = this.e.global().coordinator;
       if (!row || !host) {
         this.pending.delete(sid);
         continue;
       }
-      const live = this.e.sessions.get(sid);
       if (!live) {
         if (p.important && row.state === 'hibernated') void this.wake(sid);
         continue;
@@ -340,8 +347,7 @@ export class Hub {
       this.pending.delete(sid);
     }
     // hibernate idle, unviewed hosts
-    for (const s of this.e.store.sessions()) {
-      if (s.role !== 'coordinator') continue;
+    for (const s of this.liveCoordinators()) {
       const live = this.e.sessions.get(s.id);
       if (!live || this.viewers.get(s.id) || this.pending.has(s.id)) continue;
       const host = this.e.global().coordinator;
@@ -363,7 +369,7 @@ export class Hub {
     // when each open item entered its section, noticed within a second even if nobody looks (CLI-9)
     if (now - this.sectionsAt >= 1000) {
       this.sectionsAt = now;
-      for (const it of this.e.store.items()) if (!FINAL.includes(it.status) || this.e.store.itemSection(it.id)?.section !== 'done') this.section(it);
+      for (const it of [...this.e.store.openItems(), ...this.e.store.finishedUnseen()]) this.section(it);
     }
     // a session that stops at a prompt in its terminal, or leaves one: the page hears it at once, and
     // the coordinator is told once about a child's (UI-13)

@@ -2,7 +2,7 @@
 
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 export type ItemStatus = 'active' | 'blocked' | 'done' | 'dropped' | 'cancelled';
 export const FINAL: ItemStatus[] = ['done', 'dropped', 'cancelled'];
@@ -130,6 +130,13 @@ CREATE TABLE IF NOT EXISTS standing_orders (stage TEXT PRIMARY KEY, choice TEXT,
 CREATE TABLE IF NOT EXISTS owner_prompts (id INTEGER PRIMARY KEY, session_id TEXT, ts INTEGER, text TEXT);
 CREATE TABLE IF NOT EXISTS agent_actions (id INTEGER PRIMARY KEY, session_id TEXT, item_id INTEGER, ts INTEGER, action TEXT);
 CREATE TABLE IF NOT EXISTS item_sections (item_id INTEGER PRIMARY KEY, section TEXT, since INTEGER);
+CREATE INDEX IF NOT EXISTS items_status ON items (status);
+CREATE INDEX IF NOT EXISTS trail_item ON trail (item_id);
+CREATE INDEX IF NOT EXISTS step_runs_item ON step_runs (item_id);
+CREATE INDEX IF NOT EXISTS decisions_item ON decisions (item_id);
+CREATE INDEX IF NOT EXISTS decisions_status ON decisions (status);
+CREATE INDEX IF NOT EXISTS sessions_item ON sessions (item_id);
+CREATE INDEX IF NOT EXISTS events_item ON events (item_id);
 `;
 
 const JSON_COLS: Record<string, string[]> = {
@@ -150,6 +157,8 @@ type Param = string | number | null | bigint | Uint8Array;
 
 export class Store {
   db: DatabaseSync;
+  private statements = new Map<string, StatementSync>();
+  private kept = new Map<number, Map<string, unknown>>();
   constructor(file: string) {
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
@@ -170,17 +179,39 @@ export class Store {
       return r;
     } catch (e) {
       this.db.exec('ROLLBACK');
+      this.kept.clear();
       throw e;
     }
   }
+  /** The statement for this SQL, prepared once. */
+  private sql(sql: string): StatementSync {
+    let s = this.statements.get(sql);
+    if (!s) this.statements.set(sql, (s = this.db.prepare(sql)));
+    return s;
+  }
+  /** ENG-35: what `read` works out from an item's rows, kept until anything about the item is written:
+   * the item, its trail, visits, section, step runs, decisions, sessions or events. */
+  keep<T>(item: number, what: string, read: () => T): T {
+    const had = this.kept.get(item);
+    if (had?.has(what)) return had.get(what) as T;
+    const v = read();
+    // `read` may itself have written, which drops what was kept
+    const now = this.kept.get(item) ?? new Map<string, unknown>();
+    this.kept.set(item, now.set(what, v));
+    return v;
+  }
+  /** Something about this item was written, so nothing kept about it counts any more. */
+  private touch(item: unknown) {
+    this.kept.delete(item as number);
+  }
   private all<T>(table: string, sql: string, ...p: Param[]): T[] {
-    return (this.db.prepare(sql).all(...p) as Record<string, unknown>[]).map((r) => decode<T>(table, r) as T);
+    return (this.sql(sql).all(...p) as Record<string, unknown>[]).map((r) => decode<T>(table, r) as T);
   }
   private one<T>(table: string, sql: string, ...p: Param[]): T | undefined {
-    return decode<T>(table, this.db.prepare(sql).get(...p) as Record<string, unknown> | undefined);
+    return decode<T>(table, this.sql(sql).get(...p) as Record<string, unknown> | undefined);
   }
   private run(sql: string, ...p: Param[]) {
-    return this.db.prepare(sql).run(...p);
+    return this.sql(sql).run(...p);
   }
   private enc(table: string, k: string, v: unknown): Param {
     if ((JSON_COLS[table] ?? []).includes(k)) return JSON.stringify(v ?? null);
@@ -193,17 +224,19 @@ export class Store {
       `INSERT INTO ${table} (${ks.join(',')}) VALUES (${ks.map(() => '?').join(',')})`,
       ...ks.map((k) => this.enc(table, k, row[k])),
     );
+    this.touch(row.item_id);
     return Number(r.lastInsertRowid);
   }
   private update(table: string, key: string, id: Param, patch: Record<string, unknown>) {
     const ks = Object.keys(patch);
     if (!ks.length) return;
-    this.run(`UPDATE ${table} SET ${ks.map((k) => `${k} = ?`).join(', ')} WHERE ${key} = ?`, ...ks.map((k) => this.enc(table, k, patch[k])), id);
+    const sql = `UPDATE ${table} SET ${ks.map((k) => `${k} = ?`).join(', ')} WHERE ${key} = ? RETURNING ${table === 'items' ? 'id' : 'item_id'} AS item`;
+    for (const r of this.sql(sql).all(...ks.map((k) => this.enc(table, k, patch[k])), id)) this.touch(r.item);
   }
 
   // meta
   meta(k: string): string | undefined {
-    return (this.db.prepare('SELECT v FROM meta WHERE k = ?').get(k) as { v: string } | undefined)?.v;
+    return (this.sql('SELECT v FROM meta WHERE k = ?').get(k) as { v: string } | undefined)?.v;
   }
   setMeta(k: string, v: string) {
     this.run('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, v);
@@ -211,15 +244,15 @@ export class Store {
 
   // versions
   addVersion(source: string, json: string, now: number): number {
-    const last = this.db.prepare('SELECT id, json FROM versions ORDER BY id DESC LIMIT 1').get() as { id: number; json: string } | undefined;
+    const last = this.sql('SELECT id, json FROM versions ORDER BY id DESC LIMIT 1').get() as { id: number; json: string } | undefined;
     if (last && last.json === json) return last.id;
     return this.insert('versions', { created_at: now, source, json });
   }
   version(id: number): { id: number; json: string; source: string } | undefined {
-    return this.db.prepare('SELECT * FROM versions WHERE id = ?').get(id) as never;
+    return this.sql('SELECT * FROM versions WHERE id = ?').get(id) as never;
   }
   latestVersion(): { id: number; json: string; source: string } | undefined {
-    return this.db.prepare('SELECT * FROM versions ORDER BY id DESC LIMIT 1').get() as never;
+    return this.sql('SELECT * FROM versions ORDER BY id DESC LIMIT 1').get() as never;
   }
 
   // items
@@ -232,6 +265,19 @@ export class Store {
   }
   items(): Item[] {
     return this.all<Item>('items', 'SELECT * FROM items ORDER BY id');
+  }
+  openItems(): Item[] {
+    return this.all<Item>('items', "SELECT * FROM items WHERE status IN ('active','blocked') ORDER BY id");
+  }
+  finishedIds(): number[] {
+    return (this.sql("SELECT id FROM items WHERE status IN ('done','dropped','cancelled') ORDER BY id").all() as { id: number }[]).map((r) => r.id);
+  }
+  /** Finished items not yet seen in Done (CLI-9). */
+  finishedUnseen(): Item[] {
+    return this.all<Item>(
+      'items',
+      "SELECT * FROM items WHERE status IN ('done','dropped','cancelled') AND NOT EXISTS (SELECT 1 FROM item_sections s WHERE s.item_id = items.id AND s.section = 'done') ORDER BY id",
+    );
   }
   openItemForRef(source: string, ref: string): Item | undefined {
     return this.one<Item>(
@@ -256,32 +302,35 @@ export class Store {
 
   /** The section an item was last seen in and since when (CLI-9). */
   itemSection(item: number): { section: string; since: number } | undefined {
-    return this.db.prepare('SELECT section, since FROM item_sections WHERE item_id = ?').get(item) as never;
+    return this.sql('SELECT section, since FROM item_sections WHERE item_id = ?').get(item) as never;
   }
   setItemSection(item: number, section: string, since: number) {
     this.run('INSERT INTO item_sections (item_id, section, since) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET section = excluded.section, since = excluded.since', item, section, since);
+    this.touch(item);
   }
 
   // visits and trail
   visits(item: number, stage: string): number {
-    return (this.db.prepare('SELECT count FROM visits WHERE item_id = ? AND stage = ?').get(item, stage) as { count: number } | undefined)?.count ?? 0;
+    return (this.sql('SELECT count FROM visits WHERE item_id = ? AND stage = ?').get(item, stage) as { count: number } | undefined)?.count ?? 0;
   }
   allVisits(item: number): Record<string, number> {
-    const rows = this.db.prepare('SELECT stage, count FROM visits WHERE item_id = ?').all(item) as { stage: string; count: number }[];
+    const rows = this.sql('SELECT stage, count FROM visits WHERE item_id = ?').all(item) as { stage: string; count: number }[];
     return Object.fromEntries(rows.map((r) => [r.stage, r.count]));
   }
   setVisits(item: number, stage: string, count: number) {
     this.run('INSERT INTO visits (item_id, stage, count) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET count = excluded.count', item, stage, count);
+    this.touch(item);
   }
   resetVisits(item: number, stages?: string[]) {
     if (!stages) this.run('DELETE FROM visits WHERE item_id = ?', item);
     else for (const s of stages) this.run('DELETE FROM visits WHERE item_id = ? AND stage = ?', item, s);
+    this.touch(item);
   }
   addTrail(item: number, stage: string, visit: number, reason: string, now: number): number {
     return this.insert('trail', { item_id: item, ts: now, stage, visit, reason });
   }
   trail(item: number): { id: number; ts: number; stage: string; visit: number; reason: string }[] {
-    return this.db.prepare('SELECT id, ts, stage, visit, reason FROM trail WHERE item_id = ? ORDER BY id').all(item) as never;
+    return this.sql('SELECT id, ts, stage, visit, reason FROM trail WHERE item_id = ? ORDER BY id').all(item) as never;
   }
 
   // step runs
@@ -320,7 +369,7 @@ export class Store {
   }
   /** ENG-17: answers remembered for every item, by stage. */
   rememberedAnswers(): Record<string, { choice: string; if: 'verdict_pass' | 'always' }> {
-    const rows = this.db.prepare('SELECT stage, choice, cond FROM standing_orders').all() as { stage: string; choice: string; cond: string }[];
+    const rows = this.sql('SELECT stage, choice, cond FROM standing_orders').all() as { stage: string; choice: string; cond: string }[];
     return Object.fromEntries(rows.map((r) => [r.stage, { choice: r.choice, if: r.cond as 'verdict_pass' | 'always' }]));
   }
   remember(stage: string, choice: string, cond: 'verdict_pass' | 'always', now: number) {
@@ -366,7 +415,7 @@ export class Store {
     return this.insert('events', { item_id: item, ts: now, type, data: JSON.stringify(data ?? {}) });
   }
   events(item: number, after = 0): { id: number; ts: number; type: string; data: unknown }[] {
-    return (this.db.prepare('SELECT * FROM events WHERE item_id = ? AND id > ? ORDER BY id').all(item, after) as { id: number; ts: number; type: string; data: string }[]).map(
+    return (this.sql('SELECT * FROM events WHERE item_id = ? AND id > ? ORDER BY id').all(item, after) as { id: number; ts: number; type: string; data: string }[]).map(
       (e) => ({ ...e, data: JSON.parse(e.data) }),
     );
   }
@@ -376,12 +425,12 @@ export class Store {
     this.insert('owner_prompts', { session_id: session, ts: now, text });
   }
   ownerPrompts(session: string, since: number): string[] {
-    return (this.db.prepare('SELECT text FROM owner_prompts WHERE session_id = ? AND ts >= ? ORDER BY id').all(session, since) as { text: string }[]).map((r) => r.text);
+    return (this.sql('SELECT text FROM owner_prompts WHERE session_id = ? AND ts >= ? ORDER BY id').all(session, since) as { text: string }[]).map((r) => r.text);
   }
   addAgentAction(session: string, item: number | null, action: string, now: number) {
     this.insert('agent_actions', { session_id: session, item_id: item, ts: now, action });
   }
   agentActionsSince(session: string, since: number): number {
-    return (this.db.prepare('SELECT COUNT(*) AS n FROM agent_actions WHERE session_id = ? AND ts >= ?').get(session, since) as { n: number }).n;
+    return (this.sql('SELECT COUNT(*) AS n FROM agent_actions WHERE session_id = ? AND ts >= ?').get(session, since) as { n: number }).n;
   }
 }
