@@ -1,6 +1,6 @@
 {
   "name": "towercab",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Towercab: Software Factory as Code. Write your factory as a YAML file in your repository, and run a team of coding agents from one page.",
   "type": "module",
   "license": "MIT",

@@ -1,5 +1,34 @@
 # Changelog
 
+## [4.1.0](https://github.com/MajidBabaeifar/towercab/compare/v4.0.0...v4.1.0) (2026-12-26)
+
+
+### Features
+
+* **cli:** flow check on every pull request ([#356](https://github.com/MajidBabaeifar/towercab/issues/356)) ([1d27466](https://github.com/MajidBabaeifar/towercab/commit/1d27466b1ffb3652db097ad949f27685f4d20cc8))
+* **flow:** plain flow format, version 3 ([#357](https://github.com/MajidBabaeifar/towercab/issues/357)) ([5712d03](https://github.com/MajidBabaeifar/towercab/commit/5712d030d23ef4d236e9179e16498c432aa4e517))
+* **flow:** schedules in version 3 ([#358](https://github.com/MajidBabaeifar/towercab/issues/358)) ([5a93fe8](https://github.com/MajidBabaeifar/towercab/commit/5a93fe8b16692f13aeb821594ea1263f4115738a))
+* **metrics:** see how each step of a flow is doing ([#359](https://github.com/MajidBabaeifar/towercab/issues/359)) ([91bc913](https://github.com/MajidBabaeifar/towercab/commit/91bc913a6c0c4d3b6d14d5fc547ea74a5ad6e90b))
+* **safety:** sandbox for agents ([#351](https://github.com/MajidBabaeifar/towercab/issues/351)) ([6241302](https://github.com/MajidBabaeifar/towercab/commit/6241302e3e9218d8bcdbcf5112198b2c0fb275e8))
+* **ui:** readable conversation with an agent on the Overview and History ([#367](https://github.com/MajidBabaeifar/towercab/issues/367)) ([f041dcc](https://github.com/MajidBabaeifar/towercab/commit/f041dccceb490aa8efccd1c3491f304ada2fc61f))
+
+
+### Bug Fixes
+
+* **app:** open the browser and say why when the window cannot start ([#363](https://github.com/MajidBabaeifar/towercab/issues/363)) ([2f15ef7](https://github.com/MajidBabaeifar/towercab/commit/2f15ef7e1f5197469488f631973b94ca5d07e3cb))
+* **app:** Towercab's own icon and name on Linux ([#364](https://github.com/MajidBabaeifar/towercab/issues/364)) ([6dc1e20](https://github.com/MajidBabaeifar/towercab/commit/6dc1e20870a24e3d72d839c21bcdef381f97795e))
+* **deps:** domutils 4.1 for its advisories ([#352](https://github.com/MajidBabaeifar/towercab/issues/352)) ([7d143c4](https://github.com/MajidBabaeifar/towercab/commit/7d143c4334856813f49bb9a5f83972be35ba328d))
+* remove files added by mistake with the licence change ([#349](https://github.com/MajidBabaeifar/towercab/issues/349)) ([af5d536](https://github.com/MajidBabaeifar/towercab/commit/af5d536174103ac085867e7cb40d6b23492fd4b4))
+* **safety:** sandbox test survives a read-only home ([#353](https://github.com/MajidBabaeifar/towercab/issues/353)) ([08e46f1](https://github.com/MajidBabaeifar/towercab/commit/08e46f1f44ddaf6d53f0c491e4f05761a9b67b9e))
+* **sessions:** permission prompt stays in Needs you while on screen ([#360](https://github.com/MajidBabaeifar/towercab/issues/360)) ([aca6554](https://github.com/MajidBabaeifar/towercab/commit/aca65543a216b2c1a3f868d79da31fd0507f932e))
+* **sources:** load a changed plugin again without a restart ([#365](https://github.com/MajidBabaeifar/towercab/issues/365)) ([836ceef](https://github.com/MajidBabaeifar/towercab/commit/836ceef811e363e31eb4e86a58ee5a3257ce4c71))
+* step timer and repository sync survive breaks, cancels and slow downloads ([#362](https://github.com/MajidBabaeifar/towercab/issues/362)) ([5619acb](https://github.com/MajidBabaeifar/towercab/commit/5619acb6881ec3842e476a2bd6a7e29bd49066f8))
+
+
+### Performance Improvements
+
+* use far less CPU and memory while agents work ([#368](https://github.com/MajidBabaeifar/towercab/issues/368)) ([79e808e](https://github.com/MajidBabaeifar/towercab/commit/79e808e5fee4b56f8f99a69f725b15971038f22c))
+
 ## [4.0.0](https://github.com/MajidBabaeifar/towercab/compare/v3.0.0...v4.0.0) (2026-12-22)
 
 
