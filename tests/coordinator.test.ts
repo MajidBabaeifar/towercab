@@ -58,7 +58,7 @@ test('coordinator: hibernates and wakes on attach', async () => {
 });
 
 test('coordinator: child question relays to the person after timeout', async () => {
-  const b = await boot(tmpHome(yaml('relay_timeout: PT5S, hibernate_after: PT1H', '', '  - { id: a, steps: [{ id: x, actor: asker, prompt: prompts/p.md }] }\n'), files));
+  const b = await boot(tmpHome(yaml('relay_timeout: PT30M, hibernate_after: PT2H', '', '  - { id: a, steps: [{ id: x, actor: asker, prompt: prompts/p.md }] }\n'), files));
   try {
     const it = b.e.create({ title: 'question' });
     const q = await until(() => b.store.openDecisions(it.id).find((d) => d.kind === 'question'));
