@@ -32,11 +32,29 @@ even every team in the same company, so Towercab ships no house flow. You write 
 
 With Towercab your factory is a YAML file and a few Markdown files in your own repository. You change
 the flow, an agent's model or the guidelines it follows by changing a few lines, in a pull request,
-like any other code. Towercab is the engine that runs it: it moves each piece of work through your
-steps, each in its own git worktree, and brings you one page with what needs you.
+like any other code. Using it comes down to three things:
 
-Here is a whole factory. A builder agent does the work, then Towercab opens the pull request, waits
-for its checks and, once you approve, merges. The flow, in `workflow.yaml`:
+```mermaid
+flowchart LR
+  F["Step 1 · Write your factory<br/>workflow.yaml and agents/<br/>in your repository"] --> T["Step 2 · Run it<br/>tcb app, on your machine"]
+  T --> A["Agents build, review<br/>and check each task<br/>in its own worktree"]
+  A --> P(["Pull requests,<br/>merged"])
+  A -- "a question, an approval" --> Y["Step 3 · Answer<br/>on one page"]
+  Y -- "your answer" --> A
+```
+
+### A whole factory
+
+Here is a complete factory. A builder agent does the work, then Towercab opens the pull request,
+waits for its checks and, once you approve, merges:
+
+```mermaid
+flowchart LR
+  B["build<br/>builder, sonnet"] --> O["open pull request"] --> C["checks"] --> Y{"you approve"} --> M(["merge"])
+  C -- "red" --> B
+```
+
+The flow, in `workflow.yaml`:
 
 ```yaml
 version: 3
@@ -82,9 +100,19 @@ Build {{item.title}}. Follow the guidelines in CONTRIBUTING.md.
 Why this came back to you, if it did: {{feedback}}
 ```
 
+### Change it in a few lines
+
 Now your team wants a second pair of eyes before anything merges, a stronger model for the build,
-and the backend guidelines instead of the general ones. That is a few lines. A review step in
-`workflow.yaml`:
+and the backend guidelines instead of the general ones:
+
+```mermaid
+flowchart LR
+  B["build<br/>builder, now opus"] --> R["review (new)<br/>reviewer"] --> O["open pull request"] --> C["checks"] --> Y{"you approve"} --> M(["merge"])
+  R -- "fail, with notes" --> B
+  C -- "red" --> B
+```
+
+A review step in `workflow.yaml`:
 
 ```diff
      steps:
@@ -118,10 +146,61 @@ And in `agents/builder.md`, another model and other guidelines:
 +Build {{item.title}}. Follow the guidelines in docs/backend-guidelines.md.
 ```
 
-A failed review now sends the work back to the builder with the reviewer's notes. `tcb validate`
-checks a factory before it runs (both versions above pass), and it can
-[check every pull request](#check-your-flow-on-every-pull-request) to your factory, so a change to
-how your team works is reviewed like a change to your code.
+That is the whole change. A failed review now sends the work back to the builder with the
+reviewer's notes. `tcb validate` checks a factory before it runs (both versions above pass), and it
+can [check every pull request](#check-your-flow-on-every-pull-request) to your factory, so a change
+to how your team works is reviewed like a change to your code.
+
+### Where the factory lives
+
+A factory is a folder. It can sit next to the code it works on, in a folder of its own:
+
+```
+my-app/
+├── src/                              your code
+├── docs/backend-guidelines.md        the guidelines your agents follow
+├── factory/                          your factory
+│   ├── workflow.yaml                 the flows and levels
+│   ├── settings.yaml                 where tasks come from
+│   ├── agents/
+│   │   ├── builder.md
+│   │   └── reviewer.md
+│   └── run/                          Towercab's database, logs and worktrees (ignored by git)
+└── .github/workflows/towercab.yml    tcb validate on every pull request (path: factory)
+```
+
+Or it can be a repository of its own, when one factory works on many repositories. Towercab is built
+with Towercab, and this is its maintainer's factory, `tcb-flow`, as it is used every day:
+
+```
+tcb-flow/
+├── workflow.yaml                     two flows (write an intent, ship a change), three levels
+├── settings.yaml                     sources: Brainstorm, Build now, intents; limits; allowed commands
+├── agents/
+│   ├── builder.md                    Opus: changes the code and commits
+│   ├── reviewer.md                   Sonnet, read-only: runs the checks, never edits
+│   ├── intent-writer.md              Opus: talks an idea through in its terminal and writes it up
+│   └── coordinator.md                Sonnet: the helper started on any task, to ask about it
+├── sources/intents.mjs               a plugin that brings in tickets from the intents repository
+├── specs/flow.md                     what this factory does, in plain words
+├── .github/workflows/towercab.yml    tcb validate on every pull request
+└── run/                              Towercab's database, logs and worktrees (ignored by git)
+```
+
+Its two flows, and where their work comes from:
+
+```mermaid
+flowchart LR
+  BS["Brainstorm"] --> W["shape the intent<br/>intent-writer, talks with you"] --> WO(["open intent pull request"])
+  BN["Build now"] --> B
+  IN["intents plugin<br/>checks every 5 minutes"] --> B
+  B["build<br/>builder"] --> R["review<br/>reviewer"] --> O["open pull request"] --> C["checks"] --> M(["merge"])
+  R -- "fail" --> B
+  C -- "red, conflict" --> B
+```
+
+A task at the level `careful` waits for approval before the pull request opens and before it
+merges, `normal` only before it merges, and `hands_off` never waits.
 
 Your factory holds everything that is yours: the flow file, the prompts and scripts your steps run,
 and plugins that bring in tickets from your tracker. Towercab ships no tracker; the
@@ -389,6 +468,21 @@ Everything the page does is a command: `tcb items`, `tcb show WI-3`, `tcb answer
 `tcb approve WI-3`, `tcb interview WI-3 repo=shop`, `tcb screen WI-3` (what an agent's terminal
 shows), `tcb wait --for your_move`. `tcb skill install` writes `tcb guide` as a Claude Code skill,
 so a plain Claude session on the machine can drive Towercab when you ask it to.
+
+## How Towercab compares
+
+Warp's Factories also describe a factory as YAML in a repository, so the idea is not Towercab's
+alone. If you are choosing, these are the things Towercab is built around:
+
+- **It runs on your machine.** The server listens only on 127.0.0.1, agents work in local
+  worktrees inside a sandbox, and nothing about your code or your factory goes to a Towercab
+  service, because there is none.
+- **Agents run through your own Claude Code**, on your own subscription or API key. Towercab is
+  free and MIT-licensed, and shows the time and tokens each item used.
+- **One page for one person running many agents.** Questions and approvals come to you as cards
+  you answer in place, and your levels decide where you are asked at all.
+- **The factory is checked like code.** `tcb validate` names each problem at its line, on your
+  machine and on every pull request.
 
 ## Status
 
