@@ -158,7 +158,29 @@ One set of dots for items and sessions shows who has to act.
   page (context isolation, no node integration).
 - When an item newly needs you, the app shows a system notification (the browser page does too,
   once notifications are allowed; the rail offers to turn them on).
-- Verified by: `desktop: the window keeps to tcb's own address`, `manual: tcb app opens and a terminal gets Ctrl+W`
+- `tcb app` never ends in silence. It waits up to 5 seconds for the window to show the page
+  (`desktop/main.mjs` writes the file named by `TCB_READY_FILE` once it does) or for Electron to exit.
+  - Window up: it returns at once, exit 0, as before.
+  - Electron missing, failing to start or exiting first: it opens the same address in the default
+    browser (`xdg-open`, `open` on macOS, `start` on Windows) and says in plain sentences that the
+    window could not open and what to do. When no browser opens either, it prints the address and
+    exits 1; that is the only failure.
+  - Neither within 5 seconds: Electron is left to start, and it prints the address to open if no
+    window appears.
+- When the cause is AppArmor (Electron died of its sandbox: `SIGTRAP`, or `sandbox` in what it
+  wrote; on Linux with `kernel.apparmor_restrict_unprivileged_userns = 1` and no profile under
+  `/etc/apparmor.d` naming this Electron binary), the message says so and gives the
+  profile that allows user namespaces for exactly this binary (`profile towercab-electron
+  "<real path>" flags=(unconfined) { userns, }`) and the one command that installs it with `sudo tee`
+  and `sudo apparmor_parser -r`. Towercab never runs `sudo` or changes a system setting, never starts
+  Electron with `--no-sandbox`, and never suggests turning the restriction off for the whole system.
+- What Electron writes goes to `run/app.log`, which the message names. The address goes to
+  Electron in `TCB_URL`, not on its command line, and the token is taken out of the log after a
+  failure; it is printed only as part of the address the person needs.
+- Verified by: `desktop: the window keeps to tcb's own address`, `manual: tcb app opens and a terminal gets Ctrl+W`,
+  `desktop: tcb app returns once the window is up`,
+  `desktop: tcb app opens the browser and says how to allow the window when AppArmor stops it`,
+  `desktop: tcb app prints the address and fails only when nothing opens`
 
 ### UI-11 · The card that says what needs you
 

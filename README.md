@@ -199,7 +199,9 @@ tcb --home examples/plain app --time-scale 20
 ```
 
 Click New item, pick a level and describe a change. `app` opens the page in its own window; use
-`start` instead to run without one, and it prints the address to open in a browser. `tcb doctor`
+`start` instead to run without one, and it prints the address to open in a browser. When the window
+cannot start, `app` opens the page in your browser and says why; on Ubuntu 24.04 and later that is
+usually AppArmor, and it prints the profile that allows the window for good. `tcb doctor`
 says whether the machine is ready and what to do about anything missing.
 
 For your own work, copy [`examples/plain`](examples/plain) to a folder of its own, and in each of

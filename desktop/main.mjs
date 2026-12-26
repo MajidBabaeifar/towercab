@@ -1,8 +1,12 @@
 // The tcb desktop app (UI-10): one window around tcb's local page. Started by `tcb app`.
+import { writeFileSync } from 'node:fs';
 import { app, BrowserWindow, Menu, session, shell } from 'electron';
 import { isExternalLink, isOwnUrl } from './guard.mjs';
 
-const url = process.argv.find((a) => a.startsWith('--tcb-url='))?.slice('--tcb-url='.length);
+// the address carries the token: it comes in the environment, never on a command line or in the log
+const url = process.env.TCB_URL;
+const readyFile = process.env.TCB_READY_FILE;
+delete process.env.TCB_URL;
 if (!url || !isOwnUrl(url, url)) {
   console.error('tcb app: start it with `tcb app`, which passes the local address');
   app.exit(2);
@@ -31,7 +35,11 @@ app.whenReady().then(() => {
     e.preventDefault();
     if (isExternalLink(target)) void shell.openExternal(target);
   });
-  void win.loadURL(url);
+  // tells `tcb app` the window is really up
+  const ready = () => readyFile && writeFileSync(readyFile, '');
+  win.once('ready-to-show', ready);
+  win.webContents.once('did-fail-load', ready);
+  win.loadURL(url).catch(() => console.error('tcb app: the page did not load; is the tcb server running?'));
 });
 
 app.on('window-all-closed', () => app.quit());
