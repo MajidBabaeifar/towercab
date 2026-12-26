@@ -28,6 +28,23 @@ The command is `tcb`. Earlier versions: branch `v3` (pipeline with live deploy c
   to do next. No raw ids or JSON where a sentence fits.
 - Conventional Commits, small commits. Squash merges; the PR title is the commit.
 
+## The website stays true
+
+[towercab.com](https://towercab.com) (repository `MajidBabaeifar/towercab-site`) must describe Towercab as it
+is now. Check it with every change to what a person sees, writes or installs: the page, the flow file, the
+command, the safety defaults, the requirements.
+
+- Most of its text is this README, read when the site is built: How it works, the opening paragraph of
+  Safety, Status, Requirements and Quickstart, plus the screenshots in `docs/assets/`. Update them in the
+  same pull request as the code.
+- The headline, the lead paragraph and the search description are written in the site's own repository
+  (`src/pages/index.astro`, `src/seo.ts`). When a change makes one of them untrue, open a pull request there
+  too and link the two.
+- The pull request says under "Website" what changes there, or that nothing does.
+- The site looks for a new README once a day, and only at the README: new screenshots alone do not trigger it.
+  After the merge, run `gh workflow run readme-sync.yml -R MajidBabaeifar/towercab-site` when the README
+  changed. For screenshots alone, the site needs a rebuild of its own. Then read the live page.
+
 ## Architecture
 
 - `src/config/` reads and validates the flow file; `v3.ts` reads a version 3 flow (`workflow.yaml`,
