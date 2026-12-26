@@ -214,6 +214,25 @@ a flow needs no schema files.
 - Verified by: `v3: every agent can ask and reports what its step needs`, `v3: a read-only agent must give notes with fail`,
   `v3: agents need no schema files and report what their step needs`, `v3: an outcome word from an agent does not stop the task`
 
+### AGT-15 · What runs beside an agent is small
+
+What Towercab runs beside an agent, the check before each command and the tools helper, starts fast
+and takes little memory, so the computer's time goes to the agents.
+
+- The PreToolUse hook (AGT-6, SAF-3, ENG-18) is `src/cli/hook.mjs` and the MCP helper (AGT-7) is
+  `src/cli/mcp.mjs`. With `src/cli/ask-server.mjs`, which both use, they are all that is loaded: no
+  package, and nothing of the engine, server, store or terminal. They are plain JavaScript over
+  `node:http`, type-checked through JSDoc, because reading TypeScript and `fetch` each cost every
+  call time and every helper about 10 MB.
+- New sessions start these files directly. `tcb hook pretool` and `tcb mcp` stay as commands and
+  run the same files, since agents already running have them in their settings.
+- The hook refuses with exit code 2 and the reason on stderr, allows and asks through
+  `permissionDecision`, and says nothing (exit 0) when no server answers, so Claude Code's own
+  permissions decide.
+- Verified by: `light: the hook and the mcp helper load only their own small files`,
+  `light: the hook allows, refuses and asks, and lets Claude Code decide when no server answers`,
+  `mcp: tools listed by role`
+
 ## Decisions
 
 - The coordinator is on call (2026-12-22). One coordinator per item, started with the item, meant

@@ -7,6 +7,9 @@ import type { AdapterDef, AgentActor } from './config/types.ts';
 
 export const SRC_DIR = dirname(fileURLToPath(import.meta.url));
 export const TCB_MAIN = join(SRC_DIR, 'cli', 'tcb.ts');
+/** AGT-15: the small files behind `tcb hook pretool` and `tcb mcp`, which agents start all the time. */
+const HOOK_MAIN = join(SRC_DIR, 'cli', 'hook.mjs');
+const MCP_MAIN = join(SRC_DIR, 'cli', 'mcp.mjs');
 export const NODE_ARGS = ['--disable-warning=ExperimentalWarning'];
 
 /** Terminal text that means a Claude Code session waits for the person (trust and permission prompts). */
@@ -120,7 +123,7 @@ export function buildLaunch(i: LaunchInput): Launch {
       const base = cmdArgv(actor.command ?? i.adapterDef?.command, ['claude']);
       const agentSession = i.resume ?? randomUUID();
       const mcp = {
-        mcpServers: { tcb: { command: process.execPath, args: [...NODE_ARGS, TCB_MAIN, 'mcp'], env: pick(env, ['TCB_URL', 'TCB_TOKEN', 'TCB_SESSION', 'TCB_HOME']) } },
+        mcpServers: { tcb: { command: process.execPath, args: [...NODE_ARGS, MCP_MAIN], env: pick(env, ['TCB_URL', 'TCB_TOKEN', 'TCB_SESSION', 'TCB_HOME']) } },
       };
       const deny = [...remoteDenied(!!i.push, !!i.network), ...i.disallowed].flatMap((c) => [`Bash(${c}:*)`, `Bash(${c})`]);
       if (!i.push) deny.push('Bash(git push:*)');
@@ -138,7 +141,7 @@ export function buildLaunch(i: LaunchInput): Launch {
           ...(PERMISSION_MODE[perms] === 'auto' ? {} : { disableAutoMode: 'disable' }),
         },
         hooks: {
-          PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: `${shq(process.execPath)} ${NODE_ARGS.join(' ')} ${shq(TCB_MAIN)} hook pretool` }] }],
+          PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: `${shq(process.execPath)} ${NODE_ARGS.join(' ')} ${shq(HOOK_MAIN)}` }] }],
         },
       };
       const argv = [
