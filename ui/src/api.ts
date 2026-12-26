@@ -57,9 +57,9 @@ export type Attention = {
   reply: boolean;
   fields: { id: string; what: string; options: { id: string; label: string }[]; free: boolean }[];
 };
-export type Activity = { id: number; ts: number; who: string; text: string; detail: string | null; tone: 'good' | 'bad' | 'you' | 'ask' | 'plain' };
+export type Activity = { id: number; ts: number; who: string; text: string; detail: string | null; tone: 'good' | 'bad' | 'you' | 'ask' | 'plain'; said?: boolean };
 export type Link = { url: string; label: string };
-export type Message = { ts: number; kind: 'question' | 'relayed'; from: string; to: string; text: string; session: string | null; open: boolean; answer: string | null };
+export type Message = { ts: number; kind: 'question' | 'relayed' | 'said'; from: string; to: string; text: string; session: string | null; open: boolean; answer: string | null };
 export type StepView = {
   id: number;
   stage: string;

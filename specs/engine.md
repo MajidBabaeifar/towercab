@@ -50,8 +50,11 @@ An item the engine cannot move on is blocked, with a reason.
 An agent whose outputs do not match the schema is told what is wrong and asked to fix them.
 
 - At most `output_nudges` (default 2) nudges, then the step fails. An agent that finishes while a
-  person typed in the last `person_quiet` is held (Your move) until the person releases it.
-- Verified by: `engine: invalid output nudges then fails`
+  person typed in the last `person_quiet` is held (Your move) until the person releases it. Only
+  typing counts: moving the mouse, scrolling or clicking over its terminal does not hold it
+  (AGT-14).
+- Verified by: `engine: invalid output nudges then fails`,
+  `input: moving the mouse over a finished agent does not hold it`
 
 ### ENG-6 · Trail and progress
 

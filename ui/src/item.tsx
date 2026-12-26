@@ -1,7 +1,7 @@
 // One item (UI-4, UI-8, UI-19..UI-21): what it is and where it stands, what it needs from you,
 // then four views: Overview (the digest), Changes (the diff), Agents (terminals), History.
 
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ago, age, api, clock, day, go, repoName, span, tokens, type Activity, type Detail, type Message, type SessionView, type State, type StepView } from './api.ts';
 import { Md } from './md.tsx';
 import { NeedsCard } from './needs.tsx';
@@ -11,6 +11,29 @@ import { PERMISSION_NAMES, Term } from './term.tsx';
 const FINAL = ['done', 'dropped', 'cancelled'];
 
 // ------------------------------------------------------------ actions
+
+/** UI-4: a title as long as a paragraph shows two lines until asked for the rest. */
+function Title({ text }: { text: string }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && !open) setLong(el.scrollHeight > el.clientHeight + 2);
+  });
+  return (
+    <div class="title-wrap">
+      <h1 ref={ref} class={open ? '' : 'clamp'} title={long ? text : undefined}>
+        {text}
+      </h1>
+      {(long || open) && (
+        <button class="link" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? 'Show less' : 'Show all'}
+        </button>
+      )}
+    </div>
+  );
+}
 
 type OpSpec = { action: string; title: string; text: string; arg?: { label: string; options?: { id: string; label: string }[]; placeholder?: string }; confirm: string; danger?: boolean };
 
@@ -99,8 +122,7 @@ function Header({ d, state, reload, now }: { d: Detail; state: State | null; rel
       </div>
       <div class="item-title">
         <Dot s={sectionDot(d.section, d.status)} />
-        <h1>{d.title}</h1>
-        <span class="spacer" />
+        <Title key={d.id} text={d.title} />
         {!final && (
           <div class="menu">
             <button onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu}>
@@ -277,7 +299,8 @@ function Talk({ d, msgs, now }: { d: Detail; msgs: Message[]; now: number }) {
 }
 
 function Overview({ d, now, since, reload }: { d: Detail; now: number; since: number; reload: () => void }) {
-  const fresh = d.activity.filter((a) => a.ts > since && a.who !== 'you');
+  // what agents said is in the conversation below
+  const fresh = d.activity.filter((a) => a.ts > since && a.who !== 'you' && !a.said);
   const runs = d.steps.filter((x) => x.status !== 'skipped' && x.status !== 'cancelled');
   const groups = useMemo(() => {
     const m = new Map<number, StepView[]>();

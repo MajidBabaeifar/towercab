@@ -8,7 +8,7 @@ import AjvMod from 'ajv/dist/2020.js';
 import { buildLaunch, busyPatterns, effectiveActor, promptPatterns } from '../adapters.ts';
 import { canResume, ownedByWf, trustFolder } from '../claude-trust.ts';
 import { numbersOf } from '../metrics.ts';
-import { usageOf } from '../usage.ts';
+import { saidOf, usageOf } from '../usage.ts';
 import { INTERVIEW_STAGE, loadWorkflowFile } from '../config/load.ts';
 import { ASK_STAGE, BUILTIN_SCHEMAS, RETRIES } from '../config/v3.ts';
 import { findRepo, GhCli, type GitHubApi, mergePullRequest, openPullRequest, type StepEnv, waitForChecks } from '../github.ts';
@@ -1242,6 +1242,9 @@ export class Engine extends EventEmitter {
       // AGT-11: keep what the session used; its workspace may be gone later
       const used = cur?.adapter === 'claude' && cur.agent_session ? usageOf(cwd, cur.agent_session) : null;
       if (cur && used) this.store.patchSession(row.id, { flags: { ...(this.store.session(row.id)?.flags ?? cur.flags), usage: used } });
+      // UI-17: and what an agent that talks with the person said to them; the file can disappear
+      const said = cur?.adapter === 'claude' && cur.agent_session && cur.flags.talk === 'required' ? saidOf(cwd, cur.agent_session) : null;
+      if (cur && said?.length) this.store.patchSession(row.id, { flags: { ...(this.store.session(row.id)?.flags ?? cur.flags), said } });
       // AGT-5: a question nobody can answer any more (its agent ended) no longer waits for anyone
       if (cur?.state !== 'hibernated' && row.item_id && !this.stopping)
         for (const d of this.store.openDecisions(row.item_id)) if (d.kind === 'question' && d.data.from === row.id) this.store.closeDecision(d.id, null, 'the agent that asked has ended', this.now());

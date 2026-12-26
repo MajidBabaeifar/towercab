@@ -96,7 +96,8 @@ flow and per level.
 - A finished task had help when any of these happened to it: an approval answered with anything but
   approve, an answered question, person step or hold, a wait the person settled, a stop at "Your
   call", a block, an operator action by the person (not a note, a name or an upgrade), or the person
-  typing to one of its agents or its coordinator.
+  typing to one of its agents or its coordinator. Moving the mouse or scrolling over a terminal is
+  not typing (AGT-14): a line that held only terminal reports is no help.
 - From the playbook's share resolved without a human.
 - Verified by: `metrics: without your help counts only finished tasks nobody helped`
 

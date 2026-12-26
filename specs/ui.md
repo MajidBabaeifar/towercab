@@ -57,7 +57,8 @@ autonomy level.
 
 The header says what the item is and where it stands.
 
-- A link back to Today and the key; the title; then one line: a state label (Needs you, Working,
+- A link back to Today and the key; the title, of which a long one (a whole paragraph) shows its
+  first two lines with `Show all` to read the rest, its full text also on hover; then one line: a state label (Needs you, Working,
   Waiting or how it ended), the stage title with the visit count, the reason when nothing is asked
   of you, the repository, the autonomy level (its description on hover), the command mode
   (ENG-18), and the links its steps reported (UI-19).
@@ -68,7 +69,8 @@ The header says what the item is and where it stands.
 - An Actions menu with: Try again (when blocked), Run a step again, Move to another stage, Change
   how much it does alone, Use the latest flow, Add a note, Cancel this item. Each opens a small
   form with the choices to pick from and an optional reason; none uses a browser prompt.
-- Verified by: `explain: a decision says why the item is there and where each choice leads`
+- Verified by: `explain: a decision says why the item is there and where each choice leads`,
+  `manual: a paragraph-long title shows two lines and opens in full, light and dark`
 
 ### UI-5 · Agents and their terminals
 
@@ -114,7 +116,8 @@ step produced, readable without a terminal.
 
 - In order: the card for what needs you (UI-11); what happened since you last looked (UI-21);
   the brief (the item's description and what done means, when it has them); the conversation
-  (UI-17); the results.
+  (UI-17): what you said and what the agents said, without anything a terminal sent by itself
+  (AGT-14); the results.
 - Results are the step runs grouped by stage entry, newest first; the two latest entries are
   open, older ones fold to one line. A run shows a status (running, done, failed, or its
   outcome), the step, the actor, the try, when it ran and for how long, a verdict as a pass or
@@ -122,7 +125,8 @@ step produced, readable without a terminal.
   it, its error, and a link to its terminal.
 - Text agents write is shown formatted (paragraphs, lists, bold, code, links) and long text is
   folded until asked for. It is built as elements, never as HTML, so nothing in it can run.
-- Verified by: `manual: read a verdict and a report on the Overview`
+- Verified by: `manual: read a verdict and a report on the Overview`,
+  `input: a stored entry full of terminal reports reads clean`
 
 ### UI-9 · State dots
 
@@ -280,13 +284,28 @@ You can write to any running agent of an item, and what you tell it is part of t
 
 - The question open in the card (UI-11) is not repeated in the conversation until it is answered.
 - The Overview's conversation lists, oldest first, what agents asked, what was answered, the
-  notes you wrote with decisions, and what a coordinator passed on. Under it, a field sends a
+  notes you wrote with decisions, what a coordinator passed on, and what you told an agent. Under it, a field sends a
   message to a running agent (`POST /api/sessions/<id>/tell`); with several running, you pick one.
 - Every agent's terminal takes typing from the page. A line you send there, a reply or a message
   is stored as a `relayed` event `{from: 'you', to, text}`; a message of several lines is pasted as
   one, so the agent does not get the first line alone. For `talk: required` it counts as the
   person talking to the agent.
+- A line is what the person typed (AGT-14), never what the terminal sent by itself. An answer
+  picked in a menu of the terminal, a single key and Enter, is kept as keys (`keys: true`) and not
+  shown as a message. It still answers an open question, as any line does: the agent's question
+  closes and the coordinator's ask is settled (UI-12). This is for typing in a terminal only: a
+  reply sent from the page (a card or the field under the conversation) or with `tcb answer` is
+  marked `page: true` and always shown, however short.
+- For an agent that talks with the person in its terminal (`talks_to_me`, `talk: required`) on the
+  `claude` adapter, the conversation also shows what the agent said, so a short answer has its
+  question before it: the text of its replies from the conversation file Claude Code keeps (AGT-11),
+  not its thinking, tool calls, sub-agents or the prompt tcb wrote. It is kept with the session
+  when the session ends (`flags.said`, the latest 60 messages), since the file can disappear. Long
+  messages are folded. An agent without such a file shows as before.
 - Verified by: `server: the page types into any agent, and it is kept in the history`,
+  `talk: what an agent that talks with you said is part of the conversation`,
+  `input: a one-key answer closes the question and is not shown as a message`,
+  `input: a one-character reply sent from the page is shown`,
   `coordinator: on demand, an item starts without one and its question reaches the person at once`
 
 ### UI-18 · Home: Today
@@ -322,7 +341,12 @@ The History view tells what happened to the item as sentences, newest first, gro
 - The server writes it (`activityOf`): who (`you`, an agent, or tcb), what, a tone (good, bad,
   yours, a question) and the longer text behind it (a question, an answer, a failure), folded.
   Bookkeeping events (repository syncs, polls) are left out. `tcb log` still shows every event.
-- Verified by: `explain: the history reads as sentences, with links and the last summary`
+- What you told an agent and its answers read as the conversation does (UI-17): clean of terminal
+  reports (AGT-14), with what an agent that talks with you said (`<agent> said`) in its place,
+  and without menu picks.
+- Verified by: `explain: the history reads as sentences, with links and the last summary`,
+  `input: a stored entry full of terminal reports reads clean`,
+  `talk: what an agent that talks with you said is part of the conversation`
 
 ### UI-21 · Since you last looked
 
