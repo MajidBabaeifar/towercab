@@ -50,11 +50,13 @@ function stringEnd(s: string, from: string, at: number): number {
  * text (for text that was stored whole).
  */
 export function readTyped(t: Typing, data: string, breaks = false): { lines: string[]; typed: boolean } {
-  const carried = t.carry;
+  // a lone Escape is a key, and may also be the start of a report: only what follows can tell
+  const escape = data === ESC && (t.carry === '' || t.carry === ESC);
+  const carried = t.carry === ESC && !/^[[\]P_]/.test(data) ? '' : t.carry;
   const s = carried + data;
   t.carry = '';
   const lines: string[] = [];
-  let typed = false;
+  let typed = escape;
   let i = 0;
   while (i < s.length) {
     const c = s[i];

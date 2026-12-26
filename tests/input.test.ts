@@ -31,6 +31,10 @@ test('input: terminal reports in a line with real text leave only the text', asy
     assert.equal(b.hub.personInput(sid, `${FOCUS}${QUERY}${MOUSE}`), true, 'reports still reach the agent');
     assert.equal(b.store.session(sid)?.last_input_at, null);
     assert.equal(b.e.sessions.get(sid)?.personInputAt, 0);
+    // Escape interrupts the agent: that is the person at the terminal
+    b.hub.personInput(sid, '\x1b');
+    assert.ok(b.store.session(sid)?.last_input_at, 'Escape alone counts as input');
+    assert.ok(b.e.sessions.get(sid)?.personInputAt);
     b.hub.personInput(sid, `${MOUSE}use the ${MOUSE}EU table${FOCUS}\r`);
     const told = b.store.events(it.id).filter((e) => e.type === 'relayed').map((e) => (e.data as { text: string }).text);
     assert.deepEqual(told, ['use the EU table']);
@@ -131,8 +135,13 @@ test('input: keys, paste and backspace leave the words', () => {
   assert.deepEqual(readTyped(t, 'see: \x1b[200~first line\r\nsecond\tline\x1b[201~\r'), { lines: ['see: first line\nsecond\tline'], typed: true });
   assert.deepEqual(readTyped(t, '\x1b[200~\x1b[201~'), { lines: [], typed: true }, 'an empty paste is typing all the same');
   // Escape pressed alone at the end of one input, then a key
+  for (const text of ['hi', 'OK go', 'Please', 'b']) {
+    assert.deepEqual(readTyped(t, '\x1b'), { lines: [], typed: true }, 'Escape is a key the person pressed');
+    assert.deepEqual(readTyped(t, `${text}\r`), { lines: [text], typed: true });
+  }
   readTyped(t, '\x1b');
-  assert.deepEqual(readTyped(t, 'hi\r'), { lines: ['hi'], typed: true });
+  assert.equal(readTyped(t, '\x1b').typed, true, 'Escape twice');
+  assert.deepEqual(readTyped(t, 'OK\r'), { lines: ['OK'], typed: true });
   // Alt+] or Alt+P alone is a key, not the start of an answer that would swallow what follows
   assert.deepEqual(readTyped(t, '\x1b]'), { lines: [], typed: true });
   assert.deepEqual(readTyped(t, 'still here\r'), { lines: ['still here'], typed: true });

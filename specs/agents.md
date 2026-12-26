@@ -187,6 +187,7 @@ What a terminal sends by itself is passed to the agent, but it is not the person
 - Input made only of reports does not count as the person at the terminal: it sets neither the
   person-input time (ENG-5, AGT-3) nor `last_input_at` (ENG-24, talk required), nor the session's
   idle time (AGT-4), and it wakes no sleeping session. Real typing does all of that as before.
+  Escape pressed on its own is typing too: it is how the person interrupts an agent.
 - What was stored before this rule is shown clean: the conversation, the history and a question's
   answer are read through the same cleaning (`cleanTyped`), and an entry with nothing left is not
   shown. The database is not rewritten.
