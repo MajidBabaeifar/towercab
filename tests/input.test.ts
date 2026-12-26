@@ -71,6 +71,29 @@ test('input: a one-key answer closes the question and is not shown as a message'
   }
 });
 
+test('input: a one-character reply sent from the page is shown', async () => {
+  const b = await boot(tmpHome(onDemand(`actors:\n  agent: { adapter: mock }\n  asker: { adapter: mock, mock: mocks/ask.yaml }\nstages:\n  - { id: a, steps: [{ id: x, actor: asker, prompt: prompts/p.md }] }\n`), asks));
+  try {
+    const it = b.e.create({ title: 'short reply' });
+    const q = await until(() => b.store.openDecisions(it.id).find((d) => d.kind === 'question'), 10_000, 'the question');
+    const sid = String(q.data.from);
+    const shown = () => {
+      const d = b.hub.describe(b.e.mustItem(it.id));
+      return [d.messages.filter((m) => m.kind === 'relayed').map((m) => m.text), d.activity.filter((a) => a.text === 'told x').map((a) => a.detail)];
+    };
+    // the card and `tcb answer` go through answer(), the field under the conversation through tell()
+    b.hub.answer(b.e.mustItem(it.id), '2');
+    assert.deepEqual(shown(), [['2'], ['2']]);
+    b.hub.tell(sid, 'y');
+    assert.deepEqual(shown(), [['2', 'y'], ['2', 'y']]);
+    // the same key pressed in the terminal is a menu pick
+    b.hub.personInput(sid, '2\r');
+    assert.deepEqual(shown(), [['2', 'y'], ['2', 'y']]);
+  } finally {
+    await b.close();
+  }
+});
+
 test('input: a report split over two inputs is still a report', async () => {
   const t = newTyping();
   for (const [a, rest] of [

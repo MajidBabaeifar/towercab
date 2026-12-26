@@ -239,6 +239,15 @@ export interface Activity {
   said?: boolean;
 }
 
+/** UI-17: a `relayed` event's text as the conversation and the history show it, or null when it is no
+ * message: only what a terminal sent by itself (AGT-14), or one key and Enter typed in a terminal (a
+ * menu pick). A reply sent from the page or with `tcb answer` (`page`) shows however short it is. */
+export function relayedText(d: Record<string, unknown>): string | null {
+  if (d.keys) return null;
+  const text = cleanTyped(String(d.text ?? ''));
+  return !text || (d.from === 'you' && !d.page && menuPick(text)) ? null : text;
+}
+
 /** UI-20: the item's history as sentences a person can skim; bookkeeping events are left out. */
 export function activityOf(wf: Workflow, events: { id: number; ts: number; type: string; data: unknown }[], names: (session: string) => string): Activity[] {
   const out: Activity[] = [];
@@ -314,9 +323,8 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         add(names(str('from')), 'asked you', 'ask', str('question'));
         break;
       case 'relayed': {
-        // AGT-14, UI-17: what the terminal sent by itself is no message, and a menu pick is keys
-        const text = cleanTyped(str('text'));
-        if (d.keys || !text || (d.from === 'you' && menuPick(text))) break;
+        const text = relayedText(d);
+        if (!text) break;
         add(str('from') === 'you' ? 'you' : str('from'), `told ${str('to')}`, str('from') === 'you' ? 'you' : 'plain', text);
         break;
       }

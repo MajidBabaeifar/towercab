@@ -12,7 +12,7 @@ import { FINAL, type Decision, type Item, type SessionRow } from '../store.ts';
 import { saidOf, usageOf, type Said, type Usage } from '../usage.ts';
 import { cleanTyped, menuPick, newTyping, readTyped, type Typing } from '../util/typed.ts';
 import { coordinatorId, type Engine } from './engine.ts';
-import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, runMeaning, stageTitle, summaryOf } from './explain.ts';
+import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, relayedText, runMeaning, stageTitle, summaryOf } from './explain.ts';
 import { atPrompt, bottomRows, OpError, runOp, sectionOf, stepsNoLongerAsked, type OpAction, type Section } from './ops.ts';
 
 const IMPORTANT = ['blocked', 'gate_opened', 'child_question', 'talk_required', 'done', 'asks_you'];
@@ -451,7 +451,7 @@ export class Hub {
       this.e.event(it.id, 'ask_answered', { text: body });
     }
     for (const d of this.e.store.openDecisions(row.item_id)) if (d.kind === 'question' && d.data.from === sid) this.e.store.closeDecision(d.id, 'answered', body, now);
-    this.e.event(row.item_id, 'relayed', { from: 'you', to: row.name, session: sid, text: body, keys: false });
+    this.e.event(row.item_id, 'relayed', { from: 'you', to: row.name, session: sid, text: body, keys: false, page: true });
     this.e.changed(row.item_id);
   }
 
@@ -646,9 +646,8 @@ export class Hub {
     for (const ev of this.e.store.events(item.id))
       if (ev.type === 'relayed') {
         const data = ev.data as Record<string, unknown>;
-        if (data.keys) continue;
-        const text = cleanTyped(String(data.text));
-        if (!text || (data.from === 'you' && menuPick(text))) continue;
+        const text = relayedText(data);
+        if (!text) continue;
         out.push({ ts: ev.ts, kind: 'relayed', from: String(data.from), to: String(data.to), text, session: (data.session as string | undefined) ?? null, open: false, answer: null });
       }
       // what the person wrote with a decision (a rework note) belongs to the conversation too
