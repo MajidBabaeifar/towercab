@@ -3,14 +3,14 @@
 These files say what Towercab does (its command is `tcb`, and the specs call the program tcb). They are the source of truth: the code follows them, and a behaviour
 change starts here, in the same commit as the code.
 
-The base is the note *wf: short spec (as implemented)* ([docs/base-note.md](../docs/base-note.md)), with wf renamed to tcb. This is Towercab from version 4 on; the
-pipeline of version 3 is on the `v3` branch.
+This is Towercab from version 4 on; the pipeline of version 3 is on the `v3` branch.
 
 ## tcb and your flow
 
-tcb is a general builder of AI-native workflows, meant for anyone. Each user brings their own flow:
+tcb is Software Factory as Code: a user's factory is a flow file in their own repository, and tcb
+runs it. No flow fits every team, so tcb ships no house flow; each user brings their own factory:
 the flow file, prompts, scripts and ticket-source plugins. tcb's own maintainers are users too, and
-their flow lives in its own repository, not here.
+their factory lives in its own repository, not here.
 
 So every change starts with one question: does everyone need this, or only one flow? Only the first
 belongs in tcb (engine, flow-file keys, safety, the source plugin interface, repositories, the

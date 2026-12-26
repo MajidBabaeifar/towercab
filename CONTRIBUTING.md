@@ -1,7 +1,13 @@
 # Contributing to Towercab
 
-Thanks for looking. Towercab is built for one owner and used daily, so small, well-explained changes
-are the easiest to take in. By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md).
+Thanks for looking. Towercab is Software Factory as Code: the engine that runs the factory each user
+writes as a flow file in their own repository. It is built for one owner and used daily, so small,
+well-explained changes are the easiest to take in. By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Towercab or your factory
+
+Towercab ships no house flow. A change that only one flow needs is a setting, prompt, script or
+plugin in that user's factory, not a change here; [specs/README.md](specs/README.md) says how to tell.
 
 ## Specs first
 

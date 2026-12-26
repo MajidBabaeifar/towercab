@@ -5,91 +5,226 @@
 <h1 align="center">Towercab</h1>
 
 <p align="center">
-  <strong>Run a team of coding agents from one page.</strong><br>
-  You describe the work. Agents build, review and ship it through the flow you wrote, and come to
-  you only for the decisions that are yours.
+  <strong>Software Factory as Code</strong><br>
+  Run a team of coding agents from one page.
 </p>
 
 <p align="center">
+  Your factory is a YAML file in your own repository: the steps work goes through, the agents that do
+  them and where you want to be asked. Towercab runs it on your machine and comes to you only for
+  the decisions that are yours.
+</p>
+
+<p align="center">
+  <a href="#your-factory-is-code">Your factory is code</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#safety">Safety</a> ·
   <a href="#docs">Docs</a>
 </p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.png">
-  <img src="docs/assets/overview-light.png" alt="Towercab's Today page: three things need you, each as a card you can answer in place. A question from an agent with three options to pick from, a blocked item with a Try again button, and an approval. The rail on the left lists every item by who has to act.">
-</picture>
+## Your factory is code
 
-## What it is
+A software factory is the way a piece of work becomes shipped software: who builds it, who reviews
+it, which checks it must pass and where a person decides. Choosing one is like choosing a tech
+stack: the right one depends on what you build and who builds it. No flow fits every company, or
+even every team in the same company, so Towercab ships no house flow. You write your own.
 
-Towercab runs AI coding agents on your own machine and keeps you in charge of them. You write a
-*flow* in plain words: the steps a piece of work goes through, which agent or script does each one,
-and before which steps it waits for you. Towercab runs every item through it, each in its own git
-worktree, and brings you one page that answers three questions: what needs me, what is moving, and
-what happened while I was away.
+With Towercab your factory is a YAML file and a few Markdown files in your own repository. You change
+the flow, an agent's model or the guidelines it follows by changing a few lines, in a pull request,
+like any other code. Using it comes down to three things:
 
-It is built for one person running many agents. You do not read terminals to stay in control. An
-agent's question arrives as a card with its options; an approval shows what was done, what the
-reviewer said and the changes; you answer where you are asked. The terminals are still there, one
-click away, and you can type into any of them.
+```mermaid
+flowchart LR
+  F["Step 1 · Write your factory<br/>workflow.yaml and agents/<br/>in your repository"] --> T["Step 2 · Run it<br/>tcb app, on your machine"]
+  T --> A["Agents build, review<br/>and check each task<br/>in its own worktree"]
+  A --> P(["Pull requests,<br/>merged"])
+  A -- "a question, an approval" --> Y["Step 3 · Answer<br/>on one page"]
+  Y -- "your answer" --> A
+```
+
+### A whole factory
+
+Here is a complete factory. A builder agent does the work, then Towercab opens the pull request,
+waits for its checks and, once you approve, merges:
+
+```mermaid
+flowchart LR
+  B["build<br/>builder, sonnet"] --> O["open pull request"] --> C["checks"] --> Y{"you approve"} --> M(["merge"])
+  C -- "red" --> B
+```
+
+The flow, in `workflow.yaml`:
+
+```yaml
+version: 3
+name: my factory
+
+autonomy:
+  normal:
+    default: true
+    ask_me_before: [merge]
+
+flows:
+  ship a change:
+    starts_from: [new item]
+    steps:
+      - name: build
+        agent: builder
+      - name: open pull request
+        github: open_pull_request
+      - name: checks
+        github: wait_for_checks
+      - name: merge
+        github: merge
+    on_fail: build
+```
+
+Where its tasks come from, in `settings.yaml`:
+
+```yaml
+sources:
+  new item:
+    title: New item
+```
+
+The builder, in `agents/builder.md`:
+
+```markdown
+---
+model: sonnet
+---
+
+Build {{item.title}}. Follow the guidelines in CONTRIBUTING.md.
+
+Why this came back to you, if it did: {{feedback}}
+```
+
+### Change it in a few lines
+
+Now your team wants a second pair of eyes before anything merges, a stronger model for the build,
+and the backend guidelines instead of the general ones:
+
+```mermaid
+flowchart LR
+  B["build<br/>builder, now opus"] --> R["review (new)<br/>reviewer"] --> O["open pull request"] --> C["checks"] --> Y{"you approve"} --> M(["merge"])
+  R -- "fail, with notes" --> B
+  C -- "red" --> B
+```
+
+A review step in `workflow.yaml`:
+
+```diff
+     steps:
+       - name: build
+         agent: builder
++      - name: review
++        agent: reviewer
+       - name: open pull request
+         github: open_pull_request
+```
+
+The reviewer, a new file `agents/reviewer.md` that may read but never edit:
+
+```markdown
+---
+read_only: true
+---
+
+Review {{item.title}} against docs/backend-guidelines.md. Say pass, or fail with what to change.
+```
+
+And in `agents/builder.md`, another model and other guidelines:
+
+```diff
+ ---
+-model: sonnet
++model: opus
+ ---
+
+-Build {{item.title}}. Follow the guidelines in CONTRIBUTING.md.
++Build {{item.title}}. Follow the guidelines in docs/backend-guidelines.md.
+```
+
+That is the whole change. A failed review now sends the work back to the builder with the
+reviewer's notes. `tcb validate` checks a factory before it runs (both versions above pass), and it
+can [check every pull request](#check-your-flow-on-every-pull-request) to your factory, so a change
+to how your team works is reviewed like a change to your code.
+
+### Where the factory lives
+
+A factory is a folder. It can sit next to the code it works on, in a folder of its own:
+
+```
+my-app/
+├── src/                              your code
+├── docs/backend-guidelines.md        the guidelines your agents follow
+├── factory/                          your factory
+│   ├── workflow.yaml                 the flows and levels
+│   ├── settings.yaml                 where tasks come from
+│   ├── agents/
+│   │   ├── builder.md
+│   │   └── reviewer.md
+│   └── run/                          Towercab's database, logs and worktrees (ignored by git)
+└── .github/workflows/towercab.yml    tcb validate on every pull request (path: factory)
+```
+
+Or it can be a repository of its own, when one factory works on many repositories. Towercab is built
+with Towercab, and this is its maintainer's factory, `tcb-flow`, as it is used every day:
+
+```
+tcb-flow/
+├── workflow.yaml                     two flows (write an intent, ship a change), three levels
+├── settings.yaml                     sources: Brainstorm, Build now, intents; limits; allowed commands
+├── agents/
+│   ├── builder.md                    Opus: changes the code and commits
+│   ├── reviewer.md                   Sonnet, read-only: runs the checks, never edits
+│   ├── intent-writer.md              Opus: talks an idea through in its terminal and writes it up
+│   └── coordinator.md                Sonnet: the helper started on any task, to ask about it
+├── sources/intents.mjs               a plugin that brings in tickets from the intents repository
+├── specs/flow.md                     what this factory does, in plain words
+├── .github/workflows/towercab.yml    tcb validate on every pull request
+└── run/                              Towercab's database, logs and worktrees (ignored by git)
+```
+
+Its two flows, and where their work comes from:
+
+```mermaid
+flowchart LR
+  BS["Brainstorm"] --> W["shape the intent<br/>intent-writer, talks with you"] --> WO(["open intent pull request"])
+  BN["Build now"] --> B
+  IN["intents plugin<br/>checks every 5 minutes"] --> B
+  B["build<br/>builder"] --> R["review<br/>reviewer"] --> O["open pull request"] --> C["checks"] --> M(["merge"])
+  R -- "fail" --> B
+  C -- "red, conflict" --> B
+```
+
+A task at the level `careful` waits for approval before the pull request opens and before it
+merges, `normal` only before it merges, and `hands_off` never waits.
+
+Your factory holds everything that is yours: the flow file, the prompts and scripts your steps run,
+and plugins that bring in tickets from your tracker. Towercab ships no tracker; the
+[`examples/`](examples) are there to learn from. [`specs/README.md`](specs/README.md) says how to
+tell whether a change belongs in Towercab or in your factory.
 
 The command is `tcb`. The website is [towercab.com](https://towercab.com).
 
 ## How it works
 
-```mermaid
-flowchart LR
-  I["An item<br/>one line, or a ticket"] --> Q["Details<br/>a short form, only if needed"]
-  Q --> B["Build<br/>an agent in its own worktree"]
-  B --> R["Review<br/>another agent, read-only"]
-  R -- "fail" --> B
-  R -- "pass" --> G{"Your approval<br/>if your level asks"}
-  G -- "send back" --> B
-  G -- "approve" --> M(["Pull request, checks, merge"])
-  M -- "red checks, conflict" --> B
-```
+### The flow file
 
-1. **You describe the work.** One line is enough: type it in the app, run `tcb create`, or let a
-   plugin bring in tickets from your tracker. If the flow needs something the item lacks, such as
-   which repository or what done means, you fill in a short form before work starts.
-2. **Agents work through your flow.** Each step is an agent, a script or a GitHub step that
-   Towercab does itself: open the pull request, wait for its checks, merge. Every step says yes or
-   no; a "no" (a failed review, red checks, a conflict, your "send back") goes back to the step your
-   flow names, with the reason in words. An agent that needs you asks once, with the options and a
-   recommendation, and keeps working on the rest.
-3. **You answer where you are asked.** The Today page shows every question and approval as a card:
-   buttons for a decision, a reply field for a question. An approval shows what was done, the
-   review's verdict and the changes. Your answer goes straight to the agent that asked.
-4. **You stay oriented.** Every item shows where it stands, what happened since you last looked,
-   its history in plain sentences, how long its agents worked and how many tokens they wrote. One
-   key takes you to the next item that needs you.
-
-<table>
-  <tr>
-    <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/item-dark.png">
-        <img src="docs/assets/item-light.png" alt="An item waiting for approval: its stages with Build, Review and Checks done, and a card asking to approve the merge that shows what was done, the review's verdict, the pull request and Approve and Rework buttons.">
-      </picture>
-    </td>
-    <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/question-dark.png">
-        <img src="docs/assets/question-light.png" alt="An agent's question on its item: three numbered options offered as quick replies, a reply field, and a link to the agent's terminal.">
-      </picture>
-    </td>
-  </tr>
-</table>
-
-A flow lives in one folder, in three places:
+A factory lives in one folder, in three places:
 
 ```
 workflow.yaml        your levels and flows
 settings.yaml        where tasks come from, the coordinator, limits, allowed commands
 agents/builder.md    one file per agent: its settings between --- lines, its instructions below
 ```
+
+A flow is the list of steps a task goes through. Each step is an agent, a script or a GitHub step
+that Towercab does itself (open the pull request, wait for its checks, merge), and each one says yes
+or no. A level says how much you want to be asked: the steps before which a task waits for your
+approval. A fuller `workflow.yaml`, with two levels and a review:
 
 ```yaml
 version: 3
@@ -132,46 +267,75 @@ conditions on steps and a person as a step are not in this format; a flow that n
 version 2, which keeps working (see [`examples/delivery`](examples/delivery/workflow.yaml) and
 [specs/workflow.md](specs/workflow.md)).
 
-The words Towercab uses:
+### A task through the flow
+
+```mermaid
+flowchart LR
+  I["An item<br/>one line, or a ticket"] --> Q["Details<br/>a short form, only if needed"]
+  Q --> B["Build<br/>an agent in its own worktree"]
+  B --> R["Review<br/>another agent, read-only"]
+  R -- "fail" --> B
+  R -- "pass" --> G{"Your approval<br/>if your level asks"}
+  G -- "send back" --> B
+  G -- "approve" --> M(["Pull request, checks, merge"])
+  M -- "red checks, conflict" --> B
+```
+
+1. **You describe the work.** One line is enough: type it in the app, run `tcb create`, or let a
+   plugin bring in tickets from your tracker. If the flow needs something the item lacks, such as
+   which repository or what done means, you fill in a short form before work starts.
+2. **Agents work through your flow.** Each step runs in turn. A "no" (a failed review, red checks,
+   a conflict, your "send back") goes back to the step your flow names, with the reason in words.
+   An agent that needs you asks once, with the options and a recommendation, and keeps working on
+   the rest.
+
+### The page where you answer agents
+
+It is built for one person running many agents. You do not read terminals to stay in control: one
+page answers three questions, what needs me, what is moving, and what happened while I was away.
+The terminals are still there, one click away, and you can type into any of them.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.png">
+  <img src="docs/assets/overview-light.png" alt="Towercab's Today page: three things need you, each as a card you can answer in place. A question from an agent with three options to pick from, a blocked item with a Try again button, and an approval. The rail on the left lists every item by who has to act.">
+</picture>
+
+3. **You answer where you are asked.** The Today page shows every question and approval as a card:
+   buttons for a decision, a reply field for a question. An approval shows what was done, the
+   review's verdict and the changes. Your answer goes straight to the agent that asked.
+4. **You stay oriented.** Every item shows where it stands, what happened since you last looked,
+   its history in plain sentences, how long its agents worked and how many tokens they wrote. One
+   key takes you to the next item that needs you.
+
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/item-dark.png">
+        <img src="docs/assets/item-light.png" alt="An item waiting for approval: its stages with Build, Review and Checks done, and a card asking to approve the merge that shows what was done, the review's verdict, the pull request and Approve and Rework buttons.">
+      </picture>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/question-dark.png">
+        <img src="docs/assets/question-light.png" alt="An agent's question on its item: three numbered options offered as quick replies, a reply field, and a link to the agent's terminal.">
+      </picture>
+    </td>
+  </tr>
+</table>
+
+### The words Towercab uses
 
 | Term | Meaning |
 |---|---|
-| Item | One piece of work, a task (`WI-<n>`): active, blocked, done, dropped or cancelled. |
+| Factory | Your flow folder (`workflow.yaml`, `settings.yaml`, `agents/`), kept in your own repository. |
 | Flow | The steps a task goes through, from the sources it starts from. |
 | Step | One agent, one script or one GitHub action. It says yes or no. |
-| Run | One time a task goes through a step. How it's going counts how runs ended: yes, sent back or no. |
 | Level | How much you want to be asked: the steps before which a task at that level waits for your approval. |
 | Source | Where tasks come from: New item, a plugin that brings in tickets, or a schedule. |
+| Item | One piece of work, a task (`WI-<n>`): active, blocked, done, dropped or cancelled. |
+| Run | One time a task goes through a step. How it's going counts how runs ended: yes, sent back or no. |
 | Coordinator | An agent that knows one item. It runs only when you start it, to talk an item through or act on your word. |
-
-## Safety
-
-Towercab runs on your machine and listens only on 127.0.0.1. By default an agent cannot push, cannot
-run the remote tools (`gh`, `curl`, `ssh`, …) and does not see your secrets: it works in its own
-worktree, in a sandbox, and its result reaches you as a change to approve. An agent can still use
-the network for anything else, starting with its model; only the remote tools are refused. Each
-agent's file opens these one by one, and your levels decide which steps wait for you. Permission
-prompts are only ever answered by you.
-
-| | Default | Opened by |
-|---|---|---|
-| Pushing | Blocked for every session by git config and a hook; Towercab pushes the branch itself in `open_pull_request` | `may_push: true` on an agent or script |
-| Remote tools (`gh`, `curl`, `ssh`, …) | Denied | `network: true` on an agent |
-| Secrets in the environment | Filtered out | named with `keep_env` |
-| Files outside the workspace | Read-only, and your keys and sign-ins are hidden (a sandbox, Linux) | `sandbox: false` on an agent |
-| Commands | Reading, git history, local git work and a project's own tests, checks and builds run without asking | `allowed_commands` in `settings.yaml`, or in one agent's file |
-| Edits | Every agent edits in Claude's auto mode, with its safety check | `read_only: true` on an agent: never edits, runs commands without stopping |
-| Acting for you | An agent quotes your recent words, or its action becomes a proposal you confirm | — |
-
-The full rules are in [specs/safety.md](specs/safety.md).
-
-## Status
-
-Early. It works day to day for its author on Linux; expect rough edges and breaking changes.
-Towercab is free. Agents run through your own Claude Code, so their usage counts against your own
-subscription or API key; Towercab shows the time and tokens each item used, not money.
-Version 4 replaced the earlier pipeline (spec, plan and code pull requests with live deploy checks);
-that code is on the [`v3`](https://github.com/MajidBabaeifar/towercab/tree/v3) branch.
 
 ## Requirements
 
@@ -191,11 +355,14 @@ npm ci && npm run build
 npm link
 ```
 
-`npm link` puts the `tcb` command on your PATH. Then see a small flow run with mock agents, which
-call no model:
+`npm link` puts the `tcb` command on your PATH. Your factory starts as a copy of
+[`examples/plain`](examples/plain), a small flow whose agents are mocks that call no model. Put it in
+a repository of your own, check it, and watch it run:
 
 ```sh
-tcb --home examples/plain app --time-scale 20
+cp -r examples/plain ~/code/my-repo/factory
+tcb --home ~/code/my-repo/factory validate
+tcb --home ~/code/my-repo/factory app --time-scale 20
 ```
 
 Click New item, pick a level and describe a change. `app` opens the page in its own window; use
@@ -208,11 +375,12 @@ the app list (it keeps the PATH of the last terminal you ran `app` from); delete
 remove them. `tcb doctor`
 says whether the machine is ready and what to do about anything missing.
 
-For your own work, copy [`examples/plain`](examples/plain) to a folder of its own, and in each of
-its agents set `runs_on: claude` (or leave it out) and remove the `sandbox: false` line, which is
-there only because the mock agents run no model. Then point `tcb --home` or `TCB_HOME` at it, and
-run `tcb validate`. Repositories need no list: a task names `github:<owner>/<name>`, or just the
-name, which Towercab finds among the repositories your `gh` sign-in reaches.
+To put real agents to work, set `runs_on: claude` in each agent's file (or leave the line out) and
+remove the `sandbox: false` line, which is there only because the mock agents run no model. Then
+change the flow, the models and the instructions to fit your team, and run `tcb validate` again.
+`TCB_HOME` can stand in for `--home`. Repositories need no list: a task names
+`github:<owner>/<name>`, or just the name, which Towercab finds among the repositories your `gh`
+sign-in reaches.
 
 A larger flow in version 2, with spec and plan stages, verifier loops and person gates:
 
@@ -277,6 +445,27 @@ with the 30 before, or before and after your last change of the flow. A step can
 own: an agent's report may carry `numbers: {findings: 3}`, and a script may print
 `numbers: {"pages": 12}` before its last line. See [specs/metrics.md](specs/metrics.md).
 
+## Safety
+
+Towercab runs on your machine and listens only on 127.0.0.1. By default an agent cannot push, cannot
+run the remote tools (`gh`, `curl`, `ssh`, …) and does not see your secrets: it works in its own
+worktree, in a sandbox, and its result reaches you as a change to approve. An agent can still use
+the network for anything else, starting with its model; only the remote tools are refused. Each
+agent's file opens these one by one, and your levels decide which steps wait for you. Permission
+prompts are only ever answered by you.
+
+| | Default | Opened by |
+|---|---|---|
+| Pushing | Blocked for every session by git config and a hook; Towercab pushes the branch itself in `open_pull_request` | `may_push: true` on an agent or script |
+| Remote tools (`gh`, `curl`, `ssh`, …) | Denied | `network: true` on an agent |
+| Secrets in the environment | Filtered out | named with `keep_env` |
+| Files outside the workspace | Read-only, and your keys and sign-ins are hidden (a sandbox, Linux) | `sandbox: false` on an agent |
+| Commands | Reading, git history, local git work and a project's own tests, checks and builds run without asking | `allowed_commands` in `settings.yaml`, or in one agent's file |
+| Edits | Every agent edits in Claude's auto mode, with its safety check | `read_only: true` on an agent: never edits, runs commands without stopping |
+| Acting for you | An agent quotes your recent words, or its action becomes a proposal you confirm | — |
+
+The full rules are in [specs/safety.md](specs/safety.md).
+
 ## Headless, and from a Claude session
 
 Everything the page does is a command: `tcb items`, `tcb show WI-3`, `tcb answer WI-3 "text"`,
@@ -284,13 +473,28 @@ Everything the page does is a command: `tcb items`, `tcb show WI-3`, `tcb answer
 shows), `tcb wait --for your_move`. `tcb skill install` writes `tcb guide` as a Claude Code skill,
 so a plain Claude session on the machine can drive Towercab when you ask it to.
 
-## Towercab and your flow
+## How Towercab compares
 
-Towercab is the engine. You bring the work: your flow file, the prompts and scripts your steps run,
-and plugins that bring in tickets from your tracker. Towercab ships no tracker and no house flow;
-[`examples/delivery/`](examples/delivery) is a demo to learn from, and your own flow belongs in
-your own repository. [`specs/README.md`](specs/README.md) says how to tell which side a change
-belongs to.
+Warp's Factories also describe a factory as YAML in a repository, so the idea is not Towercab's
+alone. If you are choosing, these are the things Towercab is built around:
+
+- **It runs on your machine.** The server listens only on 127.0.0.1, agents work in local
+  worktrees inside a sandbox, and nothing about your code or your factory goes to a Towercab
+  service, because there is none.
+- **Agents run through your own Claude Code**, on your own subscription or API key. Towercab is
+  free and MIT-licensed, and shows the time and tokens each item used.
+- **One page for one person running many agents.** Questions and approvals come to you as cards
+  you answer in place, and your levels decide where you are asked at all.
+- **The factory is checked like code.** `tcb validate` names each problem at its line, on your
+  machine and on every pull request.
+
+## Status
+
+Early. It works day to day for its author on Linux; expect rough edges and breaking changes.
+Towercab is free. Agents run through your own Claude Code, so their usage counts against your own
+subscription or API key; Towercab shows the time and tokens each item used, not money.
+Version 4 replaced the earlier pipeline (spec, plan and code pull requests with live deploy checks);
+that code is on the [`v3`](https://github.com/MajidBabaeifar/towercab/tree/v3) branch.
 
 ## Docs
 
