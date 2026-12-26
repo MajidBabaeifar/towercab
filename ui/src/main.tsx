@@ -422,6 +422,9 @@ function App() {
           {(state?.your_move ?? 0) > 0 && <span class="count you" title="Need you">{state?.your_move}</span>}
           {(state?.running.length ?? 0) > 0 && <span class="count" title="In progress">{state?.running.length}</span>}
         </a>
+        <a class={`nav ${route.page === 'stats' ? 'sel' : ''}`} href="#/stats">
+          <span>How it's going</span>
+        </a>
         {state?.invalid && (
           <div class="banner bad" role="alert">
             <b>Your flow file has an error.</b> The last good version keeps running. Fix it, then run <code>tcb reload</code>.

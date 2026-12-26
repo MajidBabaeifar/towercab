@@ -1,12 +1,13 @@
 # Metrics
 
-Status: Live: MET-35..MET-48
+Status: Live: MET-35..MET-52
 Prefix: MET
 
 ## Purpose
 
 The owner sees how a flow is doing over time, whatever steps it has, so they know which agent to
-improve, where they are the bottleneck, and when a level can be loosened.
+improve, where they are the bottleneck, and when a level can be loosened. They also see what Towercab
+itself takes from their computer (MET-49..MET-52).
 
 The ideas come from the "How to measure it" sections of Anthropic's AI-native SDLC playbook, made
 general. The playbook measures fixed stages such as Plan, Build and Test; Towercab has no fixed
@@ -158,7 +159,8 @@ Each flow starts with one or two plain sentences that say what stands out, then 
   back most: 6 of 14 tasks."), an approval the person always approved as it was (five or more
   times), the step where tasks wait longest for the person, and how many tasks finished. With no
   runs it says there were none in the period.
-- No scores, no grades for people, no charts beyond a simple bar.
+- No scores, no grades for people, no charts beyond a simple bar, except in the section Towercab
+  itself (UI-36).
 - Verified by: `metrics: the first sentences say what stands out`
 
 ### MET-47 · Measures are one list
@@ -178,11 +180,93 @@ The measures for a thousand tasks are ready in well under a second.
 - The facts are read with one query per table; the version files are parsed once per store.
 - Verified by: `metrics: a thousand tasks are measured in under a second`
 
+### MET-49 · What Towercab itself uses, read about once a minute
+
+While the server runs, it reads about once a minute how much CPU and memory its own processes and
+the agents use, so cheaply that measuring does not show in the figures.
+
+- Three kinds of process are told apart:
+  - **the server**: its own process, nothing it started;
+  - **the helpers beside agents**: every process under an agent that runs `src/cli/mcp.mjs`
+    (or `tcb mcp`, which runs the same file);
+  - **each running agent**: the process of its session (roles `step`, `coordinator`, `helper` and
+    `global`) with everything it started, except the helper. Its sandbox and the short check before
+    each command (AGT-15) count with it. A process that left the agent's process tree but stayed in
+    its terminal session still counts; one that left both does not.
+- Scripts a flow runs, and the git and GitHub commands Towercab starts, are in none of the three.
+- On Linux it reads `/proc` and starts no process: `stat` of each process to find the agents' trees
+  (only the server's own when no agent runs), then `cmdline` and memory of those that count. Memory
+  is `Pss` of `smaps_rollup`, which counts memory that several processes share once, divided among
+  them. Where that cannot be read, it is `VmRSS` of `status`, which counts shared memory in full in
+  each process, and the section says so.
+- On a system without `/proc` it is one `ps -axo pid=,ppid=,rss=,time=,command=` per reading, with
+  memory as `rss`. On Windows, or when neither works, the section says that it cannot be measured
+  and why. It never shows a zero that was not measured.
+- CPU is the time used since the reading before, as a share of one core (200% is two cores busy), so
+  there is none until the second reading after the server started. The time between readings is
+  taken from a clock that stands still while the computer sleeps. A command that an agent started
+  and that ended in between is counted on Linux, once its parent has collected it; with `ps` it is
+  missed. What an agent used after its last reading is missed, and so is an agent that started and
+  ended between two readings.
+- One timer in the server (60 s, not changed by `--time-scale`) takes the readings; opening the page
+  or running `tcb stats` reads only what is stored. A reading that is still busy is not started
+  twice. A reading that fails is left out, with its reason in the server's log once and in the
+  section, and disturbs nothing else.
+- `src/processes.ts` reads the processes, `src/engine/meter.ts` takes the readings.
+- Verified by: `footprint: /proc is read into server, helpers and agents, with shared memory once`,
+  `footprint: without Pss the whole memory counts and the reading says so`,
+  `footprint: ps stands in where there is no /proc`,
+  `footprint: CPU is the time since the reading before, with commands that ended`,
+  `footprint: a failed reading leaves a gap and disturbs nothing`
+
+### MET-50 · Readings are kept for a limited time
+
+Readings are kept by the minute for two days and by the hour for 90 days, so the database stays small.
+
+- Table `readings`: one row per time and part (`server`, `helpers`, `own` = server and helpers
+  together, `agents` = all agents together, `agent:<session>`), with average, usual and highest of
+  CPU and memory, and how many readings are in it. A part that had no process gets no row; `own` is
+  there for every reading, so "no agent ran" and "the server was off" stay different.
+- Once an hour, whole hours older than two days become one row per part, and rows older than 90
+  days are deleted.
+- Verified by: `footprint: old readings fold into hours and then go`
+
+### MET-51 · Now, usual and highest
+
+For the server, the helpers, all agents together and each running agent the report says how much CPU
+and memory it uses now, usually and at most over the chosen period.
+
+- Now is the latest reading, if it is less than three minutes old. Usual is the median, over the
+  readings in which the part ran; for hours (MET-50) it is the median of the hours' medians, each
+  with the weight of its readings. Highest is the highest single reading.
+- The period is `since` (MET-44), also when the flows are compared by change. It says from when
+  there are readings when they do not reach that far back.
+- A figure without a reading is a dash, never a zero.
+- An agent is named by its item and step (`WI-7 · build`).
+- `GET /api/stats` carries it as `self` (`src/footprint.ts`), whatever flow is asked for.
+- Verified by: `footprint: now, usual and highest over the period`,
+  `footprint: a gap while the server was off is a gap, not zero`
+
+### MET-52 · In plain words first
+
+The section starts with sentences that say how Towercab is doing, and that the agents' use is not
+its own.
+
+- First Towercab's own part: more than usual (CPU over twice the usual and 5 points above it, or
+  memory over one and a half times the usual), else light (CPU at most 5% of one core and memory at
+  most 300 MB), else working as usual; with its figures now and usually. Then the running agents'
+  figures, with the words that this is the agents' own work and not Towercab's.
+- Before the first reading it says that one comes about every minute while Towercab runs. Where
+  nothing can be measured it says so and why.
+- Verified by: `footprint: the first sentence says how it is doing and keeps agents apart`,
+  `footprint: with no readings yet, or no way to read, it says so`
+
 ## Out of scope
 
 - Money: Towercab starts agent CLIs and never sees a bill (AGT-11).
 - Sending metrics elsewhere.
 - Agents learning from the results.
+- Warnings or limits on CPU and memory, the desktop window's own memory, and the load of the whole computer.
 
 ## Decisions
 
@@ -191,3 +275,5 @@ The measures for a thousand tasks are ready in well under a second.
   order means the same thing in every flow: a version 2 stage may have any outcome names.
 - 2026-12-25: `tcb stats` asks the running server like the other item commands, so there is one
   place that reads the flow versions.
+- 2026-12-26: readings are stored per part, already added up, and not per process: the page needs no
+  more, and the highest of a sum cannot be worked out from the highest of its parts.

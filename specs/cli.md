@@ -237,7 +237,7 @@ itself, so nothing is validated twice in two places.
 ### CLI-15 · How each flow is doing, in the shell
 
 `tcb stats` shows what the page How it's going shows (UI-30): per flow, the sentences that say
-what stands out, then the tables, as plain text.
+what stands out, then the tables, as plain text; and at the end the section Towercab itself (UI-36).
 
 - `tcb stats [--flow f] [--since 30d] [--change] [--json]`. `--flow` takes a flow's name; `--since`
   a length of time (`7d`, `12h`, or ISO 8601), the length of each period compared; `--change`
@@ -246,4 +246,7 @@ what stands out, then the tables, as plain text.
 - It asks the running server (`GET /api/stats`), like the other item commands. A length of time it
   cannot read is refused with a sentence that shows how to write one. A flow name with no tasks
   lists the flows that have some.
-- Verified by: `cli: stats shows each flow from the server`, `metrics: the first sentences say what stands out`
+- Towercab itself comes last, whatever flow was asked for: the sentences, the table, and for each
+  chart one line with its lowest, highest and latest figure.
+- Verified by: `cli: stats shows each flow from the server`, `metrics: the first sentences say what stands out`,
+  `footprint: the section comes with no tasks and no readings, from the server and in tcb stats`
