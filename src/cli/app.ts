@@ -71,14 +71,22 @@ export function execArg(arg: string): string {
   return quoted.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\t/g, '\\t').replace(/\r/g, '\\r').replace(/%/g, '%%');
 }
 
-/** The app list's entry for the window of this home: `tcb app` again, by absolute paths, without the token. */
-export function desktopEntry(node: string, tcb: string, home: string): string {
+/** The PATH the entry runs with: the one `tcb app` got from its terminal, with node's own folder in it. Started
+ * from the entry it is the same again, so the entry neither shrinks nor grows. */
+export function entryPath(path: string | undefined, node: string): string {
+  const dirs = path ? path.split(':') : [];
+  return (dirs.includes(dirname(node)) ? dirs : [dirname(node), ...dirs]).join(':');
+}
+
+/** The app list's entry for the window of this home: `tcb app` again, by absolute paths and with the terminal's
+ * PATH, so a server it starts finds the same tools; without the token. */
+export function desktopEntry(node: string, tcb: string, home: string, path: string): string {
   return [
     '[Desktop Entry]',
     'Type=Application',
     'Name=Towercab',
     'Comment=Run a team of coding agents from one page',
-    `Exec=${[node, tcb, '--home', home, 'app'].map(execArg).join(' ')}`,
+    `Exec=env ${[`PATH=${path}`, node, tcb, '--home', home, 'app'].map(execArg).join(' ')}`,
     'Icon=towercab',
     'StartupWMClass=towercab',
     'Terminal=false',
@@ -90,7 +98,7 @@ export function desktopEntry(node: string, tcb: string, home: string): string {
 
 export interface EntryOptions {
   platform?: NodeJS.Platform;
-  /** the environment that names the data folder; tests pass their own */
+  /** the environment that names the data folder and gives the PATH; tests pass their own */
   env?: NodeJS.ProcessEnv;
   node?: string;
   tcb?: string;
@@ -107,7 +115,8 @@ export function installDesktopEntry(home: string, o: EntryOptions = {}): void {
   try {
     if (existsSync(entry) && !/^X-Towercab=true$/m.test(readFileSync(entry, 'utf8'))) return;
     writeIfChanged(join(data, 'icons', 'hicolor', 'scalable', 'apps', 'towercab.svg'), readFileSync(join(ROOT, 'ui', 'public', 'favicon.svg'), 'utf8'));
-    writeIfChanged(entry, desktopEntry(o.node ?? process.execPath, o.tcb ?? join(ROOT, 'src', 'cli', 'tcb.ts'), home));
+    const node = o.node ?? process.execPath;
+    writeIfChanged(entry, desktopEntry(node, o.tcb ?? join(ROOT, 'src', 'cli', 'tcb.ts'), home, entryPath(env.PATH, node)));
   } catch {
     // a folder we may not write: the window opens all the same, only with the generic icon
   }

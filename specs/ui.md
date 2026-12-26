@@ -188,7 +188,13 @@ One set of dots for items and sessions shows who has to act.
   - The entry has `Name=Towercab`, `Icon=towercab`, `StartupWMClass=towercab`, `Terminal=false`,
     the line `X-Towercab=true` that marks it as Towercab's own, and an `Exec` that runs `tcb app`
     with absolute paths to node, `tcb` and the `--home` it was started with, each quoted by the
-    Desktop Entry rules (spaces, `%`, quotes, backslashes). So Towercab can also be started from the
+    Desktop Entry rules (spaces, `%`, quotes, backslashes).
+  - The entry keeps the PATH `tcb app` was started with, so a server started from the app list
+    finds the same tools (node, npm, `claude`, `gh`) as one started from a terminal, not the desktop
+    session's shorter PATH: `Exec=env "PATH=<that PATH>" "<node>" …`, quoted by the same rules, with
+    the folder of the node binary added in front when it is missing. Started from the entry, the
+    PATH is the recorded one, so the entry stays the same: it neither shrinks nor keeps growing.
+    When terminals have different PATHs, the last `tcb app` from a terminal wins. So Towercab can also be started from the
     app list and pinned; started there, with no terminal, a window that cannot open still opens the
     browser as above.
   - A file is written only when its content differs. A `towercab.desktop` without the mark is never
@@ -198,6 +204,7 @@ One set of dots for items and sessions shows who has to act.
 - Verified by: `desktop: the window keeps to tcb's own address`, `manual: tcb app opens and a terminal gets Ctrl+W`,
   `desktop: tcb app puts Towercab's entry and icon in the person's data folder`,
   `desktop: tcb app keeps a towercab.desktop it did not write and never stops for a folder`,
+  `desktop: the entry starts tcb app with the PATH of the terminal it was last started from`,
   `manual: on Linux the window shows Towercab's icon and name in the dock`,
   `desktop: tcb app returns once the window is up`,
   `desktop: tcb app opens the browser and says how to allow the window when AppArmor stops it`,
