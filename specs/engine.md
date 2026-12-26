@@ -248,11 +248,15 @@ step is never stopped because the person was slow.
 
 - An agent step's `timeout` counts only the time the agent is not waiting on the person. It waits
   while it has an open question (`tcb_ask`), its item has an open approval, person step, proposal,
-  held or talk decision or a question from the coordinator, or its terminal shows a prompt now
-  (UI-9), however long the terminal keeps redrawing around it.
+  held or talk decision or a question from the coordinator, its terminal shows a prompt now
+  (UI-9), however long the terminal keeps redrawing around it, or it talks with the person and has
+  finished its turn (ENG-24).
   The clock stops once the agent has submitted. The coordinator's interview has no time limit.
+- Time the computer slept is not the agent's time: the limit is counted in ticks of at most a
+  second, and a tick that comes later than twice its interval counts only twice its interval.
 - Verified by: `engine: time waiting on the person does not count against the step timeout`,
-  `sections: a prompt stays in Needs you while the terminal only redraws`
+  `sections: a prompt stays in Needs you while the terminal only redraws`,
+  `engine: a jump in the clock after the computer slept does not count against the step timeout`
 
 ### ENG-20 · Harmless commands need no OK, and agents ask once
 
@@ -371,8 +375,13 @@ terminal.
   time with the answer it suggests, and does not use `tcb_ask`, whose text the terminal folds away.
 - The item is under Needs you until you have written to the agent, and again whenever its terminal
   has been still for 5 seconds while the step runs; the card (`talk`, UI-11) opens the terminal.
-  While it waits for you the step's time limit stands still (ENG-19).
-- Verified by: `talk: a step that must talk with you holds the conversation in its terminal`
+- While it is your turn the step's time limit stands still (ENG-19), however long you take: the
+  agent has finished its turn when its terminal has been still for 5 seconds and the bottom rows of
+  its screen (as for prompts, UI-9) no longer show that it works (`CLAUDE_BUSY_PATTERNS` in `src/adapters.ts`, Claude Code's "esc to interrupt";
+  the mock agent's `work` action shows the same). An agent that hangs in the middle of its work
+  still shows that, so its time counts and it times out.
+- Verified by: `talk: a step that must talk with you holds the conversation in its terminal`,
+  `talk: an agent that hangs in the middle of its work still times out`
 
 ### ENG-28 · A technical problem is tried again, then the person is asked
 
@@ -389,8 +398,9 @@ and then asks the person. It never goes to `on_fail` (WF-21).
 - Every call to GitHub or git in a GitHub step gives up after a time limit (2 minutes; 10 for a
   push or a fetch), which counts as a technical problem, and stops at once when the item is
   cancelled, upgraded or Towercab shuts down. So does cloning or fetching the item's repository
-  before work starts (10 minutes); a clone that did not finish is removed, so the next try clones
-  again. A clone or fetch stopped by a shutdown, cancel or upgrade is not a failure: the item is
+  before work starts, but only when git makes no progress for 10 minutes: a large clone that keeps
+  downloading is not cut off (git runs with `--progress`, and each report counts as progress). A
+  clone that did not finish is removed, so the next try clones again. A clone or fetch stopped by a shutdown, cancel or upgrade is not a failure: the item is
   not blocked, and after a restart it gets its repository and goes on by itself (versions 2 and 3).
 - A step's result is only used while its item is still running: one that arrives after the item
   was stopped is dropped and the step runs again. In version 3 a step that said anything but pass
@@ -402,7 +412,8 @@ and then asks the person. It never goes to `on_fail` (WF-21).
   `v3: an upgrade while checks report red does not lose the red`, `v3: a failed clone is tried again before the task is blocked`,
   `v3: a GitHub call that hangs gives up, and a cancelled task is not merged`,
   `v3: a clone that hangs gives up, and cancel stops it at once`, `v2: resume after a block from a step outcome goes on`,
-  `v3: a clone interrupted by a restart goes on after it`, `v2: a clone interrupted by a restart goes on after it`
+  `v3: a clone interrupted by a restart goes on after it`, `v2: a clone interrupted by a restart goes on after it`,
+  `repos: a slow clone that keeps making progress is not cut off`
 
 ### ENG-29 · "Your call": try again, skip or drop
 

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { execFile } from 'node:child_process';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import AjvMod from 'ajv/dist/2020.js';
-import { buildLaunch, effectiveActor, promptPatterns } from '../adapters.ts';
+import { buildLaunch, busyPatterns, effectiveActor, promptPatterns } from '../adapters.ts';
 import { canResume, ownedByWf, trustFolder } from '../claude-trust.ts';
 import { numbersOf } from '../metrics.ts';
 import { usageOf } from '../usage.ts';
@@ -1602,30 +1602,30 @@ export class Engine extends EventEmitter {
     return res;
   }
 
-  /** ENG-19: a step's time limit counts only the time its agent is not waiting on the person. */
+  /** ENG-19: a step's time limit counts only the time its agent is not waiting on the person. A tick
+   * that comes much later than planned means the computer slept; that gap is not the agent's time. */
   private stepTimer(itemId: number, sid: string, limitMs: number, finished: () => boolean, onTimeout: () => void): () => void {
+    const every = Math.max(10, Math.min(1000, Math.floor(limitMs / 20)));
     let used = 0;
     let last = this.now();
-    const t = setInterval(
-      () => {
-        const now = this.now();
-        const dt = now - last;
-        last = now;
-        if (finished() || this.waitsOnPerson(itemId, sid)) return;
-        used += dt;
-        if (used >= limitMs) {
-          clearInterval(t);
-          onTimeout();
-        }
-      },
-      Math.max(10, Math.min(1000, Math.floor(limitMs / 20))),
-    );
+    const t = setInterval(() => {
+      const now = this.now();
+      const dt = Math.max(0, Math.min(now - last, 2 * every));
+      last = now;
+      if (finished() || this.waitsOnPerson(itemId, sid)) return;
+      used += dt;
+      if (used >= limitMs) {
+        clearInterval(t);
+        onTimeout();
+      }
+    }, every);
     t.unref();
     return () => clearInterval(t);
   }
 
   /** ENG-19: a session waits on the person while it has an open question, its item has an open
-   * decision for the person or a question from the coordinator, or its terminal shows a prompt. */
+   * decision for the person or a question from the coordinator, its terminal shows a prompt, or it
+   * talks with the person and has finished its turn: still, and no longer showing that it works. */
   waitsOnPerson(itemId: number, sid: string): boolean {
     const item = this.store.item(itemId);
     if (item?.ask) return true;
@@ -1634,7 +1634,7 @@ export class Engine extends EventEmitter {
     const live = this.sessions.get(sid);
     // ENG-24: an agent that talks with the owner and has stopped writing waits for a reply
     const row = this.store.session(sid);
-    if (live && row?.flags.talk === 'required' && Date.now() - live.lastOutputAt > TALK_QUIET_MS) return true;
+    if (live && row?.flags.talk === 'required' && Date.now() - live.lastOutputAt > TALK_QUIET_MS && !atPrompt(live, busyPatterns(row.adapter))) return true;
     return atPrompt(live, (row?.flags.prompt_patterns as string[] | undefined) ?? []);
   }
 
