@@ -1,7 +1,8 @@
 # Towercab
 
-One person runs a team of coding agents from one page. A flow file (`workflow.yaml`) says the
-stages an item goes through; Towercab runs it and brings the person only what needs them.
+Software Factory as Code: a person's factory is a flow file (`workflow.yaml`) in their own repository,
+saying the stages an item goes through. Towercab runs it, ships no house flow, and brings the person
+only what needs them on one page.
 TypeScript on Node 24, run straight from this checkout; only the page has a build step.
 The command is `tcb`. Earlier versions: branch `v3` (pipeline with live deploy checks), `rust` (v1).
 
