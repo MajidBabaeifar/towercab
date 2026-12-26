@@ -9,7 +9,8 @@ import { needsPerson } from '../commands.ts';
 import { INTERVIEW_STAGE } from '../config/load.ts';
 import type { AgentActor, AgentHostDef } from '../config/types.ts';
 import { FINAL, type Decision, type Item, type SessionRow } from '../store.ts';
-import { usageOf, type Usage } from '../usage.ts';
+import { saidOf, usageOf, type Said, type Usage } from '../usage.ts';
+import { cleanTyped, menuPick, newTyping, readTyped, type Typing } from '../util/typed.ts';
 import { coordinatorId, type Engine } from './engine.ts';
 import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, runMeaning, stageTitle, summaryOf } from './explain.ts';
 import { atPrompt, bottomRows, OpError, runOp, sectionOf, stepsNoLongerAsked, type OpAction, type Section } from './ops.ts';
@@ -73,7 +74,8 @@ export class Hub {
   viewers = new Map<string, number>();
   pending = new Map<string, Pending>();
   crashes = new Map<string, number[]>();
-  lineBuf = new Map<string, string>();
+  /** what the person is typing in each terminal, not sent yet (AGT-14) */
+  lineBuf = new Map<string, Typing>();
   /** sessions known to wait at a prompt, so the page hears each change and the coordinator a child prompt once */
   prompted = new Set<string>();
   /** AGT-10: when a noise dialog was last closed in a session */
@@ -332,7 +334,7 @@ export class Hub {
       const quiet = this.e.clock.ms(this.e.global().defaults.person_quiet);
       if (now - live.lastOutputAt < IDLE_MS || (live.personInputAt && now - live.personInputAt < quiet)) continue;
       // never type into a line the person has started but not sent
-      if (this.lineBuf.get(sid)) continue;
+      if (this.lineBuf.get(sid)?.line) continue;
       // one line per item, sent one by one so a TUI never receives a bare newline mid-message
       this.e.sessions.type(sid, p.events.join(' | '));
       this.pending.delete(sid);
@@ -395,22 +397,28 @@ export class Hub {
 
   // ------------------------------------------------------------ person input
 
-  /** A person typed into a session: wake it, remember whole lines as owner prompts (AGT-8). */
+  /** A person typed into a session: wake it, remember whole lines as owner prompts (AGT-8). What the
+   * terminal sent by itself (mouse, focus, answers to queries) is passed on and nothing else (AGT-14). */
   personInput(sid: string, data: string) {
     const row = this.e.store.session(sid);
     if (!row) return false;
+    const typing = this.lineBuf.get(sid) ?? newTyping();
     if (!this.e.sessions.get(sid)) {
-      void this.wake(sid);
+      if (readTyped({ ...typing }, data).typed) void this.wake(sid);
       return false;
     }
+    const { lines, typed } = readTyped(typing, data);
+    this.lineBuf.set(sid, typing);
+    if (!typed) return this.e.sessions.pass(sid, data);
     this.e.sessions.write(sid, data, true);
     this.e.store.patchSession(sid, { last_input_at: this.e.now() });
-    let buf = (this.lineBuf.get(sid) ?? '') + data;
-    let i = buf.search(/[\r\n]/);
-    while (i >= 0) {
-      const line = buf.slice(0, i).trim();
-      if (line) {
-        this.e.store.addOwnerPrompt(sid, line, this.e.now());
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) continue;
+      this.e.store.addOwnerPrompt(sid, line, this.e.now());
+      // UI-17: one key and Enter picks from a menu in the terminal; it answers no question and is no message
+      const keys = menuPick(line);
+      if (!keys) {
         // UI-12: the owner answering in the coordinator's terminal settles the coordinator's question
         const it = row.role === 'coordinator' && row.item_id !== null ? this.e.store.item(row.item_id) : undefined;
         if (it?.ask) {
@@ -419,13 +427,10 @@ export class Hub {
         }
         // a person answering a child agent closes its question
         for (const d of this.e.store.openDecisions(row.item_id ?? -1)) if (d.kind === 'question' && d.data.from === sid) this.e.store.closeDecision(d.id, 'answered', line, this.e.now());
-        // UI-17: what the person tells an agent is part of the item's history
-        if (row.role !== 'coordinator' && row.item_id !== null) this.e.event(row.item_id, 'relayed', { from: 'you', to: row.name, session: sid, text: line, keys: false });
       }
-      buf = buf.slice(i + 1);
-      i = buf.search(/[\r\n]/);
+      // UI-17: what the person tells an agent is part of the item's history
+      if (row.role !== 'coordinator' && row.item_id !== null) this.e.event(row.item_id, 'relayed', { from: 'you', to: row.name, session: sid, text: line, keys });
     }
-    this.lineBuf.set(sid, buf.replace(/\x7f/g, ''));
     this.e.changed(row.item_id ?? undefined);
     return true;
   }
@@ -492,6 +497,7 @@ export class Hub {
     const trail = this.e.store.trail(item.id);
     const runs = this.e.store.stepRuns(item.id);
     const sessions = this.e.store.sessions(item.id).map((s) => this.sessionView(s));
+    const said = this.agentSaid(item);
     const open = this.e.store.openDecisions(item.id).map((d) => ({
       id: d.id,
       kind: d.kind,
@@ -534,13 +540,19 @@ export class Hub {
         allowed: item.commands.allowed ?? [],
       },
       // UI-13, UI-14: questions agents asked and what was passed on to them
-      messages: this.messages(item),
+      messages: this.messages(item, said),
       // UI-19, UI-20: what to show at a glance, and the history in sentences
       repo: item.repo ? item.repo.replace(/\.git$/, '') : null,
       branch: item.branch,
       summary: summaryOf(runs, (r) => !!r.actor && wf.actors[r.actor]?.kind === 'agent'),
       links: linksOf(runs),
-      activity: activityOf(wf, this.e.store.events(item.id), (sid) => this.e.store.session(sid)?.name ?? sid).slice(-200),
+      activity: [
+        ...activityOf(wf, this.e.store.events(item.id), (sid) => this.e.store.session(sid)?.name ?? sid),
+        // UI-20: an agent that talks with the person, in its own words
+        ...said.map((m, i) => ({ id: -1 - i, ts: m.ts, who: m.from, text: 'said', detail: m.text, tone: 'plain' as const, said: true })),
+      ]
+        .sort((a, b) => a.ts - b.ts)
+        .slice(-200),
       description: typeof item.fields.description === 'string' ? item.fields.description : typeof item.fields.body === 'string' ? item.fields.body : null,
       acceptance: typeof item.fields.acceptance === 'string' ? item.fields.acceptance : null,
       // UI-29: an item a schedule started says so
@@ -608,17 +620,39 @@ export class Hub {
     });
   }
 
-  /** UI-13, UI-14: the item's conversation: agents' questions and what was passed on to them. */
-  messages(item: Item) {
-    const out: { ts: number; kind: 'question' | 'relayed'; from: string; to: string; text: string; session: string | null; open: boolean; answer: string | null }[] = [];
+  /** UI-17: what agents that talk with the person said to them, from the conversation file while it is
+   * there, else from what was kept when the session ended. A conversation several sessions continued
+   * counts once. */
+  agentSaid(item: Item): { ts: number; from: string; session: string; text: string }[] {
+    const seen = new Set<string>();
+    const out: { ts: number; from: string; session: string; text: string }[] = [];
+    for (const s of this.e.store.sessions(item.id)) {
+      if (s.adapter !== 'claude' || s.flags.talk !== 'required') continue;
+      const file = s.agent_session && typeof s.flags.cwd === 'string' ? saidOf(s.flags.cwd, s.agent_session) : null;
+      for (const m of file ?? (s.flags.said as Said[] | undefined) ?? []) {
+        if (seen.has(m.id)) continue;
+        seen.add(m.id);
+        out.push({ ts: m.ts, from: s.name, session: s.id, text: m.text });
+      }
+    }
+    return out;
+  }
+
+  /** UI-13, UI-14, UI-17: the item's conversation: agents' questions, what was passed on to them, what
+   * the person typed (clean of what the terminal sent by itself, AGT-14) and what agents said back. */
+  messages(item: Item, said = this.agentSaid(item)) {
+    const out: { ts: number; kind: 'question' | 'relayed' | 'said'; from: string; to: string; text: string; session: string | null; open: boolean; answer: string | null }[] = [];
     for (const d of this.e.store.decisions(item.id))
       if (d.kind === 'question')
-        out.push({ ts: d.created_at, kind: 'question', from: d.ref, to: 'coordinator', text: String(d.prompt ?? ''), session: (d.data.from as string | undefined) ?? null, open: d.status === 'open', answer: d.comment });
+        out.push({ ts: d.created_at, kind: 'question', from: d.ref, to: 'coordinator', text: String(d.prompt ?? ''), session: (d.data.from as string | undefined) ?? null, open: d.status === 'open', answer: d.comment === null ? null : cleanTyped(d.comment) || null });
+    for (const m of said) out.push({ ts: m.ts, kind: 'said', from: m.from, to: 'you', text: m.text, session: m.session, open: false, answer: null });
     for (const ev of this.e.store.events(item.id))
       if (ev.type === 'relayed') {
         const data = ev.data as Record<string, unknown>;
         if (data.keys) continue;
-        out.push({ ts: ev.ts, kind: 'relayed', from: String(data.from), to: String(data.to), text: String(data.text), session: (data.session as string | undefined) ?? null, open: false, answer: null });
+        const text = cleanTyped(String(data.text));
+        if (!text || (data.from === 'you' && menuPick(text))) continue;
+        out.push({ ts: ev.ts, kind: 'relayed', from: String(data.from), to: String(data.to), text, session: (data.session as string | undefined) ?? null, open: false, answer: null });
       }
       // what the person wrote with a decision (a rework note) belongs to the conversation too
       else if (ev.type === 'decided') {
@@ -894,7 +928,7 @@ export class Hub {
   private quoted(row: SessionRow, quote: string): boolean {
     if (row.adapter === 'shell' || quote.length < 2) return false;
     const q = quote.toLowerCase();
-    return this.e.store.ownerPrompts(row.id, this.e.now() - 3_600_000).some((p) => p.toLowerCase().includes(q));
+    return this.e.store.ownerPrompts(row.id, this.e.now() - 3_600_000).some((p) => cleanTyped(p).toLowerCase().includes(q));
   }
 
   /** The owner's-word rule (AGT-8). */

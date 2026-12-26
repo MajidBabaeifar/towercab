@@ -4,6 +4,7 @@
 import type { Edge, Workflow } from '../config/types.ts';
 import { FINAL, type Item, type Store, type StepRun } from '../store.ts';
 import { plainWhen } from '../util/schedule.ts';
+import { cleanTyped, menuPick } from '../util/typed.ts';
 import type { Engine } from './engine.ts';
 
 export function stageTitle(wf: Workflow, id: string): string {
@@ -234,6 +235,8 @@ export interface Activity {
   /** the longer text behind it (a question, an answer, a report), if any */
   detail: string | null;
   tone: 'good' | 'bad' | 'you' | 'ask' | 'plain';
+  /** what an agent that talks with the person said to them (UI-20) */
+  said?: boolean;
 }
 
 /** UI-20: the item's history as sentences a person can skim; bookkeeping events are left out. */
@@ -275,7 +278,7 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
       case 'decided':
         if (d.kind === 'wait') break;
         if (typeof d.comment === 'string' && /^(autonomy |standing order|remembered)/i.test(d.comment)) break;
-        add(d.choice === 'superseded' ? 'tcb' : 'you', d.kind === 'question' ? 'answered a question' : `chose ${str('choice')}${d.ref ? ` on ${str('ref').replace(/_/g, ' ')}` : ''}`, 'you', typeof d.comment === 'string' ? d.comment : null);
+        add(d.choice === 'superseded' ? 'tcb' : 'you', d.kind === 'question' ? 'answered a question' : `chose ${str('choice')}${d.ref ? ` on ${str('ref').replace(/_/g, ' ')}` : ''}`, 'you', typeof d.comment === 'string' ? cleanTyped(d.comment) || null : null);
         break;
       case 'sent_back':
         add(d.by === 'you' ? 'you' : str('from'), `sent it back to ${stageTitle(wf, str('to'))}`, d.by === 'you' ? 'you' : 'bad', str('why') || null);
@@ -310,13 +313,18 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
       case 'child_question':
         add(names(str('from')), 'asked you', 'ask', str('question'));
         break;
-      case 'relayed':
-        if (d.keys) break;
-        add(str('from') === 'you' ? 'you' : str('from'), `told ${str('to')}`, str('from') === 'you' ? 'you' : 'plain', str('text'));
+      case 'relayed': {
+        // AGT-14, UI-17: what the terminal sent by itself is no message, and a menu pick is keys
+        const text = cleanTyped(str('text'));
+        if (d.keys || !text || (d.from === 'you' && menuPick(text))) break;
+        add(str('from') === 'you' ? 'you' : str('from'), `told ${str('to')}`, str('from') === 'you' ? 'you' : 'plain', text);
         break;
-      case 'ask_answered':
-        add('you', 'answered the coordinator', 'you', str('text'));
+      }
+      case 'ask_answered': {
+        const text = cleanTyped(str('text'));
+        if (text) add('you', 'answered the coordinator', 'you', text);
         break;
+      }
       case 'talk_required':
         add(str('step'), 'wants to talk it through with you', 'ask');
         break;

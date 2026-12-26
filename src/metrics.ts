@@ -6,6 +6,7 @@
 import type { Workflow } from './config/types.ts';
 import type { Store } from './store.ts';
 import { parseDuration, plainDuration } from './util/duration.ts';
+import { cleanTyped } from './util/typed.ts';
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
@@ -245,11 +246,13 @@ export function loadFacts(store: Store, now: number): { flows: Map<string, FlowF
   }
   for (const e of events) {
     const it = items.get(e.item);
-    if (it && (['blocked', 'asks_you', 'ask_answered', 'relayed'].includes(e.type) || ownerOp(e))) it.helped = true;
+    // AGT-14: a line that held only what a terminal sent by itself (a mouse move) is no help
+    const typed = !['relayed', 'ask_answered'].includes(e.type) || !!cleanTyped(String(e.data.text ?? ''));
+    if (it && typed && (['blocked', 'asks_you', 'ask_answered', 'relayed'].includes(e.type) || ownerOp(e))) it.helped = true;
   }
-  for (const r of db.prepare('SELECT DISTINCT s.item_id AS item FROM owner_prompts o JOIN sessions s ON s.id = o.session_id WHERE s.item_id IS NOT NULL').all() as Row[]) {
+  for (const r of db.prepare('SELECT s.item_id AS item, o.text AS text FROM owner_prompts o JOIN sessions s ON s.id = o.session_id WHERE s.item_id IS NOT NULL').all() as Row[]) {
     const it = items.get(num(r.item));
-    if (it) it.helped = true;
+    if (it && !it.helped && cleanTyped(String(r.text ?? ''))) it.helped = true;
   }
 
   // runs (MET-35..MET-38)

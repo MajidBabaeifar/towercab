@@ -32,6 +32,8 @@ export interface Live {
   cols: number;
   rows: number;
   write(data: string): void;
+  /** writes what the terminal sent by itself (AGT-14): no input time is set */
+  pass(data: string): void;
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;
 }
@@ -97,6 +99,7 @@ export class Sessions extends EventEmitter {
         s.lastInputAt = Date.now();
         p.write(d);
       },
+      pass: (d) => p.write(d),
       resize: (c, r) => {
         try {
           p.resize(Math.max(2, c), Math.max(2, r));
@@ -142,6 +145,15 @@ export class Sessions extends EventEmitter {
     if (!s) return false;
     if (person) s.personInputAt = Date.now();
     s.write(data);
+    return true;
+  }
+
+  /** Passes on what a terminal sent by itself, a mouse move or a focus change (AGT-14): it is not
+   * input, so it touches no input time. */
+  pass(id: string, data: string): boolean {
+    const s = this.live.get(id);
+    if (!s) return false;
+    s.pass(data);
     return true;
   }
 

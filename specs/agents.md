@@ -118,7 +118,11 @@ Agents may only do harmless things on their own; anything else needs the owner's
   last hour), or it becomes a
   proposal the owner confirms or dismisses. `shell` agents cannot see owner prompts and always
   propose.
-- Verified by: `owner word: other actions need a quote or become a proposal`
+- An owner prompt is only what the person typed (AGT-14): what their terminal sent by itself
+  (mouse, focus, answers to queries) never becomes part of one, so it can be neither quoted nor
+  a wall of codes. Stored prompts are read through the same cleaning.
+- Verified by: `owner word: other actions need a quote or become a proposal`,
+  `input: terminal reports in a line with real text leave only the text`
 
 ### AGT-9 · The coordinator is on call
 
@@ -162,7 +166,35 @@ An item shows how long its agents worked and how many tokens they wrote.
   turns and the model. It is kept with the session when it ends, since the workspace may be removed
   later. A conversation that several steps continued is counted once per item. Other adapters show
   time only. tcb never sees a bill, so it shows tokens and time, not money.
+- The same file gives what an agent that talks with the person (`talks_to_me`, `talk: required`)
+  said to them (UI-17), kept with the session when it ends in `flags.said`.
 - Verified by: `usage: a Claude conversation file is summed, each model message once`
+
+### AGT-14 · Only what the person typed counts as typing
+
+What a terminal sends by itself is passed to the agent, but it is not the person typing.
+
+- A terminal in the page also sends reports nobody typed: mouse movement, clicks and wheel (`ESC [
+  < b ; x ; y M|m`, and the older `ESC [ M` and `ESC [ b ; x ; y M` forms), focus in and out (`ESC
+  [ I`, `ESC [ O`), answers to queries (device attributes `ESC [ ? … c`, cursor position `ESC [ … R`,
+  status `… n`, modes `… $ y`, colours and other `ESC ] …` and `ESC P …` strings). They still reach
+  the agent's terminal unchanged.
+- They never enter the line tcb keeps of what the person types (`Hub.personInput`), an owner
+  prompt (AGT-8), a question's recorded answer, the history or the measures. A sequence split over
+  two inputs is recognised. Ordinary keys (arrows, function keys, Ctrl and Alt combinations) leave
+  no codes in the text; pasted text is kept without its bracketed-paste marks, its line breaks as
+  part of the line; Backspace removes the character before it.
+- Input made only of reports does not count as the person at the terminal: it sets neither the
+  person-input time (ENG-5, AGT-3) nor `last_input_at` (ENG-24, talk required), nor the session's
+  idle time (AGT-4), and it wakes no sleeping session. Real typing does all of that as before.
+- What was stored before this rule is shown clean: the conversation, the history and a question's
+  answer are read through the same cleaning (`cleanTyped`), and an entry with nothing left is not
+  shown. The database is not rewritten.
+- Verified by: `input: terminal reports in a line with real text leave only the text`,
+  `input: a report split over two inputs is still a report`,
+  `input: keys, paste and backspace leave the words`,
+  `input: a stored entry full of terminal reports reads clean`,
+  `input: moving the mouse over a finished agent does not hold it`
 
 ### AGT-13 · What version 3 agents report
 
