@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { isExternalLink, isOwnUrl } from '../desktop/guard.mjs';
-import { appArmorFix, appArmorProfile, launchApp } from '../src/cli/app.ts';
+import { appArmorFix, appArmorProfile, entryPath, execArg, installDesktopEntry, launchApp } from '../src/cli/app.ts';
 
 test("desktop: the window keeps to tcb's own address", () => {
   const base = 'http://127.0.0.1:7420/?token=t';
@@ -104,4 +104,77 @@ test('desktop: tcb app prints the address and fails only when nothing opens', as
   const m = await launchApp(URL_, g.home, { ...g, electron: null });
   assert.equal(m.opened, 'browser');
   assert.match(m.message, /optional package electron, which is not installed/);
+});
+
+test("desktop: tcb app puts Towercab's entry and icon in the person's data folder", () => {
+  const data = mkdtempSync(join(tmpdir(), 'tcb-data-'));
+  const home = '/srv/my flows/50% "done"$x\\y';
+  installDesktopEntry(home, { platform: 'linux', env: { XDG_DATA_HOME: data }, node: '/opt/node 24/bin/node', tcb: '/src/towercab/src/cli/tcb.ts' });
+  const file = join(data, 'applications', 'towercab.desktop');
+  const entry = readFileSync(file, 'utf8');
+  for (const line of ['[Desktop Entry]', 'Name=Towercab', 'Icon=towercab', 'StartupWMClass=towercab', 'Terminal=false', 'X-Towercab=true'])
+    assert.ok(entry.split('\n').includes(line), line);
+  assert.ok(entry.includes(`Exec=env "PATH=/opt/node 24/bin" "/opt/node 24/bin/node" "/src/towercab/src/cli/tcb.ts" "--home" "/srv/my flows/50%% \\\\"done\\\\"\\\\$x\\\\\\\\y" "app"\n`), entry);
+  assert.equal(execArg('a\nb'), '"a\\nb"');
+  assert.doesNotMatch(entry, /token/i);
+  const icon = join(data, 'icons', 'hicolor', 'scalable', 'apps', 'towercab.svg');
+  assert.equal(readFileSync(icon, 'utf8'), readFileSync(new URL('../ui/public/favicon.svg', import.meta.url), 'utf8'), "a copy of the page's icon");
+
+  // unchanged content is not written again
+  utimesSync(file, new Date(0), new Date(0));
+  installDesktopEntry(home, { platform: 'linux', env: { XDG_DATA_HOME: data }, node: '/opt/node 24/bin/node', tcb: '/src/towercab/src/cli/tcb.ts' });
+  assert.equal(statSync(file).mtimeMs, 0, 'the same content is left alone');
+  // a new home is
+  installDesktopEntry('/srv/other', { platform: 'linux', env: { XDG_DATA_HOME: data }, node: '/n', tcb: '/t' });
+  assert.match(readFileSync(file, 'utf8'), /^Exec=env "PATH=\/" "\/n" "\/t" "--home" "\/srv\/other" "app"$/m);
+
+  // without $XDG_DATA_HOME (or with a relative one) it is ~/.local/share
+  const user = mkdtempSync(join(tmpdir(), 'tcb-user-'));
+  installDesktopEntry('/h', { platform: 'linux', env: { HOME: user, XDG_DATA_HOME: 'relative' }, node: '/n', tcb: '/t' });
+  assert.ok(existsSync(join(user, '.local', 'share', 'applications', 'towercab.desktop')));
+
+  // nothing on macOS or Windows
+  const mac = mkdtempSync(join(tmpdir(), 'tcb-mac-'));
+  for (const platform of ['darwin', 'win32'] as const) installDesktopEntry('/h', { platform, env: { XDG_DATA_HOME: mac, HOME: mac } });
+  assert.deepEqual(readdirSync(mac), []);
+});
+
+test('desktop: tcb app keeps a towercab.desktop it did not write and never stops for a folder', () => {
+  const data = mkdtempSync(join(tmpdir(), 'tcb-data-'));
+  const file = join(data, 'applications', 'towercab.desktop');
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, '[Desktop Entry]\nName=Mine\n');
+  installDesktopEntry('/h', { platform: 'linux', env: { XDG_DATA_HOME: data }, node: '/n', tcb: '/t' });
+  assert.equal(readFileSync(file, 'utf8'), '[Desktop Entry]\nName=Mine\n');
+  assert.equal(existsSync(join(data, 'icons')), false, 'nor the icon beside it');
+
+  // a data folder that cannot be written: no error, and the window still starts
+  const blocked = join(mkdtempSync(join(tmpdir(), 'tcb-data-')), 'file');
+  writeFileSync(blocked, '');
+  assert.doesNotThrow(() => installDesktopEntry('/h', { platform: 'linux', env: { XDG_DATA_HOME: blocked }, node: '/n', tcb: '/t' }));
+});
+
+test('desktop: the entry starts tcb app with the PATH of the terminal it was last started from', () => {
+  const data = mkdtempSync(join(tmpdir(), 'tcb-data-'));
+  const file = join(data, 'applications', 'towercab.desktop');
+  const node = '/home/me/.local/node/bin/node';
+  const exec = () => readFileSync(file, 'utf8').match(/^Exec=(.*)$/m)?.[1];
+  const run = (PATH?: string) => installDesktopEntry('/h', { platform: 'linux', env: { XDG_DATA_HOME: data, PATH }, node, tcb: '/t' });
+
+  // a terminal whose PATH lacks node's folder: it is added in front, the rest kept as it was
+  run('/home/me/bin:/usr/bin:/bin');
+  assert.equal(exec(), 'env "PATH=/home/me/.local/node/bin:/home/me/bin:/usr/bin:/bin" "/home/me/.local/node/bin/node" "/t" "--home" "/h" "app"');
+
+  // started from the entry, PATH is the recorded one: nothing changes, nothing is written
+  utimesSync(file, new Date(0), new Date(0));
+  run('/home/me/.local/node/bin:/home/me/bin:/usr/bin:/bin');
+  assert.equal(statSync(file).mtimeMs, 0, 'neither grows nor shrinks');
+
+  // another terminal with another PATH: the last one wins
+  run('/opt/tools/bin:/home/me/.local/node/bin:/usr/bin');
+  assert.match(exec() ?? '', /^env "PATH=\/opt\/tools\/bin:\/home\/me\/.local\/node\/bin:\/usr\/bin" /);
+
+  // a PATH with a space, a percent sign or a quote is quoted like any argument
+  assert.equal(execArg(`PATH=${entryPath('/a b/50%:/q"x', node)}`), '"PATH=/home/me/.local/node/bin:/a b/50%%:/q\\\\"x"');
+  assert.equal(entryPath(undefined, node), '/home/me/.local/node/bin');
 });

@@ -3,7 +3,8 @@
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -61,6 +62,74 @@ const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 export function appArmorFix(electron: string): string {
   const file = `/etc/apparmor.d/${PROFILE}`;
   return `printf '%s\\n' ${appArmorProfile(electron).map(shellQuote).join(' ')} | sudo tee ${file} > /dev/null && sudo apparmor_parser -r ${file}`;
+}
+
+/** Quotes one Exec argument by the Desktop Entry rules: in double quotes with `"`, `$`, backquote and backslash
+ * escaped; then the file's own string escapes (backslash doubled, newline as \n) and `%%` for a percent sign. */
+export function execArg(arg: string): string {
+  const quoted = `"${arg.replace(/["`$\\]/g, '\\$&')}"`;
+  return quoted.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\t/g, '\\t').replace(/\r/g, '\\r').replace(/%/g, '%%');
+}
+
+/** The PATH the entry runs with: the one `tcb app` got from its terminal, with node's own folder in it. Started
+ * from the entry it is the same again, so the entry neither shrinks nor grows. */
+export function entryPath(path: string | undefined, node: string): string {
+  const dirs = path ? path.split(':') : [];
+  return (dirs.includes(dirname(node)) ? dirs : [dirname(node), ...dirs]).join(':');
+}
+
+/** The app list's entry for the window of this home: `tcb app` again, by absolute paths and with the terminal's
+ * PATH, so a server it starts finds the same tools; without the token. */
+export function desktopEntry(node: string, tcb: string, home: string, path: string): string {
+  return [
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=Towercab',
+    'Comment=Run a team of coding agents from one page',
+    `Exec=env ${[`PATH=${path}`, node, tcb, '--home', home, 'app'].map(execArg).join(' ')}`,
+    'Icon=towercab',
+    'StartupWMClass=towercab',
+    'Terminal=false',
+    'Categories=Development;',
+    'X-Towercab=true',
+    '',
+  ].join('\n');
+}
+
+export interface EntryOptions {
+  platform?: NodeJS.Platform;
+  /** the environment that names the data folder and gives the PATH; tests pass their own */
+  env?: NodeJS.ProcessEnv;
+  node?: string;
+  tcb?: string;
+}
+
+/** Puts towercab.desktop and the icon in the person's own data folder on Linux, so the desktop shows Towercab's
+ * icon and name (UI-10). Writes only what differs, keeps an entry it did not write, and never throws. */
+export function installDesktopEntry(home: string, o: EntryOptions = {}): void {
+  if ((o.platform ?? process.platform) !== 'linux') return;
+  const env = o.env ?? process.env;
+  // the XDG rule: a relative or empty $XDG_DATA_HOME is ignored
+  const data = env.XDG_DATA_HOME && isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : join(env.HOME || homedir(), '.local', 'share');
+  const entry = join(data, 'applications', 'towercab.desktop');
+  try {
+    if (existsSync(entry) && !/^X-Towercab=true$/m.test(readFileSync(entry, 'utf8'))) return;
+    writeIfChanged(join(data, 'icons', 'hicolor', 'scalable', 'apps', 'towercab.svg'), readFileSync(join(ROOT, 'ui', 'public', 'favicon.svg'), 'utf8'));
+    const node = o.node ?? process.execPath;
+    writeIfChanged(entry, desktopEntry(node, o.tcb ?? join(ROOT, 'src', 'cli', 'tcb.ts'), home, entryPath(env.PATH, node)));
+  } catch {
+    // a folder we may not write: the window opens all the same, only with the generic icon
+  }
+}
+
+function writeIfChanged(file: string, content: string): void {
+  try {
+    if (readFileSync(file, 'utf8') === content) return;
+  } catch {
+    // not there yet
+  }
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, content);
 }
 
 function defaultOpener(): string[] {

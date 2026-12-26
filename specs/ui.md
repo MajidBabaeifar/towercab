@@ -177,7 +177,35 @@ One set of dots for items and sessions shows who has to act.
 - What Electron writes goes to `run/app.log`, which the message names. The address goes to
   Electron in `TCB_URL`, not on its command line, and the token is taken out of the log after a
   failure; it is printed only as part of the address the person needs.
+- The window carries Towercab's own name and icon in the dock, the window switcher and the app
+  list. `desktop/main.mjs` calls `app.setDesktopName('towercab.desktop')` before the app is ready, so
+  the window's app id is `towercab` (Wayland finds a window's icon only through the `.desktop` file
+  named after its app id), and names the app and window Towercab; the page's stored settings stay
+  where they were (Electron's `userData` folder is still `tcb`).
+- On Linux, before it starts the window, `tcb app` makes sure the person's own data folder
+  (`$XDG_DATA_HOME`, else `~/.local/share`) holds `applications/towercab.desktop` and
+  `icons/hicolor/scalable/apps/towercab.svg`, a copy of the page's icon `ui/public/favicon.svg`.
+  - The entry has `Name=Towercab`, `Icon=towercab`, `StartupWMClass=towercab`, `Terminal=false`,
+    the line `X-Towercab=true` that marks it as Towercab's own, and an `Exec` that runs `tcb app`
+    with absolute paths to node, `tcb` and the `--home` it was started with, each quoted by the
+    Desktop Entry rules (spaces, `%`, quotes, backslashes).
+  - The entry keeps the PATH `tcb app` was started with, so a server started from the app list
+    finds the same tools (node, npm, `claude`, `gh`) as one started from a terminal, not the desktop
+    session's shorter PATH: `Exec=env "PATH=<that PATH>" "<node>" …`, quoted by the same rules, with
+    the folder of the node binary added in front when it is missing. Started from the entry, the
+    PATH is the recorded one, so the entry stays the same: it neither shrinks nor keeps growing.
+    When terminals have different PATHs, the last `tcb app` from a terminal wins. So Towercab can also be started from the
+    app list and pinned; started there, with no terminal, a window that cannot open still opens the
+    browser as above.
+  - A file is written only when its content differs. A `towercab.desktop` without the mark is never
+    overwritten (nor the icon beside it). A folder that cannot be written is skipped in silence and
+    never stops the window. Nothing is written outside the data folder, nothing with `sudo`, nothing
+    on macOS or Windows, and the token never goes into the entry.
 - Verified by: `desktop: the window keeps to tcb's own address`, `manual: tcb app opens and a terminal gets Ctrl+W`,
+  `desktop: tcb app puts Towercab's entry and icon in the person's data folder`,
+  `desktop: tcb app keeps a towercab.desktop it did not write and never stops for a folder`,
+  `desktop: the entry starts tcb app with the PATH of the terminal it was last started from`,
+  `manual: on Linux the window shows Towercab's icon and name in the dock`,
   `desktop: tcb app returns once the window is up`,
   `desktop: tcb app opens the browser and says how to allow the window when AppArmor stops it`,
   `desktop: tcb app prints the address and fails only when nothing opens`

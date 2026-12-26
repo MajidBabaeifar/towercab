@@ -201,7 +201,11 @@ tcb --home examples/plain app --time-scale 20
 Click New item, pick a level and describe a change. `app` opens the page in its own window; use
 `start` instead to run without one, and it prints the address to open in a browser. When the window
 cannot start, `app` opens the page in your browser and says why; on Ubuntu 24.04 and later that is
-usually AppArmor, and it prints the profile that allows the window for good. `tcb doctor`
+usually AppArmor, and it prints the profile that allows the window for good. On Linux, `app` also
+writes `applications/towercab.desktop` and `icons/hicolor/scalable/apps/towercab.svg` under
+`~/.local/share` (or `$XDG_DATA_HOME`), so the window shows Towercab's icon and you can start it from
+the app list (it keeps the PATH of the last terminal you ran `app` from); delete those two files to
+remove them. `tcb doctor`
 says whether the machine is ready and what to do about anything missing.
 
 For your own work, copy [`examples/plain`](examples/plain) to a folder of its own, and in each of
