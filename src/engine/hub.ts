@@ -8,13 +8,15 @@ import { canResume } from '../claude-trust.ts';
 import { needsPerson } from '../commands.ts';
 import { INTERVIEW_STAGE } from '../config/load.ts';
 import type { AgentActor, AgentHostDef } from '../config/types.ts';
-import { FINAL, type Decision, type Item, type SessionRow } from '../store.ts';
+import { checkoutNames } from '../repos.ts';
+import { FINAL, type Decision, type Item, type SessionRow, type StepRun } from '../store.ts';
 import { saidOf, usageOf, type Said, type Usage } from '../usage.ts';
 import { cleanTyped, menuPick, newTyping, readTyped, type Typing } from '../util/typed.ts';
 import { coordinatorId, type Engine } from './engine.ts';
 import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, relayedText, runMeaning, stageTitle, summaryOf } from './explain.ts';
 import { afterOf, isWaiting, pendingOf, waitedBy } from './order.ts';
 import { atPrompt, bottomRows, OpError, runOp, sectionOf, stepsNoLongerAsked, type OpAction, type Section } from './ops.ts';
+import { repoStates } from './together.ts';
 
 const IMPORTANT = ['blocked', 'gate_opened', 'child_question', 'talk_required', 'done', 'asks_you'];
 const OWN_INITIATIVE: OpAction[] = ['note', 'name', 'escalate', 'ask', 'ask_clear', 'rerun', 'set_autonomy'];
@@ -531,7 +533,7 @@ export class Hub {
         interview: item.stage === INTERVIEW_STAGE && item.status === 'active' ? this.interviewFields(item) : [],
         interview_note:
           typeof item.carried.repo_not_found === 'string'
-            ? `No repository your GitHub sign-in reaches is called '${item.carried.repo_not_found}'. Give its full name, like github:<owner>/<name>, or the name as it is on GitHub.`
+            ? `No repository your GitHub sign-in reaches is called '${item.carried.repo_not_found}'. Give its full name, like github:<owner>/<name>, or the name as it is on GitHub.${typeof item.carried.repos_named === 'string' ? ` The task named ${item.carried.repos_named}; give all its repositories again.` : ''}`
             : null,
         running: runs
           .filter((r) => r.status === 'running' && r.entry === item.entry)
@@ -549,7 +551,7 @@ export class Hub {
       repo: item.repo ? item.repo.replace(/\.git$/, '') : null,
       branch: item.branch,
       summary: summaryOf(runs, (r) => !!r.actor && wf.actors[r.actor]?.kind === 'agent'),
-      links: linksOf(runs),
+      ...this.reposAndLinks(item, runs),
       activity: [
         ...activityOf(wf, this.e.store.events(item.id), (sid) => this.e.store.session(sid)?.name ?? sid),
         // UI-20: an agent that talks with the person, in its own words
@@ -616,6 +618,21 @@ export class Hub {
       fields: item.fields,
       labels: item.labels,
     };
+  }
+
+  /** UI-19, UI-27: the links the item's steps reported. With several repositories, also each one with its
+   * pull request and whether that is merged; those links come first, in the order they merge. */
+  private reposAndLinks(item: Item, runs: StepRun[]) {
+    const links = linksOf(runs);
+    if (!item.repos.length) return { links };
+    const states = repoStates(runs);
+    const repos = item.repos.map((r) => {
+      const s = states[r.name] ?? {};
+      const state: 'unchanged' | 'open' | 'merged' | null = s.unchanged ? 'unchanged' : !s.pull_request ? null : s.merged && s.merged === s.pushed ? 'merged' : 'open';
+      return { name: r.name || checkoutNames([r.repo])[0], pull_request: s.pull_request ?? null, state };
+    });
+    const own = repos.flatMap((r) => (r.pull_request ? [{ url: r.pull_request, label: `${r.name} #${r.pull_request.split('/').at(-1)}` }] : []));
+    return { repos, links: [...own, ...links.filter((l) => !own.some((o) => o.url === l.url))] };
   }
 
   /** ENG-16: the interview's form: what is missing, and the choices where there are only so many. */

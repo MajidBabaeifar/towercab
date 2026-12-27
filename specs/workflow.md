@@ -289,7 +289,8 @@ step the flow names, with the reason in words, and without one the item asks the
   task lacks them, ENG-16), `steps`, `on_fail` (a step of this flow), `max_tries` (ENG-29).
 - A step has a `name` and exactly one of `agent: <agent>`, `script: <command>` or
   `github: open_pull_request | wait_for_checks | merge` (ENG-30). A script step may have
-  `repeat_every` (at least 10s), `give_up_after` (default 1h), `may_push` and `network`;
+  `repeat_every` (at least 10s), `give_up_after` (default 1h), `may_push`, `network` and
+  `each_repository` (ENG-26);
   `wait_for_checks` may have `give_up_after` (default 1h); `merge` may have `method`
   (`squash` by default, `merge`, `rebase`). Step names are unique across flows.
 - A "no" is: a read-only agent's `fail`, failed checks, a conflict with the base, a script that says
@@ -362,7 +363,7 @@ name, without a list in the flow.
   `starts_from` of exactly one flow.
 - A plugin's ticket may carry `autonomy` (a level name; blank or null is no level, so the default)
   and `refuse_reason` (non-empty keeps it out and is shown, CLI-5); neither needs a line in the flow.
-- An item's `repo` is `github:<owner>/<name>`, or a bare name looked up among the repositories the
+- An item's `repo` is `github:<owner>/<name>` (or several of them, REPO-7), or a bare name looked up among the repositories the
   GitHub sign-in owns or reaches through its organisations; the main branch comes from GitHub. A
   bare name that matches two asks the person which. The item's history says when Towercab looks a
   name up, and each try that fails, from the first one, so a slow or failing lookup is never silent. One that matches none is asked for again in the

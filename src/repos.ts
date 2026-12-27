@@ -20,6 +20,28 @@ export interface RepoConfig {
   hosts: Record<string, HostDef>;
 }
 
+/** REPO-7: the repositories a task names: a list, or text with commas or lines between them. The first
+ * is the main one; one named twice counts once. */
+export function repoNames(value: unknown): string[] {
+  const parts = Array.isArray(value) ? value.map((v) => String(v ?? '')) : typeof value === 'string' ? value.split(/[,\n]/) : [];
+  return [...new Set(parts.map((p) => p.trim()).filter(Boolean))];
+}
+
+/** REPO-8: a folder name for each repository's checkout: its own name, with its owner when two share it. */
+export function checkoutNames(repos: string[]): string[] {
+  const parts = repos.map((r) => r.replace(/\/+$/, '').replace(/\.git$/, '').split(/[/:]/).filter(Boolean).map((p) => p.replace(/[^\w.-]/g, '-').replace(/^\.+/, '')));
+  const own = parts.map((p) => p.at(-1) || 'repository');
+  const out: string[] = [];
+  for (const [i, n] of own.entries()) {
+    const shared = own.filter((x) => x === n).length > 1;
+    const base = shared && parts[i].length > 1 ? `${parts[i].at(-2)}-${n}` : n;
+    let name = base;
+    for (let k = 2; out.includes(name); k++) name = `${base}-${k}`;
+    out.push(name);
+  }
+  return out;
+}
+
 /** REPO-1: a `repos` name, then `<host>:<owner>/<name>`, then a folder. */
 export function resolveRepo(value: string, cfg: RepoConfig, home: string, runDir: string): ResolvedRepo {
   const def = cfg.repos[value];

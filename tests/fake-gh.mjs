@@ -5,10 +5,13 @@
 //   repos:   [{ name: 'owner/name', base: 'main' }]   what the sign-in reaches
 //   prs:     pull requests it opened ({ number, repo, head, base, title, body, state, mergeable, url })
 //   checks:  the status rollup every pull request shows
+//   checksFor: { 'owner/name': […] }: the same, for the pull requests of one repository
+//   mergeState: { 'owner/name': 'BLOCKED' }: what GitHub says about merging there (CLEAN otherwise)
 //   headOverride: a commit every pull request shows as its head instead (GitHub lagging behind a push)
 //   workflows: whether repositories have GitHub Actions workflows; workflowsError: how asking fails
 //   logs:    { <job id>: <log text> }
 //   merge:   what the next `pr merge` calls answer, in order: ok | conflict | base_modified | refuse
+//   mergeFor: { 'owner/name': […] }: the same, for one repository
 //   down:    how many next calls fail as if GitHub were unreachable
 //   slow:    { view | logs | merge: ms }: that call writes <state>.<name> and then takes this long
 // It writes the file only when something changes, so a test can change it while the fake only reads.
@@ -67,7 +70,7 @@ if (a === 'pr' && b === 'view') {
   slow('view');
   const pr = find(opt('-R'), args[2]);
   if (!pr) fail(`no pull requests found for branch "${args[2]}"`);
-  out(JSON.stringify({ number: pr.number, url: pr.url, state: pr.state, mergeable: pr.mergeable, baseRefName: pr.base, headRefOid: headOf(pr), statusCheckRollup: s.checks ?? [] }));
+  out(JSON.stringify({ number: pr.number, url: pr.url, state: pr.state, mergeable: pr.mergeable, mergeStateStatus: s.mergeState?.[pr.repo] ?? 'CLEAN', baseRefName: pr.base, headRefOid: headOf(pr), statusCheckRollup: s.checksFor?.[pr.repo] ?? s.checks ?? [] }));
 }
 if (a === 'pr' && b === 'create') {
   const repo = opt('-R');
@@ -85,7 +88,7 @@ if (a === 'pr' && b === 'merge') {
   slow('merge');
   const head = headOf(pr);
   if (opt('--match-head-commit') && opt('--match-head-commit') !== head) fail('GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)');
-  const next = (s.merge ?? []).shift() ?? 'ok';
+  const next = (s.mergeFor?.[pr.repo] ?? s.merge ?? []).shift() ?? 'ok';
   dirty = true;
   if (next === 'base_modified') fail('GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)');
   if (next === 'conflict') {
@@ -94,6 +97,7 @@ if (a === 'pr' && b === 'merge') {
   }
   if (next === 'refuse') fail('GraphQL: Required status check "build" is expected. (mergePullRequest)');
   pr.state = 'MERGED';
+  s.mergeOrder = [...(s.mergeOrder ?? []), pr.repo];
   pr.mergedHead = head;
   pr.method = args.find((x) => ['--squash', '--merge', '--rebase'].includes(x));
   pr.deleted = args.includes('--delete-branch');

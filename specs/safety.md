@@ -111,7 +111,8 @@ agent starts, so it does not depend on the agent or its CLI following a rule.
     (`DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, the key-agent ones)
     are unset.
   - Writable: the session's working folder (the item's workspace), the git folder of that checkout
-    and of its repository (so the agent can commit), a cache folder (`<home>/run/sandbox-cache`,
+    and of its repository (so the agent can commit; of every checkout in it when the item has several
+    repositories, REPO-8), a cache folder (`<home>/run/sandbox-cache`,
     given to npm as `npm_config_cache`), every `write` entry and, for the `claude` adapter, Claude
     Code's own folder (`$CLAUDE_CONFIG_DIR`, else `~/.claude`).
   - Read-only again, because they would run or steer something outside the sandbox later: the git

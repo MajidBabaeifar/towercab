@@ -61,7 +61,7 @@ const TOP_KEYS = ['version', 'name', 'description', 'autonomy', 'flows'];
 const SETTINGS_KEYS = ['sources', 'coordinator', 'limits', 'allowed_commands'];
 const AGENT_KEYS = ['runs_on', 'model', 'remembers', 'caches', 'read_only', 'talks_to_me', 'network', 'sandbox', 'keep_env', 'allowed_commands', 'may_push'];
 const RUNS_ON = ['claude', 'mock', 'codex', 'opencode'];
-const STEP_KEYS = { agent: ['name', 'agent'], script: ['name', 'script', 'repeat_every', 'give_up_after', 'may_push', 'network'], github: ['name', 'github', 'give_up_after', 'method'] };
+const STEP_KEYS = { agent: ['name', 'agent'], script: ['name', 'script', 'repeat_every', 'give_up_after', 'may_push', 'network', 'each_repository'], github: ['name', 'github', 'give_up_after', 'method'] };
 const GITHUB_ACTIONS = ['open_pull_request', 'wait_for_checks', 'merge'];
 const MERGE_METHODS = ['squash', 'merge', 'rebase'];
 /** an agent file's settings: a `---` line, the settings, and a closing `---` on a line of its own */
@@ -580,6 +580,7 @@ function buildStage(w: Reader, p: Path, st: unknown, n: number, flow: string, ag
         give_up_after: w.duration([...p, 'give_up_after'], st.give_up_after, `give_up_after of '${name}'`) ?? 'PT1H',
         push: w.flag([...p, 'may_push'], st.may_push, false, `may_push of '${name}'`),
         network: w.flag([...p, 'network'], st.network, false, `network of '${name}'`),
+        ...(w.flag([...p, 'each_repository'], st.each_repository, false, `each_repository of '${name}'`) ? { each_repository: true } : {}),
       },
     };
   } else {

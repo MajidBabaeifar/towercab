@@ -11,6 +11,21 @@ export const FINAL: ItemStatus[] = ['done', 'dropped', 'cancelled'];
  * may not have an item yet. */
 export type RunAfter = { item: number } | { ref: string };
 
+/** REPO-7, REPO-8: one of the repositories of an item that changes several, in the order they merge. */
+export interface ItemRepo {
+  /** the repository as the item named it; its `repos` entry in the flow, when there is one */
+  named: string;
+  /** what `Item.repo` is for one repository: a name first, the folder or tcb's clone once it is there */
+  repo: string;
+  base_branch: string;
+  /** the folder of its checkout inside the workspace, and what the page calls it; '' until it is made */
+  name: string;
+  workspace: string | null;
+  stage_base: string | null;
+  /** its checkout is made and its setup ran (REPO-6) */
+  ready: boolean;
+}
+
 export interface Item {
   id: number;
   key: string | null;
@@ -27,7 +42,10 @@ export interface Item {
   /** id of the trail row of the current stage entry; runs and decisions belong to one entry */
   entry: number;
   version_id: number;
+  /** the item's repository; with several, the main one */
   repo: string | null;
+  /** REPO-7: every repository of an item that has more than one, the main one first; else empty */
+  repos: ItemRepo[];
   base_branch: string;
   branch: string | null;
   workspace: string | null;
@@ -150,7 +168,7 @@ CREATE TABLE IF NOT EXISTS items (
   autonomy TEXT, route TEXT, stage TEXT, step_idx INTEGER DEFAULT 0, gate_idx INTEGER DEFAULT 0, entry INTEGER DEFAULT 0,
   version_id INTEGER, repo TEXT, base_branch TEXT, branch TEXT, workspace TEXT, stage_base TEXT,
   fields TEXT, labels TEXT, carried TEXT DEFAULT '{}', blocked_reason TEXT, standing_orders TEXT DEFAULT '{}',
-  ask TEXT, escalate INTEGER DEFAULT 0, held TEXT, commands TEXT DEFAULT '{}', run_after TEXT DEFAULT '[]', waits INTEGER DEFAULT 0, rev INTEGER DEFAULT 1, created_at INTEGER, updated_at INTEGER);
+  ask TEXT, escalate INTEGER DEFAULT 0, held TEXT, commands TEXT DEFAULT '{}', run_after TEXT DEFAULT '[]', waits INTEGER DEFAULT 0, repos TEXT DEFAULT '[]', rev INTEGER DEFAULT 1, created_at INTEGER, updated_at INTEGER);
 CREATE TABLE IF NOT EXISTS visits (item_id INTEGER, stage TEXT, count INTEGER, PRIMARY KEY (item_id, stage));
 CREATE TABLE IF NOT EXISTS trail (id INTEGER PRIMARY KEY, item_id INTEGER, ts INTEGER, stage TEXT, visit INTEGER, reason TEXT);
 CREATE TABLE IF NOT EXISTS step_runs (
@@ -183,13 +201,13 @@ CREATE INDEX IF NOT EXISTS events_item ON events (item_id);
 `;
 
 const JSON_COLS: Record<string, string[]> = {
-  items: ['fields', 'labels', 'carried', 'standing_orders', 'commands', 'run_after'],
+  items: ['fields', 'labels', 'carried', 'standing_orders', 'commands', 'run_after', 'repos'],
   step_runs: ['outputs'],
   decisions: ['choices', 'data'],
   sessions: ['flags'],
 };
 
-const LISTS = ['labels', 'choices', 'run_after'];
+const LISTS = ['labels', 'choices', 'run_after', 'repos'];
 
 function decode<T>(table: string, row: Record<string, unknown> | undefined): T | undefined {
   if (!row) return undefined;
@@ -215,6 +233,7 @@ export class Store {
     if (!cols.includes('run_after')) this.db.exec("ALTER TABLE items ADD COLUMN run_after TEXT DEFAULT '[]'");
     if (!cols.includes('waits')) this.db.exec('ALTER TABLE items ADD COLUMN waits INTEGER DEFAULT 0');
     this.db.exec('CREATE INDEX IF NOT EXISTS items_waits ON items (waits)');
+    if (!cols.includes('repos')) this.db.exec("ALTER TABLE items ADD COLUMN repos TEXT DEFAULT '[]'");
   }
   close() {
     this.db.close();

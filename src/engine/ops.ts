@@ -285,10 +285,12 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
     case 'set_repo': {
       // WF-27: the repository of a task that has not started work in one yet
       need(1, '<repository>');
-      const repo = args[0].trim();
+      // REPO-7: several repositories, as separate arguments or with commas between them
+      const chosen = e.repoList(wf, args.length > 1 ? args : args[0].trim());
+      const repo = args.join(', ').trim();
       if (item.workspace) throw new OpError(409, `WI-${id} already works in its repository, so it cannot change now; cancel it and create a new task instead`);
       await e.restartItem(id, () => {
-        e.store.patchItem(id, { repo, base_branch: wf.version === 3 ? '' : item.base_branch, ...(item.status === 'blocked' ? { status: 'active' as const, blocked_reason: null } : {}) }, now());
+        e.store.patchItem(id, { ...chosen, ...(wf.version === 3 || chosen.repos.length ? {} : { base_branch: item.base_branch }), ...(item.status === 'blocked' ? { status: 'active' as const, blocked_reason: null } : {}) }, now());
         log({ repo });
         // a task stopped at the form goes on: to the form again only if something else is missing
         const it = e.mustItem(id);

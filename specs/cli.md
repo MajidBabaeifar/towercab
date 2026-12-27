@@ -75,8 +75,8 @@ A plain Claude Code session can learn to drive tcb without extra setup.
 
 `tcb load <source> --repo <name>` loads only the tickets for that repository and leaves the rest alone.
 
-- A ticket matches when its `repo` (or, without one, the source's then the flow's default `repo`) is
-  `<name>` as written, or resolves (REPO-1) to the same repository: the same `<host>:<owner>/<name>`
+- A ticket matches when its `repo`, or any one of several (REPO-7), is `<name>` as written (without
+  one, the source's then the flow's default `repo` counts), or resolves (REPO-1) to the same repository: the same `<host>:<owner>/<name>`
   or the same folder. So `--repo shop` matches a ticket that says
   `github:acme/shop` when the flow's `repos` maps one to the other.
 - Other tickets, and tickets with no repo at all, are skipped silently: no item, no refusal. The

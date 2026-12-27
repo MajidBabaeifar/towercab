@@ -35,6 +35,29 @@ test('sandbox: the flow file turns it on for every agent or for one', () => {
   assert.doesNotMatch(reachNote(agentOf(all, 'open')), /sandbox/);
 });
 
+test('sandbox: an agent of a task with several repositories can commit in each of them', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tcb-test-sb-'));
+  try {
+    const ws = join(root, 'ws');
+    const repos = ['shop', 'web'].map((n) => {
+      const repo = gitRepo(join(root, n));
+      execFileSync('git', ['worktree', 'add', '-q', '-b', 'item', join(ws, n)], { cwd: repo });
+      return repo;
+    });
+    const plan = planSandbox({ bwrap: '/usr/bin/bwrap', cwd: ws, checkouts: [join(ws, 'shop'), join(ws, 'web')], adapter: 'claude', push: false, secrets: false, write: [], hide: [], flowHome: root, cache: join(root, 'cache'), env: {}, home: join(root, 'home') });
+    const argv = sandboxArgv(plan, ['x']);
+    const has = (...seq: string[]) => argv.some((_, i) => seq.every((s, j) => argv[i + j] === s));
+    assert.ok(has('--bind', ws, ws) && has('--chdir', ws));
+    for (const r of repos) {
+      assert.ok(has('--bind', join(r, '.git'), join(r, '.git')), `${r} takes commits`);
+      for (const p of ['hooks', 'config']) assert.ok(has('--ro-bind', join(r, '.git', p), join(r, '.git', p)), `${r}'s ${p} stay read-only`);
+      assert.ok(!has('--bind', r, r), 'the repository itself is not writable');
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('sandbox: secrets are hidden, and git hooks and Claude settings stay read-only', () => {
   const root = mkdtempSync(join(tmpdir(), 'tcb-test-sb-')); // only the command line is checked, nothing runs
   try {

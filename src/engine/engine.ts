@@ -10,14 +10,14 @@ import { canResume, ownedByWf, trustFolder } from '../claude-trust.ts';
 import { numbersOf } from '../metrics.ts';
 import { saidOf, usageOf } from '../usage.ts';
 import { INTERVIEW_STAGE, loadWorkflowFile } from '../config/load.ts';
-import { ASK_STAGE, BUILTIN_SCHEMAS, RETRIES } from '../config/v3.ts';
+import { ASK_STAGE, BUILTIN_SCHEMAS, joinAnd, RETRIES } from '../config/v3.ts';
 import { findRepo, GhCli, type GitHubApi, mergePullRequest, openPullRequest, type StepEnv, waitForChecks } from '../github.ts';
 import type { ActorDef, AgentActor, Diagnostic, Edge, EdgeTarget, GateCond, ScriptActor, StageDef, StepDef, Workflow } from '../config/types.ts';
 import { evalExpr } from '../expr.ts';
 import { filterEnv, type Sessions } from '../sessions.ts';
-import { FINAL, type Decision, type Item, type SessionRow, type StepRun, type Store } from '../store.ts';
+import { FINAL, type Decision, type Item, type ItemRepo, type SessionRow, type StepRun, type Store } from '../store.ts';
 import type { Clock } from '../util/clock.ts';
-import { baseRef, DEFAULT_HOSTS, isCached, resolveRepo, syncRepo, type RepoConfig } from '../repos.ts';
+import { baseRef, checkoutNames, DEFAULT_HOSTS, isCached, repoNames, resolveRepo, syncRepo, type RepoConfig } from '../repos.ts';
 import { findBwrap, planSandbox, type Probe, probeSandbox, sandboxArgv } from '../sandbox.ts';
 import { branchName, createWorkspace, diff, git, headCommit, isGitRepo, mergeBase, noPushEnv, removeWorkspace } from '../workspace.ts';
 import { computeName, exprEnv, fillReason, itemView, renderTemplate, resolveRef } from './context.ts';
@@ -28,6 +28,7 @@ import { Scheduler } from './scheduler.ts';
 import { circle, isWaiting, parseAfter, pendingOf } from './order.ts';
 import { claudeAllowRules, HARMLESS, type CommandPolicy } from '../commands.ts';
 import { atPrompt, TALK_QUIET_MS } from './ops.ts';
+import { checkAll, mergeAll, notPushed, openAll, type Part, repoStates, type RepoState } from './together.ts';
 
 const Ajv = ((AjvMod as unknown as { default?: unknown }).default ?? AjvMod) as new (o: object) => {
   compile(s: object): ((d: unknown) => boolean) & { errors?: { instancePath: string; message?: string }[] | null };
@@ -77,7 +78,8 @@ export interface CreateInput {
   autonomy?: string;
   labels?: string[];
   fields?: Record<string, unknown>;
-  repo?: string;
+  /** REPO-7: one repository, or several (a list, or text with commas between them), the main one first */
+  repo?: string | string[];
   base_branch?: string;
   workflow?: string;
   priority?: number;
@@ -337,6 +339,7 @@ export class Engine extends EventEmitter {
     if (wf.version !== 3 && !wf.autonomy.levels.includes(autonomy)) throw new Error(`unknown autonomy level '${autonomy}' (levels: ${wf.autonomy.levels.join(', ')})`);
     const run_after = [...parseAfter(this.store, input.after ?? []), ...[...new Set(input.after_tickets ?? [])].map((t) => ({ ref: t }))];
     const now = this.now();
+    const chosen = this.repoList(wf, input.repo ?? source.defaults.repo ?? wf.defaults.repo, input.base_branch ?? source.defaults.base_branch);
     const draft: Item = {
       id: 0,
       key: input.key ?? null,
@@ -352,13 +355,7 @@ export class Engine extends EventEmitter {
       gate_idx: 0,
       entry: 0,
       version_id: versionId,
-      repo: input.repo ?? source.defaults.repo ?? wf.defaults.repo ?? null,
-      // WF-27: version 3 asks GitHub for the main branch before work starts
-      base_branch:
-        input.base_branch ??
-        source.defaults.base_branch ??
-        wf.repos[input.repo ?? source.defaults.repo ?? wf.defaults.repo ?? '']?.base_branch ??
-        (wf.version === 3 ? '' : wf.defaults.base_branch),
+      ...chosen,
       branch: null,
       workspace: null,
       stage_base: null,
@@ -396,7 +393,7 @@ export class Engine extends EventEmitter {
     // A folder that isn't a repository is left to the driver, which blocks the item with the reason (REPO-1).
     if (!wf.interview || !Object.keys(this.missingNeeds(item)).length) {
       const r = item.repo && wf.defaults.workspace === 'worktree' ? resolveRepo(item.repo, this.repoConfig(), this.home, this.runDir) : null;
-      if (wf.version !== 3 && r?.kind === 'local' && isGitRepo(r.path) && !wf.repos[item.repo as string]?.setup) {
+      if (wf.version !== 3 && !item.repos.length && r?.kind === 'local' && isGitRepo(r.path) && !wf.repos[item.repo as string]?.setup) {
         const ws = createWorkspace({
           kind: 'worktree',
           repo: r.path,
@@ -443,6 +440,22 @@ export class Engine extends EventEmitter {
         this.block(id, `internal error: ${(e as Error).message}`);
       }
     }
+  }
+
+  /** REPO-7: an item's repository and base branch from what a task names, and the list of them when it
+   * names several. A folder whose own name has a comma is one repository. */
+  repoList(wf: Workflow, value: string | string[] | undefined | null, base?: string): Pick<Item, 'repo' | 'base_branch' | 'repos'> {
+    const names = typeof value === 'string' && value && isGitRepo(resolve(this.home, value)) ? [value] : repoNames(value);
+    // WF-27: version 3 asks GitHub for the main branch before work starts
+    const baseOf = (r: string) => wf.repos[r]?.base_branch ?? (wf.version === 3 ? '' : wf.defaults.base_branch);
+    const main = names[0] ?? (typeof value === 'string' ? value : null);
+    const repos = names.length > 1 ? names.map((r, i) => ({ named: r, repo: r, base_branch: (i === 0 ? base : undefined) ?? baseOf(r), name: '', workspace: null, stage_base: null, ready: false })) : [];
+    return { repo: main, base_branch: base ?? baseOf(main ?? ''), repos };
+  }
+
+  /** REPO-8: the item as its scripts, diffs and GitHub steps see it inside one of its repositories. */
+  inRepo(item: Item, r: ItemRepo): Item {
+    return { ...item, repo: r.repo, base_branch: r.base_branch, workspace: r.workspace, stage_base: r.stage_base };
   }
 
   /** ENG-16: what the item's route needs that the item has no value for, field → what it is. */
@@ -530,11 +543,15 @@ export class Engine extends EventEmitter {
     const patch: Partial<Item> = {};
     for (const [k, v] of Object.entries(answers)) {
       if (!wanted.has(k) || v === undefined || v === null) continue;
-      if (k === 'repo') patch.repo = String(v);
+      if (k === 'repo') {
+        const base = typeof answers.base_branch === 'string' ? answers.base_branch.trim() : '';
+        const { base_branch, ...chosen } = this.repoList(this.flow(item.version_id), v as string | string[], base || undefined);
+        Object.assign(patch, chosen, chosen.repos.length ? { base_branch } : {});
+      }
       else if (k === 'base_branch') patch.base_branch = String(v);
       else fields[k] = v;
     }
-    const repoDef = patch.repo ? this.flow(item.version_id).repos[patch.repo] : undefined;
+    const repoDef = patch.repo && !patch.repos?.length ? this.flow(item.version_id).repos[patch.repo] : undefined;
     if (repoDef?.base_branch && !('base_branch' in answers)) patch.base_branch = repoDef.base_branch;
     // ENG-18: the command mode the person picked
     const mode = typeof answers.commands === 'string' ? answers.commands.trim() : '';
@@ -571,12 +588,27 @@ export class Engine extends EventEmitter {
    * among the repositories the GitHub sign-in reaches, with its main branch from GitHub. Two matches
    * ask the person; none blocks the item and says so. A local folder is used as it is. */
   private async lookupRepo(item: Item, signal: AbortSignal): Promise<Item | null | 'again'> {
-    const repo = item.repo as string;
+    for (const i of item.repos.length ? item.repos.keys() : [0]) {
+      const cur = this.mustItem(item.id);
+      const at = cur.repos[i] ?? { repo: cur.repo as string, base_branch: cur.base_branch };
+      const found = await this.lookupOne(cur, i, at.repo, at.base_branch, signal);
+      if (!found || found === 'again') return found;
+    }
+    return this.mustItem(item.id);
+  }
+
+  /** The item's `i`th repository gets the name and base branch found for it. */
+  private setRepo(id: number, i: number, repo: string, base_branch: string) {
+    const repos = this.mustItem(id).repos.map((r, j) => (j === i ? { ...r, repo, base_branch } : r));
+    this.store.patchItem(id, { ...(i === 0 ? { repo, base_branch } : {}), ...(repos.length ? { repos } : {}) }, this.now());
+  }
+
+  private async lookupOne(item: Item, i: number, repo: string, base: string, signal: AbortSignal): Promise<Item | null | 'again'> {
     if (isAbsolute(repo) || repo.startsWith('.')) {
-      if (!item.base_branch) this.store.patchItem(item.id, { base_branch: 'main' }, this.now());
+      if (!base) this.setRepo(item.id, i, repo, 'main');
       return this.mustItem(item.id);
     }
-    if (repo.startsWith('github:') && item.base_branch) return item;
+    if (repo.startsWith('github:') && base) return item;
     let found: Awaited<ReturnType<typeof findRepo>> | undefined;
     let problem = '';
     // WF-27: the item's history says what Towercab is doing, and each failed try, from the first one
@@ -601,30 +633,32 @@ export class Engine extends EventEmitter {
       // a flow that asks for the repository asks again, saying why
       const wf = this.flow(item.version_id);
       const cleared: Item = { ...item, repo: null };
+      const all = item.repos.map((r) => r.named).join(', ');
       if (wf.interview && 'repo' in this.missingNeeds(cleared)) {
-        this.store.patchItem(item.id, { repo: null, base_branch: '', carried: { ...item.carried, repo_not_found: repo } }, this.now());
+        this.store.patchItem(item.id, { repo: null, base_branch: '', repos: [], carried: { ...item.carried, repo_not_found: repo, ...(all ? { repos_named: all } : {}) } }, this.now());
         this.event(item.id, 'interview', { missing: Object.keys(this.interviewMissing(this.mustItem(item.id))) });
         this.enterStage(this.mustItem(item.id), INTERVIEW_STAGE, `no repository called '${repo}'`);
         return 'again';
       }
       this.block(
         item.id,
-        `No repository called '${repo}' is among those your GitHub sign-in can reach. Give the task its repository (github:<owner>/<name>) with \`tcb op WI-${item.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`,
+        `No repository called '${repo}' is among those your GitHub sign-in can reach. Give the task ${all ? 'all its repositories, with commas between them' : 'its repository'} (github:<owner>/<name>) with \`tcb op WI-${item.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`,
       );
       return null;
     }
     if (found.kind === 'many') {
-      const d = this.openDecision(item, 'person', 'repo', `More than one repository is called '${repo}'. Which one is this task for?`, found.options);
+      const d = this.openDecision(item, 'person', i ? `repo:${repo}` : 'repo', `More than one repository is called '${repo}'. Which one is this task for?`, found.options);
       const closed = await this.waitDecision(d, signal);
-      this.store.patchItem(item.id, { repo: closed.choice as string, base_branch: '' }, this.now());
-      return this.lookupRepo(this.mustItem(item.id), signal);
+      this.setRepo(item.id, i, closed.choice as string, '');
+      return this.lookupOne(this.mustItem(item.id), i, closed.choice as string, '', signal);
     }
     if (item.carried.repo_not_found !== undefined) {
       const carried = { ...item.carried };
       delete carried.repo_not_found;
+      delete carried.repos_named;
       this.store.patchItem(item.id, { carried }, this.now());
     }
-    this.store.patchItem(item.id, { repo: `github:${found.repo}`, base_branch: item.base_branch || found.base }, this.now());
+    this.setRepo(item.id, i, `github:${found.repo}`, base || found.base);
     if (`github:${found.repo}` !== repo) this.event(item.id, 'repo_found', { name: repo, repo: `github:${found.repo}`, base: found.base });
     return this.mustItem(item.id);
   }
@@ -649,22 +683,10 @@ export class Engine extends EventEmitter {
       if (!found || found === 'again') return found ?? false;
       item = found;
     }
+    if (item.repos.length) return this.ensureCheckouts(item, signal);
     const setup = this.global().repos[item.repo as string]?.setup;
     try {
-      const cfg = this.global();
-      const r = resolveRepo(item.repo as string, this.repoConfig(), this.home, this.runDir);
-      if (r.kind === 'local' && !isGitRepo(r.path))
-        throw new Error(cfg.repos[item.repo as string] ? `${r.path} is not a git repository` : `'${item.repo}' is not one of the flow's repos, and ${r.path} is not a git repository`);
-      let repo = r.kind === 'local' ? r.path : r.cache;
-      let base = item.base_branch;
-      if (r.kind === 'remote') {
-        this.event(item.id, 'repo_sync', { repo: `${r.host.id}:${r.name}` });
-        const sync = () => syncRepo(r, { signal, timeoutMs: this.gitTimeoutMs });
-        const how = wf.version === 3 ? await this.retried(sync, signal) : await sync();
-        this.event(item.id, how === 'cloned' ? 'repo_cloned' : 'repo_fetched', { repo: `${r.host.id}:${r.name}` });
-        repo = r.cache;
-        base = `origin/${item.base_branch}`;
-      }
+      const { repo, base } = await this.fetchRepo(item, item.repo as string, item.base_branch, signal);
       const cur = this.mustItem(item.id);
       if (cur.status !== 'active') return false;
       const source = this.global().sources[item.source];
@@ -686,6 +708,97 @@ export class Engine extends EventEmitter {
       }
     }
     return true;
+  }
+
+  /** REPO-1, REPO-3: the folder of a repository, cloned or fetched first when it is remote, and the ref
+   * its worktree starts from. */
+  private async fetchRepo(item: Item, name: string, base_branch: string, signal: AbortSignal): Promise<{ repo: string; base: string }> {
+    const r = resolveRepo(name, this.repoConfig(), this.home, this.runDir);
+    if (r.kind === 'local') {
+      if (!isGitRepo(r.path)) throw new Error(this.global().repos[name] ? `${r.path} is not a git repository` : `'${name}' is not one of the flow's repos, and ${r.path} is not a git repository`);
+      return { repo: r.path, base: base_branch };
+    }
+    this.event(item.id, 'repo_sync', { repo: `${r.host.id}:${r.name}` });
+    const sync = () => syncRepo(r, { signal, timeoutMs: this.gitTimeoutMs });
+    const how = this.flow(item.version_id).version === 3 ? await this.retried(sync, signal) : await sync();
+    this.event(item.id, how === 'cloned' ? 'repo_cloned' : 'repo_fetched', { repo: `${r.host.id}:${r.name}` });
+    return { repo: r.cache, base: `origin/${base_branch}` };
+  }
+
+  /** REPO-8: a plain folder with a checkout of each repository inside, all on the item's branch. Every
+   * repository is there before the first checkout is made, so a failed clone leaves nothing behind. */
+  private async ensureCheckouts(item: Item, signal: AbortSignal): Promise<boolean | 'again'> {
+    const folderOf = (r: ItemRepo) => {
+      const x = resolveRepo(r.repo, this.repoConfig(), this.home, this.runDir);
+      return x.kind === 'local' ? x.path : x.cache;
+    };
+    let now = '';
+    try {
+      // two names for one repository are one checkout
+      const seen = new Set<string>();
+      const repos = item.repos.filter((r) => {
+        now = r.repo;
+        const k = folderOf(r);
+        return !seen.has(k) && !!seen.add(k);
+      });
+      if (repos.length === 1) {
+        this.store.patchItem(item.id, { repos: [] }, this.now());
+        return 'again';
+      }
+      const names = checkoutNames(repos.map((r) => r.repo));
+      const fetched = new Map<ItemRepo, { repo: string; base: string }>();
+      for (const r of repos) {
+        now = r.repo;
+        if (!r.workspace) fetched.set(r, await this.fetchRepo(item, r.repo, r.base_branch, signal));
+      }
+      const cur = this.mustItem(item.id);
+      if (cur.status !== 'active') return false;
+      const dir = cur.workspace ?? join(this.runDir, 'ws', `WI-${item.id}`);
+      const branch = cur.branch ?? branchName(this.global().sources[item.source]?.branch ?? 'tcb/{id}-{slug}', item.id, item.title, item.key);
+      mkdirSync(dir, { recursive: true });
+      const list: ItemRepo[] = [];
+      try {
+        for (const [i, r] of repos.entries()) {
+          now = r.repo;
+          const f = fetched.get(r);
+          const name = r.name || names[i];
+          if (!f) list.push(r);
+          else {
+            const ws = createWorkspace({ kind: 'worktree', repo: f.repo, baseBranch: f.base, branch, dir: join(dir, name) });
+            list.push({ ...r, repo: f.repo, name, workspace: ws.dir, stage_base: headCommit(ws.dir), ready: false });
+          }
+        }
+      } catch (e) {
+        for (const r of list) if (!repos.includes(r)) removeWorkspace(r.repo, r.workspace as string);
+        throw e;
+      }
+      this.store.patchItem(item.id, { workspace: dir, branch, repo: list[0].repo, base_branch: list[0].base_branch, repos: list, stage_base: null }, this.now());
+    } catch (e) {
+      if (signal.aborted || e instanceof Aborted) throw new Aborted();
+      this.block(item.id, `could not get repository ${now}: ${(e as Error).message}`);
+      return false;
+    }
+    // REPO-6: each repository's own setup, in its checkout; one that failed runs again on resume
+    for (const [i, r] of this.mustItem(item.id).repos.entries()) {
+      if (r.ready) continue;
+      const setup = this.global().repos[r.named]?.setup;
+      if (setup?.length) {
+        const it = this.inRepo(this.mustItem(item.id), r);
+        this.event(item.id, 'setup', { command: setup.join(' '), repo: r.name });
+        const x = await this.runCommand(it, 'script', `setup-${r.name}`, setup, this.baseEnv(it, '', false), this.clock.ms('PT20M'), signal);
+        if (x.code !== 0) {
+          this.block(item.id, `setup \`${setup.join(' ')}\` in ${r.name} failed${x.timedOut ? ' (timed out after 20 minutes)' : ` (exit ${x.code})`}: ${lastLines(x.tail)}`);
+          return false;
+        }
+      }
+      this.store.patchItem(item.id, { repos: this.mustItem(item.id).repos.map((y, j) => (j === i ? { ...y, ready: true } : y)) }, this.now());
+    }
+    return true;
+  }
+
+  /** REPO-8: a checkout of an item with several repositories is still to be made or set up. */
+  private lacksCheckouts(item: Item): boolean {
+    return item.repos.some((r) => !r.ready) && this.flow(item.version_id).defaults.workspace === 'worktree';
   }
 
   mustItem(id: number): Item {
@@ -739,9 +852,15 @@ export class Engine extends EventEmitter {
     }
     this.store.setVisits(item.id, stage, count);
     const entry = this.store.addTrail(item.id, stage, count, reason, this.now());
-    this.store.patchItem(item.id, { stage, entry, step_idx: 0, gate_idx: 0, stage_base: item.workspace ? headCommit(item.workspace) : null }, this.now());
+    this.store.patchItem(item.id, { stage, entry, step_idx: 0, gate_idx: 0, ...this.stageBase(this.mustItem(item.id)) }, this.now());
     this.event(item.id, 'stage', { stage, visit: count, reason });
     return 'entered';
+  }
+
+  /** ENG-8: the commit each checkout is at now, what "this attempt" is compared with. */
+  private stageBase(item: Item): Partial<Item> {
+    if (!item.repos.length) return { stage_base: item.workspace ? headCommit(item.workspace) : null };
+    return { stage_base: null, repos: item.repos.map((r) => ({ ...r, stage_base: r.workspace ? headCommit(r.workspace) : null })) };
   }
 
   /** Follow an edge from the current stage. */
@@ -838,7 +957,7 @@ export class Engine extends EventEmitter {
       if (outcome === 'skip') {
         // ENG-30: skipping the checks is the person's decision for the commit pushed now, and that
         // commit only; its merge still asks them first
-        const skipped = this.flow(item.version_id).stages[at]?.steps[0]?.github?.action === 'wait_for_checks' ? this.lastOutput(it, 'pushed') : null;
+        const skipped = this.flow(item.version_id).stages[at]?.steps[0]?.github?.action === 'wait_for_checks' ? this.pushedNow(it) : null;
         if (skipped) this.store.patchItem(item.id, { carried: { ...it.carried, checks_skipped: skipped } }, this.now());
         this.event(item.id, 'skipped', { stage: at, ...(skipped ? { commit: skipped } : {}) });
         const n = next(at);
@@ -897,9 +1016,39 @@ export class Engine extends EventEmitter {
    * the checks for exactly that commit; null when its checks passed or nobody skipped them. */
   uncheckedMerge(item: Item, stage: string): string | null {
     if (this.flow(item.version_id).stages[stage]?.steps[0]?.github?.action !== 'merge') return null;
+    if (item.repos.length) {
+      const skipped = (item.carried.checks_skipped ?? {}) as Record<string, string>;
+      const states = this.repoStates(item);
+      const open = item.repos.filter(({ name }) => this.mergesUnchecked(states[name], skipped[name]));
+      return open.length ? joinAnd(open.map(({ name }) => `${name} ${skipped[name].slice(0, 7)}`)) : null;
+    }
     const pushed = this.lastOutput(item, 'pushed');
     if (!pushed || this.lastOutput(item, 'checked') === pushed) return null;
     return item.carried.checks_skipped === pushed ? pushed : null;
+  }
+
+  private mergesUnchecked(s: RepoState | undefined, skipped: string | undefined): boolean {
+    return !!s?.pushed && s.checked !== s.pushed && s.merged !== s.pushed && skipped === s.pushed;
+  }
+
+  /** The commit Towercab pushed last; with several repositories, of each that has a pull request. */
+  private pushedNow(item: Item): string | Record<string, string> | null {
+    if (!item.repos.length) return this.lastOutput(item, 'pushed');
+    const all = Object.entries(this.repoStates(item)).flatMap(([name, s]) => (s.pushed ? [[name, s.pushed]] : []));
+    return all.length ? (Object.fromEntries(all) as Record<string, string>) : null;
+  }
+
+  /** REPO-9, REPO-10: what the GitHub steps did in each repository of an item with several. */
+  repoStates(item: Item): Record<string, RepoState> {
+    return repoStates(this.store.stepRuns(item.id));
+  }
+
+  /** What the approval before a step says; for a merge in several repositories, which and in what order. */
+  private aboutTo(item: Item, stage: StageDef): string {
+    const states = this.repoStates(item);
+    const open = stage.steps[0]?.github?.action === 'merge' ? item.repos.filter((r) => states[r.name]?.pushed && states[r.name].merged !== states[r.name].pushed) : [];
+    if (open.length > 1) return `Towercab is about to merge the pull requests of ${joinAnd(open.map((r) => r.name))}, in this order.`;
+    return `Towercab is about to run the step "${stage.title}".`;
   }
 
   /** WF-20: approve, or send back with a comment; each time the item gets to the step. */
@@ -916,8 +1065,8 @@ export class Engine extends EventEmitter {
       'approval',
       stage.id,
       unchecked
-        ? `You skipped the checks for ${unchecked.slice(0, 7)}, so Towercab is about to merge it without passing checks. Approve the merge, or send the work back with a comment that says what to change.`
-        : `Towercab is about to run the step "${stage.title}". Approve it, or send the work back with a comment that says what to change.`,
+        ? `You skipped the checks for ${item.repos.length ? unchecked : unchecked.slice(0, 7)}, so Towercab is about to merge ${item.repos.length ? 'the pull requests' : 'it'} without passing checks. Approve the merge, or send the work back with a comment that says what to change.`
+        : `${this.aboutTo(item, stage)} Approve it, or send the work back with a comment that says what to change.`,
       ['approve', 'send_back'],
       { comment: { required_if: ['send_back'] }, map: { send_back: 'fail' } },
     );
@@ -958,6 +1107,7 @@ export class Engine extends EventEmitter {
     this.event(id, status === 'done' ? 'done' : status, { reason });
     // REPO-4: a cached repository's worktree goes; the branch stays in the cache
     const it = this.mustItem(id);
+    if (it.repos.length) return this.removeCheckouts(it, (r) => isCached(r.repo, this.runDir));
     if (it.workspace && isCached(it.repo, this.runDir)) {
       try {
         removeWorkspace(it.repo, it.workspace);
@@ -968,6 +1118,24 @@ export class Engine extends EventEmitter {
       }
     }
     if (status === 'done') this.releaseWaiting();
+  }
+
+  /** REPO-4, REPO-8: the checkouts `which` picks go, and the workspace with the last of them. */
+  private removeCheckouts(item: Item, which: (r: ItemRepo) => boolean) {
+    if (!item.workspace) return;
+    const repos = item.repos.map((r) => {
+      if (!r.workspace || !which(r)) return r;
+      try {
+        removeWorkspace(r.repo, r.workspace);
+        rmSync(r.workspace, { recursive: true, force: true });
+        return { ...r, workspace: null, ready: false };
+      } catch {
+        return r; // left for purge
+      }
+    });
+    const empty = repos.every((r) => !r.workspace);
+    if (empty) rmSync(item.workspace, { recursive: true, force: true });
+    this.store.patchItem(item.id, { repos, ...(empty ? { workspace: null } : {}) }, this.now());
   }
 
   // ------------------------------------------------------------ the driver (ENG-2)
@@ -1012,7 +1180,7 @@ export class Engine extends EventEmitter {
         continue;
       }
       // Towercab's own stages (the interview, "Your call") need no workspace
-      if (!item.workspace && !item.stage.startsWith('@')) {
+      if ((!item.workspace || this.lacksCheckouts(item)) && !item.stage.startsWith('@')) {
         const ws = await this.ensureWorkspace(item, signal);
         if (ws === 'again') continue;
         if (!ws) return;
@@ -1224,10 +1392,20 @@ export class Engine extends EventEmitter {
             TCB_BRANCH: item.branch ?? '',
             TCB_BASE_BRANCH: item.base_branch,
             TCB_REPO: item.repo ?? '',
+            ...(item.repos.length ? this.reposEnv(item) : {}),
             TCB_ITEM_FIELDS: JSON.stringify({ ...item.fields, labels: item.labels, title: item.title, key: item.key, autonomy: item.autonomy, route: item.route }),
             TCB_CARRIED: JSON.stringify(item.carried),
           }
         : {}),
+    };
+  }
+
+  /** REPO-8: what scripts and agents get about the item's repositories. Git never looks above the
+   * workspace, which is a plain folder, so a command run in it cannot reach a repository around it. */
+  private reposEnv(item: Item): Record<string, string> {
+    return {
+      TCB_REPOS: JSON.stringify(item.repos.map((r) => ({ name: r.name, repo: r.repo, base_branch: r.base_branch, workspace: r.workspace }))),
+      GIT_CEILING_DIRECTORIES: join(this.runDir, 'ws'),
     };
   }
 
@@ -1246,7 +1424,8 @@ export class Engine extends EventEmitter {
     if (row.adapter === 'claude' && this.global().security.pretrust_workspaces && ownedByWf(this.home, cwd)) {
       // a worktree's repository (tcb's cache) is trusted too: Claude Code may check the main repository
       const it = row.item_id ? this.store.item(row.item_id) : undefined;
-      const folders = [cwd, ...(it?.repo && it.workspace === cwd && ownedByWf(this.home, it.repo) ? [it.repo] : [])];
+      const inside = it?.workspace === cwd ? (it.repos.length ? it.repos.flatMap((r) => [r.workspace, r.repo]) : [it.repo]) : [];
+      const folders = [cwd, ...inside.filter((f): f is string => !!f && ownedByWf(this.home, f))];
       const trustAll = () => {
         for (const f of folders) trustFolder(f);
       };
@@ -1274,7 +1453,9 @@ export class Engine extends EventEmitter {
       const cache = join(this.runDir, 'sandbox-cache');
       mkdirSync(join(cache, 'npm'), { recursive: true });
       env = { ...env, npm_config_cache: join(cache, 'npm'), TCB_SANDBOX: '1' };
-      const plan = planSandbox({ bwrap: findBwrap() as string, cwd, adapter: row.adapter, push: !!row.flags.push, secrets: !!row.flags.secrets, write: sb.write, hide: sb.hide, flowHome: this.home, cache, env });
+      const at = row.item_id ? this.store.item(row.item_id) : undefined;
+      const checkouts = at?.repos.length && at.workspace === cwd ? at.repos.flatMap((r) => (r.workspace ? [r.workspace] : [])) : undefined;
+      const plan = planSandbox({ bwrap: findBwrap() as string, cwd, checkouts, adapter: row.adapter, push: !!row.flags.push, secrets: !!row.flags.secrets, write: sb.write, hide: sb.hide, flowHome: this.home, cache, env });
       argv = sandboxArgv(plan, argv);
     }
     // WF-22: the folders an agent's caches point at exist before it starts
@@ -1363,10 +1544,31 @@ export class Engine extends EventEmitter {
    * either is a pass. With repeat_every, any other line means "not yet". A non-zero exit, or no answer
    * within give_up_after, is a technical problem (ENG-28). */
   private async runCommandStep(item: Item, step: StepDef, run: StepRun, signal: AbortSignal): Promise<StepResult> {
-    const c = step.command as NonNullable<StepDef['command']>;
     const start = this.now();
+    if (!step.command?.each_repository || !item.repos.length) return this.runCommandIn(item, step, run, signal, start);
+    // ENG-26: in each repository in turn; the first that does not pass ends the step
+    const states = this.repoStates(item);
+    for (const r of item.repos) {
+      const changed = !!states[r.name]?.pushed || (await this.commitsIn(r, signal)) > 0;
+      const res = await this.runCommandIn(this.inRepo(item, r), step, run, signal, start, { TCB_REPO_NAME: r.name, TCB_REPO_CHANGED: String(changed) });
+      if (!res.ok) return { ...res, error: `${r.name}: ${res.error}` };
+      if (res.outcome !== 'pass') return { ...res, why: `${r.name}: ${res.why}` };
+    }
+    return { ok: true, outcome: 'pass' };
+  }
+
+  /** How many commits a checkout has that its base branch does not. */
+  private async commitsIn(r: ItemRepo, signal: AbortSignal): Promise<number> {
+    return Number((await gitOut(r.workspace as string, ['rev-list', '--count', `${baseRef(r.repo, r.base_branch, this.runDir)}..HEAD`], signal)).trim());
+  }
+
+  private async runCommandIn(item: Item, step: StepDef, run: StepRun, signal: AbortSignal, start: number, more: Record<string, string> = {}): Promise<StepResult> {
+    const c = step.command as NonNullable<StepDef['command']>;
+    const repo = more.TCB_REPO_NAME;
+    // the step's numbers add up over the repositories it ran in
+    const before = repo ? numbersOf(this.store.stepRun(run.id)?.outputs ?? {}) : {};
     const limit = this.clock.ms(c.give_up_after);
-    const env = { ...this.baseEnv(item, '', false, { push: c.push, secrets: true }), TCB_STEP: step.id };
+    const env = { ...this.baseEnv(item, '', false, { push: c.push, secrets: true }), TCB_STEP: step.id, ...more };
     for (;;) {
       const left = Math.max(1, limit - (this.now() - start));
       const r = await this.runCommand(item, c.repeat_every ? 'wait' : 'script', step.id, this.argvOf(c.run, item), env, left, signal, run);
@@ -1374,12 +1576,13 @@ export class Engine extends EventEmitter {
       if (r.code !== 0) return { ok: false, error: `exit code ${r.code}: ${lastLines(r.tail)}` };
       // MET-43: a `numbers: {...}` line is kept with the run
       const numbers = numbersLine(r.tail);
+      for (const [k, v] of Object.entries(numbers ? before : {})) (numbers as Record<string, number>)[k] = (numbers?.[k] ?? 0) + v;
       if (numbers) this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, numbers } });
       const said = lastLines(r.tail, 1).trim();
       const m = /^(pass|fail)\b[\s:-]*(.*)$/i.exec(said);
       if (m && m[1].toLowerCase() === 'fail') return { ok: true, outcome: 'fail', why: m[2].trim() || lastLines(r.tail, 5).trim() || 'the script said fail' };
       if (m || !c.repeat_every) return { ok: true, outcome: 'pass' };
-      this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, last: said.slice(0, 80) } });
+      this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, last: `${repo ? `${repo}: ` : ''}${said}`.slice(0, 80) } });
       this.changed(item.id);
       if (this.now() - start >= limit) return { ok: false, error: `no answer within ${c.give_up_after}` };
       await this.clock.sleep(Math.min(this.clock.ms(c.repeat_every), Math.max(0, limit - (this.now() - start))), signal);
@@ -1390,38 +1593,21 @@ export class Engine extends EventEmitter {
    * technical problem throws and is retried (ENG-28). */
   private async runGitHub(item: Item, step: StepDef, run: StepRun, signal: AbortSignal): Promise<StepResult> {
     const gh = step.github as NonNullable<StepDef['github']>;
+    if (item.repos.length) return this.runGitHubTogether(item, step, run, signal);
     const repo = this.githubName(item);
     if (!repo || !item.workspace || !item.branch) return { ok: false, error: 'this task has no GitHub repository to work on' };
-    const workspace = item.workspace;
-    const env: StepEnv = {
-      api: this.github,
-      repo,
-      branch: item.branch,
-      base: item.base_branch,
-      workspace,
-      signal,
-      git: async (args) => {
-        const url = await gitOut(workspace, ['remote', 'get-url', 'origin'], signal).catch(() => '');
-        return gitOut(workspace, [...this.github.gitAuth(url.trim()), ...args], signal);
-      },
-      sleep: (ms) => this.clock.sleep(ms, signal),
-      now: () => this.now(),
-      ms: (iso) => this.clock.ms(iso),
+    const env = this.stepEnv(item, repo, signal, {
       note: (text) => {
         this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, last: text } });
         this.changed(item.id);
       },
       save: (outputs) => this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, ...outputs } }),
-    };
+    });
     // ENG-30: the commit Towercab last pushed for this item, the only one it may replace or merge
     const pushed = this.lastOutput(item, 'pushed');
     let r;
     if (gh.action === 'open_pull_request') {
-      const from = gh.pr_from ? this.store.stepRuns(item.id).filter((x) => x.step === gh.pr_from && x.status === 'passed').at(-1) : undefined;
-      const report = (from?.outputs.report ?? {}) as { title?: unknown; body?: unknown; summary?: unknown };
-      const title = typeof report.title === 'string' && report.title.trim() ? report.title.trim() : item.title;
-      const body = typeof report.body === 'string' && report.body.trim() ? report.body : typeof report.summary === 'string' ? report.summary : item.title;
-      r = await openPullRequest(env, { title, body }, pushed);
+      r = await openPullRequest(env, this.pullRequestText(item, step), pushed);
     } else {
       if (!pushed) return { ok: false, error: 'Towercab has not pushed this branch yet, so there is nothing to check or merge; run the step that opens the pull request first' };
       // ENG-30: newer work in the workspace than the pushed commit (its push failed and was skipped)
@@ -1435,8 +1621,7 @@ export class Engine extends EventEmitter {
       if (gh.action === 'wait_for_checks') r = await waitForChecks(env, gh.give_up_after, pushed);
       else {
         // only the commit whose checks passed is merged; the approval before merge saw that commit
-        const wf = this.flow(item.version_id);
-        const checks = this.line(item).some((s) => wf.stages[s]?.steps[0]?.github?.action === 'wait_for_checks');
+        const checks = this.hasChecks(item);
         const checked = this.lastOutput(item, 'checked');
         const unchecked = this.uncheckedMerge(item, item.stage);
         const approved = this.store.findDecision(item.id, 'approval', item.entry, item.stage)?.choice === 'approve';
@@ -1449,6 +1634,96 @@ export class Engine extends EventEmitter {
     }
     this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, ...r.outputs } });
     if (r.outputs.pull_request) this.event(item.id, 'pull_request', { url: r.outputs.pull_request });
+    return { ok: true, outcome: r.outcome, why: r.why };
+  }
+
+  private stepEnv(item: Item, repo: string, signal: AbortSignal, o: Pick<StepEnv, 'note' | 'save' | 'folder'>): StepEnv {
+    const workspace = item.workspace as string;
+    return {
+      api: this.github,
+      repo,
+      branch: item.branch as string,
+      base: item.base_branch,
+      workspace,
+      signal,
+      git: async (args) => {
+        const url = await gitOut(workspace, ['remote', 'get-url', 'origin'], signal).catch(() => '');
+        return gitOut(workspace, [...this.github.gitAuth(url.trim()), ...args], signal);
+      },
+      sleep: (ms) => this.clock.sleep(ms, signal),
+      now: () => this.now(),
+      ms: (iso) => this.clock.ms(iso),
+      ...o,
+    };
+  }
+
+  private hasChecks(item: Item): boolean {
+    const wf = this.flow(item.version_id);
+    return this.line(item).some((s) => wf.stages[s]?.steps[0]?.github?.action === 'wait_for_checks');
+  }
+
+  /** The title and body the agent wrote, or the ones it wrote for the repository `name` (REPO-9). */
+  private pullRequestText(item: Item, step: StepDef, name?: string): { title: string; body: string } {
+    const from = step.github?.pr_from ? this.store.stepRuns(item.id).filter((x) => x.step === step.github?.pr_from && x.status === 'passed').at(-1) : undefined;
+    const report = (from?.outputs.report ?? {}) as { title?: unknown; body?: unknown; summary?: unknown; pull_requests?: Record<string, { title?: unknown; body?: unknown } | null> };
+    const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
+    const own = name && report.pull_requests && typeof report.pull_requests === 'object' ? report.pull_requests[name] : undefined;
+    return {
+      title: text(own?.title)?.trim() ?? text(report.title)?.trim() ?? item.title,
+      body: text(own?.body) ?? text(report.body) ?? (typeof report.summary === 'string' ? report.summary : item.title),
+    };
+  }
+
+  /** ENG-25: a GitHub step of an item with several repositories, done in all of them together. */
+  private async runGitHubTogether(item: Item, step: StepDef, run: StepRun, signal: AbortSignal): Promise<StepResult> {
+    const gh = step.github as NonNullable<StepDef['github']>;
+    const outputs = () => this.store.stepRun(run.id)?.outputs ?? {};
+    const states = this.repoStates(item);
+    const notes = new Map<string, string>();
+    const parts: Part[] = [];
+    for (const r of item.repos) {
+      const at = this.inRepo(item, r);
+      const env = this.stepEnv(at, this.githubName(at) ?? '', signal, {
+        folder: r.name,
+        note: (text) => {
+          if (text) notes.set(r.name, text);
+          else notes.delete(r.name);
+          this.store.patchStepRun(run.id, { outputs: { ...outputs(), last: [...notes].map(([n, t]) => `${n}: ${t}`).join('; ') } });
+          this.changed(item.id);
+        },
+        save: (o) => {
+          const all = (outputs().repositories ?? {}) as Record<string, RepoState>;
+          this.store.patchStepRun(run.id, { outputs: { ...outputs(), repositories: { ...all, [r.name]: { ...all[r.name], ...o } } } });
+        },
+      });
+      parts.push({
+        name: r.name,
+        env,
+        state: { ...states[r.name] },
+        head: (await env.git(['rev-parse', 'HEAD'])).trim(),
+        commits: await this.commitsIn(r, signal),
+        dirty: !!(await env.git(['status', '--porcelain'])).trim(),
+      });
+    }
+    let r;
+    if (gh.action === 'open_pull_request') {
+      r = await openAll(parts, (name) => this.pullRequestText(item, step, name));
+      if (r.outcome === 'pass') for (const p of parts) if (p.state.pull_request && p.state.merged !== p.head) this.event(item.id, 'pull_request', { url: p.state.pull_request, repo: p.name });
+    } else {
+      const why = notPushed(parts);
+      if (why) return { ok: false, error: `${why} Run the step that opens the pull requests again (\`tcb op WI-${item.id} goto <that step> --reason "<why>"\`), or drop the task.` };
+      if (gh.action === 'wait_for_checks') r = await checkAll(parts, gh.give_up_after);
+      else {
+        const skipped = (item.carried.checks_skipped ?? {}) as Record<string, string>;
+        const approved = this.store.findDecision(item.id, 'approval', item.entry, item.stage)?.choice === 'approve';
+        const refuse = (p: Part) =>
+          !this.hasChecks(item) || p.state.checked === p.state.pushed || (approved && this.mergesUnchecked(p.state, skipped[p.name]))
+            ? null
+            : `The checks have not passed on ${p.state.pushed?.slice(0, 7)}, the commit Towercab pushed last in ${p.name}, and nobody skipped them. Send the task through its checks again (\`tcb op WI-${item.id} goto <checks step> --reason "<why>"\`), or drop it.`;
+        r = await mergeAll(parts, gh.method, refuse, (p) => this.event(item.id, 'merged', { url: p.state.pull_request, repo: p.name }));
+      }
+    }
+    this.store.patchStepRun(run.id, { outputs: { ...outputs(), ...r.outputs } });
     return { ok: true, outcome: r.outcome, why: r.why };
   }
 
@@ -1507,13 +1782,20 @@ export class Engine extends EventEmitter {
 
   /** A step output's schema; the interview's is made from the item's missing needs (ENG-16). */
   outputSchema(path: string, item: Item): Record<string, unknown> {
+    if (path === '@pr' && item.repos.length) {
+      const pr = this.schema(path) as { properties: Record<string, unknown> };
+      const one = { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } } };
+      const pull_requests = { type: 'object', additionalProperties: one, description: `optional: a title and body of its own for a repository, by folder: ${item.repos.map((r) => r.name).join(', ')}` };
+      return { ...pr, properties: { ...pr.properties, pull_requests } };
+    }
     if (path !== INTERVIEW_STAGE) return this.schema(path);
     const missing = this.interviewMissing(item);
     const modes = Object.keys(this.flow(item.version_id).commands.modes);
+    const text = { type: 'string', minLength: 1 };
     return {
       type: 'object',
       properties: Object.fromEntries(
-        Object.entries(missing).map(([k, what]) => [k, k === 'commands' && this.asksCommands(item) ? { enum: modes, description: what } : { type: 'string', minLength: 1, description: what }]),
+        Object.entries(missing).map(([k, what]) => [k, k === 'commands' && this.asksCommands(item) ? { enum: modes, description: what } : k === 'repo' ? { anyOf: [text, { type: 'array', minItems: 1, items: text }], description: what } : { ...text, description: what }]),
       ),
       required: Object.keys(missing),
     };
@@ -1537,7 +1819,7 @@ export class Engine extends EventEmitter {
       if (path === INTERVIEW_STAGE && item) {
         const got = outputs[name];
         const obj = got && typeof got === 'object' && !Array.isArray(got) ? (got as Record<string, unknown>) : {};
-        const still = Object.keys(this.interviewMissing(item)).filter((k) => typeof obj[k] !== 'string' || !(obj[k] as string).trim());
+        const still = Object.keys(this.interviewMissing(item)).filter((k) => (k === 'repo' ? !repoNames(obj[k]).length : typeof obj[k] !== 'string' || !(obj[k] as string).trim()));
         if (still.length) errs.push(`${name}: still missing ${still.join(', ')}; ask the person for them`);
         const modes = this.flow(item.version_id).commands.modes;
         if (this.asksCommands(item) && typeof obj.commands === 'string' && obj.commands.trim() && !modes[obj.commands.trim()])
@@ -1581,11 +1863,11 @@ export class Engine extends EventEmitter {
       'Missing:',
       ...Object.entries(missing).map(([k, w]) => `- ${k}: ${w}`),
       ...(missing.repo !== undefined
-        ? ['', `For repo, give a repository name from the flow${repos.length ? ` (${repos.join(', ')})` : ''}, a remote like github:owner/name, or a local folder.`]
+        ? ['', `For repo, give a repository name from the flow${repos.length ? ` (${repos.join(', ')})` : ''}, a remote like github:owner/name, or a local folder. When the change touches several repositories, name them all, with commas between them, the main one first: they merge in that order.`]
         : []),
       // WF-27: the name the task had matched no repository
       ...(typeof item.carried.repo_not_found === 'string'
-        ? [`The task named the repository '${item.carried.repo_not_found}', but no repository your GitHub sign-in reaches is called that. Tell the person, and ask which one it is.`]
+        ? [`The task named the repository '${item.carried.repo_not_found}', but no repository your GitHub sign-in reaches is called that. Tell the person, and ask which one it is.${typeof item.carried.repos_named === 'string' ? ` The task named ${item.carried.repos_named}; give all its repositories again.` : ''}`]
         : []),
       '',
       ...(missing.commands !== undefined
@@ -1609,6 +1891,7 @@ export class Engine extends EventEmitter {
       '',
       `--- tcb ---`,
       `Item ${item.name} (WI-${item.id}), stage ${stage.id}, step ${step.id}. Workspace: ${item.workspace ?? '(none)'}.`,
+      ...(item.repos.length ? [reposNote(item)] : []),
       `Read the full context with the tcb_context tool. When finished, call tcb_submit` +
         (outs.length ? ` with outputs ${outs.join(', ')}` : '') +
         (step.outcomes ? ` and an outcome (${step.outcomes.join(' | ')})` : '') +
@@ -2078,7 +2361,13 @@ export class Engine extends EventEmitter {
     }));
   }
 
+  /** UI-27: the diff of each repository of an item with several. */
+  diffsOf(item: Item, attempt: boolean, stat: boolean): { name: string; diff: string }[] {
+    return item.repos.filter((r) => r.name).map((r) => ({ name: r.name, diff: this.diffOf({ ...this.inRepo(item, r), repos: [] }, attempt, stat) }));
+  }
+
   diffOf(item: Item, attempt: boolean, stat: boolean): string {
+    if (item.repos.length) return this.diffsOf(item, attempt, stat).flatMap((d) => (d.diff ? [`# ${d.name}\n${d.diff}`] : [])).join('\n');
     if (!item.branch) return '';
     const ref = baseRef(item.repo, item.base_branch, this.runDir);
     if (!item.workspace) {
@@ -2098,7 +2387,8 @@ export class Engine extends EventEmitter {
   purge(id: number) {
     const it = this.mustItem(id);
     if (!FINAL.includes(it.status)) throw new Error(`WI-${id} is not final; cancel it first`);
-    if (it.workspace) {
+    if (it.repos.length) this.removeCheckouts(it, () => true);
+    else if (it.workspace) {
       removeWorkspace(it.repo, it.workspace);
       rmSync(it.workspace, { recursive: true, force: true });
     }
@@ -2126,6 +2416,15 @@ function gitOut(cwd: string, args: string[], signal?: AbortSignal): Promise<stri
       else ok(stdout);
     });
   });
+}
+
+/** REPO-8: what an agent is told about an item's several repositories. */
+function reposNote(item: Item): string {
+  return [
+    `This task may change several repositories. Each has its own checkout in the workspace, on the branch ${item.branch}:`,
+    ...item.repos.map((r) => `- ${r.name}/ (base branch ${r.base_branch})`),
+    'Run git and the project commands inside a checkout, and follow the instructions (CLAUDE.md, AGENTS.md) each one has. Commit in every repository you change and leave the others as they are. Each changed repository gets its own pull request; they merge together, in the order above. To work in a repository that is not listed, ask the owner first.',
+  ].join('\n');
 }
 
 /** WF-21: what an agent is told about Towercab's built-in outputs. */

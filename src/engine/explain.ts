@@ -157,7 +157,7 @@ export function attentionOf(a: AttentionInput): Attention | null {
   const person = pick('person');
   // ENG-29, WF-27: version 3 asks for a level, a repository, or what to do after a stop, with its own words
   const asks: Record<string, string> = { level: 'Pick a level for this task', repo: 'Which repository is this task for?', 'your call': 'What should happen now?' };
-  const ask = person ? asks[person.ref.startsWith('level:') ? 'level' : person.ref] : undefined;
+  const ask = person ? asks[/^(level|repo):/.exec(person.ref)?.[1] ?? person.ref] : undefined;
   if (person && ask) return { ...base, ...buttons(person), kind: 'person', what: ask, who: about, why: person.prompt };
   if (person) return { ...base, ...buttons(person), kind: 'person', what: 'Where should this go next?', who: about, why: cameFrom ?? person.prompt };
   const proposal = pick('proposal');
@@ -317,7 +317,10 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         add('tcb', `Found ${str('name')} on GitHub: ${str('repo').replace(/^github:/, '')}, main branch ${str('base')}`);
         break;
       case 'pull_request':
-        add('tcb', 'Opened or updated the pull request', 'good', str('url'));
+        add('tcb', `Opened or updated the pull request${d.repo ? ` in ${str('repo')}` : ''}`, 'good', str('url'));
+        break;
+      case 'merged':
+        add('tcb', `Merged the pull request in ${str('repo')}`, 'good', str('url'));
         break;
       case 'autonomy_passed':
         add('tcb', `Passed ${str('ref').replace(/_/g, ' ')} on its own (autonomy ${str('level')})`);
@@ -379,7 +382,7 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         add('tcb', `Closed a dialog in ${str('from')}'s terminal that asked nothing about the work`, 'plain', str('dialog'));
         break;
       case 'setup':
-        add('tcb', `Prepared the workspace (${str('command')})`);
+        add('tcb', `Prepared the workspace${d.repo ? ` of ${str('repo')}` : ''} (${str('command')})`);
         break;
       default:
         break;

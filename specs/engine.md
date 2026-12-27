@@ -153,7 +153,7 @@ A person or agent can steer an item with a small set of actions, each with a rea
   verdict_pass|always] [--for all]`, `standing_order_clear [<stage>] [--for all]`, `upgrade`, `reopen [<stage>]`,
   `command_mode <mode>`, `allow_command <prefix>` (ENG-18), `set_repo <repository>` (WF-27),
   `run_after [<item> ...]` and `start_now` (ENG-34).
-- `set_repo` gives a task its repository while it has no workspace yet, and a task blocked
+- `set_repo` gives a task its repository, or several (REPO-7), while it has no workspace yet, and a task blocked
   because its repository was not found carries on with it.
 - In version 3, `force` on the approval before a step settles that approval: `pass` approves it,
   `fail` sends the work back with the reason as the comment, and any other outcome is refused,
@@ -184,7 +184,7 @@ gaps by answering questions instead of editing the ticket.
 - When a new item's route has a stage needing a missing field, or the person picks the command
   mode (ENG-18), the item enters the stage `@interview` (shown as Interview) before the first
   stage. The item's card shows the missing fields as a form: a text field each, the flow's `repos`
-  as suggestions for `repo`, the command modes as choices. Start the work sends them (`POST
+  as suggestions for `repo`, which can name several (REPO-7), the command modes as choices. Start the work sends them (`POST
   /api/items/<id>/interview {fields}`, also `tcb interview <item> field=value ...`).
 - A coordinator can ask instead: started from the card (AGT-9), or always with `start: always`.
   tcb tells it what is missing, `tcb_context` gives it the brief (the ticket, every stage on the
@@ -386,6 +386,42 @@ terminal.
   still shows that, so its time counts and it times out.
 - Verified by: `talk: a step that must talk with you holds the conversation in its terminal`,
   `talk: an agent that hangs in the middle of its work still times out`
+
+### ENG-25 · GitHub steps for several repositories
+
+For an item with several repositories, each GitHub step covers all of them, and a merge that stops
+halfway says which are merged and which are not.
+
+- The rules of ENG-30 hold for each repository. What was pushed, checked and merged is kept per
+  repository in the step's `repositories` output, written as it happens, so a restart or a new try
+  goes on from there (`src/engine/together.ts`).
+- `wait_for_checks` follows all pull requests at once and waits for every one, so one trip back to
+  the agent carries everything that failed. Each reason names its folder, and the logs are in that
+  checkout's `.tcb/ci-failure.txt`.
+- `merge` stops at the first pull request that does not merge. A conflict is a "no" and anything else
+  a technical problem; both end with "Merged: … Not merged: …" and the links, or "Nothing is merged."
+- Trying again merges only what is left. After work sent back, a merged repository without new commits is
+  left as it is; one with new commits gets a new pull request.
+- Each merge is a `merged` event in the item's history, with the repository.
+- When checks were skipped at "Your call", that counts for the commits pushed in each repository then,
+  and the approval names the repositories without passing checks.
+- Verified by: `v3: a merge that fails halfway stops, says what is merged, and carries on from there`,
+  `v3: a conflict halfway through the merge goes back, and the merged repository stays merged`,
+  `v3: skipped checks in several repositories merge only after the person approves`
+
+### ENG-26 · A script step once per repository
+
+A script or wait step can run once in each repository of an item instead of once in its workspace.
+
+- `each_repository: true` on a script step (version 3, WF-21). It runs in the item's order, in each
+  checkout, with `TCB_WORKSPACE`, `TCB_REPO` and `TCB_BASE_BRANCH` of that repository, its folder in
+  `TCB_REPO_NAME`, and `TCB_REPO_CHANGED` `true` or `false`, so a script can pass at once where there
+  is nothing to do. It runs in unchanged repositories too.
+- The first `fail` or problem ends the step, with the repository's name before the reason. With
+  `repeat_every` each repository is waited for in turn; `give_up_after` covers the whole step. Numbers
+  the script reports are added up.
+- An item with one repository runs the script once, as without the key.
+- Verified by: `v3: a script step runs once per repository`
 
 ### ENG-28 · A technical problem is tried again, then the person is asked
 
