@@ -2,7 +2,7 @@
 // then four views: Overview (the digest), Changes (the diff), Agents (terminals), History.
 
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { ago, age, api, clock, day, go, repoName, span, tokens, type Activity, type Detail, type Message, type SessionView, type State, type StepView } from './api.ts';
+import { ago, age, api, clock, day, go, repoName, span, tokens, type Activity, type Detail, type ItemRepo, type Message, type SessionView, type State, type StepView } from './api.ts';
 import { Md } from './md.tsx';
 import { NeedsCard } from './needs.tsx';
 import { Act, AfterPicker, Dot, Empty, Fold, Modal, Reason, sectionDot, Stepper, toast } from './parts.tsx';
@@ -106,6 +106,37 @@ function opSpecs(d: Detail, state: State | null): OpSpec[] {
 
 // ------------------------------------------------------------ header
 
+/** The links that are not the pull request of one of the item's repositories. */
+const otherLinks = (d: Detail) => d.links.filter((l) => !d.repos?.some((r) => r.pull_request === l.url));
+
+/** UI-27: an item's repositories in the order they merge, each with its pull request. Once one is
+ * merged, those that are not say so. */
+function Repos({ repos }: { repos: ItemRepo[] }) {
+  const some = repos.some((r) => r.state === 'merged');
+  return (
+    <ul class="repos" aria-label="Repositories">
+      {repos.map((r) => (
+        <li>
+          <b>{r.name}</b>
+          <RepoLink r={r} />
+          {r.state === 'merged' && <span class="muted">Merged</span>}
+          {r.state === 'open' && some && <span class="badge bad">Not merged</span>}
+          {r.state === 'unchanged' && <span class="muted">No changes</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function RepoLink({ r }: { r: ItemRepo }) {
+  if (!r.pull_request) return null;
+  return (
+    <a class="pill link-pill" href={r.pull_request} target="_blank" rel="noreferrer">
+      Pull request #{r.pull_request.split('/').at(-1)} ↗
+    </a>
+  );
+}
+
 function Header({ d, state, reload, now }: { d: Detail; state: State | null; reload: () => void; now: number }) {
   const [menu, setMenu] = useState(false);
   const [spec, setSpec] = useState<OpSpec | null>(null);
@@ -153,13 +184,13 @@ function Header({ d, state, reload, now }: { d: Detail; state: State | null; rel
         <span>
           {d.waits_for ? <Reason reason={d.reason} waits={d.waits_for} /> : final ? `ended ${ago(d.section_since, now)}` : `${d.stage_title}${d.visit > 1 ? `, visit ${d.visit}${d.max_visits !== 'unbounded' ? ` of ${d.max_visits}` : ''}` : ''}${d.attention ? '' : ` · ${d.reason}`}`}
         </span>
-        {d.repo && <span class="pill">{repoName(d.repo)}</span>}
+        {d.repo && !d.repos && <span class="pill">{repoName(d.repo)}</span>}
         <span class="pill" title={note ? `Level ${d.autonomy}: ${note}` : d.autonomy ? 'Level' : 'No level: asks you before every step'}>
           {d.autonomy || 'no level'}
         </span>
         {d.started_by && <span class="muted">Started by the schedule {d.started_by}</span>}
         {d.commands.mode && <span class="pill" title={d.commands.modes[d.commands.mode]}>commands: {d.commands.mode}</span>}
-        {d.links.map((l) => (
+        {otherLinks(d).map((l) => (
           <a class="pill link-pill" href={l.url} target="_blank" rel="noreferrer">
             {l.label} ↗
           </a>
@@ -170,6 +201,7 @@ function Header({ d, state, reload, now }: { d: Detail; state: State | null; rel
           </span>
         )}
       </div>
+      {d.repos && <Repos repos={d.repos} />}
       <Stepper progress={d.progress} />
       {spec && <OpDialog d={d} state={state} spec={spec} onClose={() => setSpec(null)} reload={reload} />}
     </header>
@@ -189,7 +221,8 @@ function Result({ r, now }: { r: StepView; now: number }) {
   const running = ['running', 'queued', 'waiting'].includes(r.status);
   const tone = running ? 'run' : r.status === 'failed' ? 'bad' : r.outcome && r.outcome !== 'pass' ? 'other' : 'good';
   const label = running ? r.status : r.status === 'failed' ? 'failed' : r.outcome && r.outcome !== 'pass' ? r.outcome : 'done';
-  const outs = Object.entries(r.outputs).filter(([k]) => k !== 'outcome');
+  // what a step did in each repository is in the header (UI-27)
+  const outs = Object.entries(r.outputs).filter(([k]) => k !== 'outcome' && k !== 'repositories');
   return (
     <article class="result">
       <header>
@@ -221,7 +254,7 @@ function Result({ r, now }: { r: StepView; now: number }) {
                 <Md text={String(o[lead])} />
               </Fold>
             )}
-            {rest.map(([k, v]) => (
+            {rest.flatMap(([k, v]) => (k === 'pull_requests' ? Object.entries(v as Record<string, { title?: string; body?: string }>).map(([n, p]) => [`${n} pull request`, [p?.title, p?.body].filter(Boolean).join('\n\n')] as const) : [[k, v] as const])).map(([k, v]) => (
               <div class="kv">
                 <span>{k.replace(/_/g, ' ')}</span>
                 <Value v={v} />
@@ -433,19 +466,23 @@ function splitDiff(diff: string): FileDiff[] {
   return files;
 }
 
+const sum = (files: FileDiff[], k: 'add' | 'del') => files.reduce((n, f) => n + f[k], 0);
+
 function Changes({ d }: { d: Detail }) {
-  const [files, setFiles] = useState<FileDiff[] | null>(null);
+  // UI-27: one group per repository; an item with one repository has one group without a name
+  const [groups, setGroups] = useState<{ name: string; files: FileDiff[] }[] | null>(null);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState<Record<string, boolean>>({});
   useEffect(() => {
-    setFiles(null);
-    api<{ diff: string }>('GET', `/api/items/${d.id}/diff`).then(
-      (r) => setFiles(splitDiff(r.diff)),
+    setGroups(null);
+    api<{ diff: string; repos?: { name: string; diff: string }[] }>('GET', `/api/items/${d.id}/diff`).then(
+      (r) => setGroups((r.repos ?? [{ name: '', diff: r.diff }]).map((x) => ({ name: x.name, files: splitDiff(x.diff) }))),
       (e) => setErr((e as Error).message),
     );
   }, [d.id, d.rev]);
   if (err) return <div class="page"><Empty title="No changes to show">{err}</Empty></div>;
-  if (!files) return <div class="page"><div class="muted">Reading the changes…</div></div>;
+  if (!groups) return <div class="page"><div class="muted">Reading the changes…</div></div>;
+  const files = groups.flatMap((g) => g.files);
   if (!files.length)
     return (
       <div class="page">
@@ -457,43 +494,56 @@ function Changes({ d }: { d: Detail }) {
         ))}
       </div>
     );
-  const add = files.reduce((n, f) => n + f.add, 0);
-  const del = files.reduce((n, f) => n + f.del, 0);
   const big = files.length > 12;
+  const id = (g: string, f: FileDiff) => `${g}:${f.path}`;
   return (
     <div class="page wide">
       <div class="changes-h">
         <b>{files.length} {files.length === 1 ? 'file' : 'files'} changed</b>
-        <span class="add">+{add}</span>
-        <span class="del">−{del}</span>
+        <span class="add">+{sum(files, 'add')}</span>
+        <span class="del">−{sum(files, 'del')}</span>
         <span class="muted">against the base branch{d.branch ? `, on ${d.branch}` : ''}</span>
         <span class="spacer" />
-        <button class="small" onClick={() => setOpen(Object.fromEntries(files.map((f) => [f.path, !Object.values(open).some(Boolean)])))}>
+        <button class="small" onClick={() => setOpen(Object.fromEntries(groups.flatMap((g) => g.files.map((f) => [id(g.name, f), !Object.values(open).some(Boolean)]))))}>
           {Object.values(open).some(Boolean) ? 'Fold all' : 'Open all'}
         </button>
       </div>
-      {files.map((f) => {
-        const isOpen = open[f.path] ?? !big;
-        const total = Math.max(1, f.add + f.del);
+      {groups.map((g) => {
+        const repo = d.repos?.find((r) => r.name === g.name);
         return (
-          <div class="file">
-            <button class="file-h" onClick={() => setOpen({ ...open, [f.path]: !isOpen })} aria-expanded={isOpen}>
-              <span class="caret">{isOpen ? '▾' : '▸'}</span>
-              <span class="path">{f.path}</span>
-              <span class="spacer" />
-              <span class="add">+{f.add}</span>
-              <span class="del">−{f.del}</span>
-              <span class="bar"><i style={{ width: `${(f.add / total) * 100}%` }} /></span>
-            </button>
-            {isOpen && (
-              <pre class="diff">
-                {f.lines.slice(0, 1500).map((l) => (
-                  <div class={l.startsWith('+') ? 'a' : l.startsWith('-') ? 'd' : l.startsWith('@@') ? 'h' : ''}>{l || ' '}</div>
-                ))}
-                {f.lines.length > 1500 && <div class="h">… {f.lines.length - 1500} more lines</div>}
-              </pre>
+          <section class={g.name ? 'repo-changes' : ''}>
+            {g.name && (
+              <div class="repo-h">
+                <h2>{g.name}</h2>
+                {repo && <RepoLink r={repo} />}
+                {g.files.length === 0 && <span class="muted">No changes</span>}
+              </div>
             )}
-          </div>
+            {g.files.map((f) => {
+              const isOpen = open[id(g.name, f)] ?? !big;
+              const total = Math.max(1, f.add + f.del);
+              return (
+                <div class="file">
+                  <button class="file-h" onClick={() => setOpen({ ...open, [id(g.name, f)]: !isOpen })} aria-expanded={isOpen}>
+                    <span class="caret">{isOpen ? '▾' : '▸'}</span>
+                    <span class="path">{f.path}</span>
+                    <span class="spacer" />
+                    <span class="add">+{f.add}</span>
+                    <span class="del">−{f.del}</span>
+                    <span class="bar"><i style={{ width: `${(f.add / total) * 100}%` }} /></span>
+                  </button>
+                  {isOpen && (
+                    <pre class="diff">
+                      {f.lines.slice(0, 1500).map((l) => (
+                        <div class={l.startsWith('+') ? 'a' : l.startsWith('-') ? 'd' : l.startsWith('@@') ? 'h' : ''}>{l || ' '}</div>
+                      ))}
+                      {f.lines.length > 1500 && <div class="h">… {f.lines.length - 1500} more lines</div>}
+                    </pre>
+                  )}
+                </div>
+              );
+            })}
+          </section>
         );
       })}
     </div>

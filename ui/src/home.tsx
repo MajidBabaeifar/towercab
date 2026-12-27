@@ -1,7 +1,7 @@
 // The home page (UI-18): everything that needs you, answerable in place; what is moving; what
 // finished. It is what you read when you come back, instead of opening items one by one.
 
-import { ago, age, api, clock, go, plain, repoName, type Brief, type Schedule, type State } from './api.ts';
+import { ago, age, api, clock, go, plain, repoNames, type Brief, type Schedule, type State } from './api.ts';
 import { NeedsCard } from './needs.tsx';
 import { Act, Dot, Empty, Reason, sectionDot, Stepper, toast } from './parts.tsx';
 
@@ -17,7 +17,9 @@ function BriefRow({ b, now }: { b: Brief; now: number }) {
       <div class="brief-main">
         <div class="brief-t">
           <span class="title">{b.title}</span>
-          {b.repo && <span class="pill">{repoName(b.repo)}</span>}
+          {repoNames(b).map((r) => (
+            <span class="pill">{r}</span>
+          ))}
         </div>
         <div class="brief-s">
           {done ? (
@@ -33,7 +35,7 @@ function BriefRow({ b, now }: { b: Brief; now: number }) {
         {!done && <Stepper progress={b.progress} compact />}
       </div>
       <div class="brief-side">
-        {b.links.slice(0, 1).map((l) => (
+        {b.links.slice(0, b.repos?.length ?? 1).map((l) => (
           <span class="pill link-pill" onClick={(e) => { e.preventDefault(); open(l.url, '_blank', 'noreferrer'); }}>
             {l.label} ↗
           </span>

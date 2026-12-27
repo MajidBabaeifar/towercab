@@ -316,6 +316,12 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: a
 .timeline.tight li { padding: 2px 0; }
 
 /* changes */
+.field > span.muted.several { font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.repos { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13.5px; }
+.repos li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.repo-changes + .repo-changes { margin-top: 24px; }
+.repo-h { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.repo-h h2 { font-size: 15px; font-weight: 640; }
 .changes-h { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
 .add { color: var(--good); font-family: var(--mono); font-size: 12.5px; }
 .del { color: var(--bad); font-family: var(--mono); font-size: 12.5px; }
