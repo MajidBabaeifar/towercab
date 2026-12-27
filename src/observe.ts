@@ -479,7 +479,7 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
     options: {
       flows: [...new Set([...flowOrder.filter((x) => known.has(x)), ...known])].map((id) => ({ id, title: flowTitle(id) })),
       levels: [...new Set([...(newest[0]?.levels ?? []), ...all.items.map((i) => i.level)])].filter(Boolean),
-      repos: [...new Set(all.items.map((i) => i.repo))].filter(Boolean).sort(),
+      repos: [...new Set(all.items.flatMap((i) => i.repos))].sort(),
       agents: [...new Set(all.agentRuns.map((a) => a.agent))].sort(),
     },
     steps: [...lines].flatMap(([fl, line]) => line.map((s) => `${fl}\0${s}`)),

@@ -299,10 +299,13 @@ figure that cannot follow a filter says so.
   what each filter can be, from all tasks.
 - The agent filter applies to figures about runs. Panels C, E and F and the diagram of A are about
   tasks, so they say that they do not follow it; a single figure in B or D that does not says so
-  itself. A deployment, or a fact without a task, has only its repository: it follows the flow and
+  itself. A task that changes several repositories (REPO-7) matches the filter of each of them, and counts
+  whole: its times and what became of it are those of the task. Its pull requests count only under
+  their own repository. A deployment, or a fact without a task, has only its repository: it follows the flow and
   level filters by the repositories of the tasks they leave.
 - With several flows, a step's row names its flow.
-- Verified by: `metrics: one set of filters narrows every figure, and a figure that cannot follow says so`
+- Verified by: `metrics: one set of filters narrows every figure, and a figure that cannot follow says so`,
+  `metrics: a task with pull requests in two repositories is merged at the last one`
 
 ### MET-62 · A change of the flow is a mark in time
 
@@ -391,11 +394,14 @@ always there to read.
 
 Panel F shows how finished work held up: merged, closed, reverted, deployed.
 
+- A task with several pull requests (REPO-9) is merged when the last of them is. While one is open, or
+  GitHub has not said yet, no figure counts it as merged. An incident got out from the first merge on.
 - From what GitHub says (ENG-41). A change failed when it was reverted or an incident names its
   task. Deployments that worked count; when a repository has an environment whose name starts with
   "prod", only those of it count. The time to deployment is from the merge to the deployment of the
   merge commit, or else to the repository's next one.
-- Verified by: `metrics: what happened after merge comes from GitHub and the flow’s plugins`
+- Verified by: `metrics: what happened after merge comes from GitHub and the flow’s plugins`,
+  `metrics: a task with pull requests in two repositories is merged at the last one`
 
 ### MET-72 · A task built on the result of another
 

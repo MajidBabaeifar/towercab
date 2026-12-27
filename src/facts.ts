@@ -5,6 +5,7 @@
 
 import type { StageDef, Workflow } from './config/types.ts';
 import type { DeploymentRow, OutsideFact, PullRequestRow, Store } from './store.ts';
+import { repoNames } from './repos.ts';
 import { cleanTyped } from './util/typed.ts';
 
 const FINALS = new Set(['done', 'dropped', 'cancelled']);
@@ -35,7 +36,8 @@ export interface ItemFact {
   flow: string;
   level: string;
   /** `owner/name`, a folder's name, or '' */
-  repo: string;
+  /** more than one when it changes several (REPO-7), the main one first */
+  repos: string[];
   source: string;
   version: number;
   status: string;
@@ -139,7 +141,7 @@ export interface VersionFact {
   agents: Set<string>;
   levels: string[];
   /** repositories its schedules work on, by source */
-  schedules: Map<string, string>;
+  schedules: Map<string, string[]>;
   /** the kind and title of each source */
   sources: Map<string, { kind: string; title: string }>;
   /** WF-36: number name (or `step.name`) → the playbook metric it stands for */
@@ -183,8 +185,8 @@ export interface Facts {
   uses: Use[];
   numbers: Num[];
   prs: PrFact[];
-  /** when each task's pull request was opened */
-  opened: { item: ItemFact; at: number }[];
+  /** when each pull request of a task was opened */
+  opened: { item: ItemFact; at: number; url: string }[];
   links: LinkFact[];
   deployments: DeploymentRow[];
   outside: OutsideFactOf[];
@@ -248,7 +250,7 @@ export function versionFacts(store: Store): Map<number, VersionFact> {
       schedules: new Map(
         Object.values(wf.sources ?? {})
           .filter((s) => s.kind === 'schedule' && !s.schedule?.paused)
-          .map((s) => [s.id, repoLabel(s.schedule?.item.repo ?? s.defaults?.repo ?? null)]),
+          .map((s) => [s.id, labels(repoNames(s.schedule?.item.repo ?? s.defaults?.repo))]),
       ),
       sources: new Map(Object.values(wf.sources ?? {}).map((s) => [s.id, { kind: s.kind, title: s.title ?? s.id }])),
       stands_for: wf.stands_for ?? {},
@@ -295,6 +297,14 @@ const json = <T>(s: unknown, d: T): T => {
     return d;
   }
 };
+
+const labels = (repos: unknown[]): string[] => [...new Set(repos.map((r) => repoLabel(r == null ? null : String(r))).filter(Boolean))];
+
+/** The same repository: a local folder has only its own name. */
+function same(a: string, b: string): boolean {
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()];
+  return x === y || (!(x.includes('/') && y.includes('/')) && x.split('/').at(-1) === y.split('/').at(-1));
+}
 
 /** A repository as people name it: `owner/name` for GitHub, the folder's name for a local one. */
 export function repoLabel(repo: string | null): string {
@@ -353,14 +363,14 @@ export function loadFacts(store: Store, now: number): Facts {
   const items = new Map<number, ItemFact>();
   /** how a plugin may name a task: WI-<n>, its key, its ticket, its address, its pull request */
   const named = new Map<string, ItemFact>();
-  for (const r of db.prepare("SELECT id, key, title, status, autonomy, route, version_id, created_at, repo, source, source_ref, json_extract(fields, '$.url') AS url FROM items ORDER BY id").all() as Row[]) {
+  for (const r of db.prepare("SELECT id, key, title, status, autonomy, route, version_id, created_at, repo, repos, source, source_ref, json_extract(fields, '$.url') AS url FROM items ORDER BY id").all() as Row[]) {
     const it: ItemFact = {
       id: num(r.id),
       key: `WI-${num(r.id)}`,
       title: String(r.title ?? ''),
       flow: String(r.route ?? ''),
       level: String(r.autonomy ?? ''),
-      repo: repoLabel(r.repo == null ? null : String(r.repo)),
+      repos: labels([r.repo, ...json<{ repo?: string }[]>(r.repos, []).map((x) => x.repo)]),
       source: String(r.source ?? ''),
       version: num(r.version_id),
       status: String(r.status),
@@ -614,7 +624,7 @@ export function loadFacts(store: Store, now: number): Facts {
   });
   const opened = store.openedPullRequests().flatMap((o) => {
     const it = items.get(o.item_id);
-    return it ? [{ item: it, at: o.at }] : [];
+    return it ? [{ item: it, at: o.at, url: o.url }] : [];
   });
   const links = store.links().flatMap((l) => {
     const [from, to] = [items.get(l.from_item), items.get(l.to_item)];
@@ -624,7 +634,7 @@ export function loadFacts(store: Store, now: number): Facts {
     const task = f.task ? (named.get(f.task) ?? null) : null;
     // the task made for it: named by the plugin, or one whose ticket is the fact itself
     const made = [f.fixed_by, f.ref, f.url].map((n) => (n ? named.get(n) : undefined)).find((x) => x && x !== task && x.created >= f.ts);
-    return { ...f, repo: f.repo ? repoLabel(f.repo) : (task?.repo ?? null), item: task, made: made ?? null };
+    return { ...f, repo: f.repo ? repoLabel(f.repo) : (task?.repos[0] ?? null), item: task, made: made ?? null };
   });
   return { now, items: [...items.values()], runs, approvals, agentRuns, uses, numbers, prs, opened, links, deployments: store.deployments(), outside, refused, acts, versions, changes: changesOf(versions), waits_since };
 }
@@ -642,12 +652,14 @@ export interface Filters {
  * have it filter by it themselves (MET-61). */
 export function pick(f: Facts, by: Filters): Facts {
   if (by.flow === undefined && by.level === undefined && by.repo === undefined) return f;
-  const ok = (i: ItemFact) => (by.flow === undefined || i.flow === by.flow) && (by.level === undefined || i.level === by.level) && (by.repo === undefined || i.repo === by.repo);
+  const ok = (i: ItemFact) => (by.flow === undefined || i.flow === by.flow) && (by.level === undefined || i.level === by.level) && (by.repo === undefined || i.repos.includes(by.repo));
   const mine = <T extends { item: ItemFact }>(xs: T[]) => xs.filter((x) => ok(x.item));
   const items = f.items.filter(ok);
+  // of a task that changes several repositories, only the pull requests of the one asked for
+  const elsewhere = (repo: string, i: ItemFact) => by.repo !== undefined && !same(repo, by.repo) && i.repos.some((r) => same(repo, r));
+  const prs = mine(f.prs).filter((p) => !elsewhere(p.repo, p.item));
   // a deployment, or a fact without a task, has only a repository to go by
-  const repos = new Set(items.map((i) => i.repo).filter(Boolean));
-  if (by.repo) repos.add(by.repo);
+  const repos = new Set([...(by.repo === undefined ? items.flatMap((i) => i.repos) : [by.repo]), ...prs.map((p) => p.repo)]);
   return {
     ...f,
     items,
@@ -656,7 +668,7 @@ export function pick(f: Facts, by: Filters): Facts {
     agentRuns: mine(f.agentRuns),
     uses: mine(f.uses),
     numbers: mine(f.numbers),
-    prs: mine(f.prs),
+    prs,
     opened: mine(f.opened),
     refused: mine(f.refused),
     acts: mine(f.acts),

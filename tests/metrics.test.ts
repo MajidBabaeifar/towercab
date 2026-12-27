@@ -701,6 +701,42 @@ test('metrics: a number of a step stands for the playbook metric the flow names'
   assert.match(fig(r, 'eval_pass_rate').missing?.text ?? '', /No step reports/);
 });
 
+test('metrics: a task with pull requests in two repositories is merged at the last one', () => {
+  const b = new TestStore();
+  const v = b.version(flowJson(3, { harvest: ['sow', 'pick'], other: ['x'] }));
+  const it = merged(b, v, 3, 1);
+  const repo = (name: string) => ({ named: name, repo: name, base_branch: 'main', name, workspace: null, stage_base: null, ready: true });
+  b.store.patchItem(it.id, { repos: [repo('github:me/farm'), repo('github:me/shop')] }, NOW);
+  b.task({ flow: 'other', version: v, at: NOW - 3 * DAY, repo: 'github:me/barn', steps: [{ step: 'x', to: 'done' }], end: 'done' });
+  const first = it.created_at + 2 * 3_600_000;
+  const url = 'https://github.com/me/shop/pull/9';
+  b.store.addEvent(it.id, 'pull_request', { url, repo: 'shop' }, first - 3_600_000);
+  const missing = () => fig(see(b), 'time_to_merge').missing !== null;
+  // GitHub was not asked about it yet, then it is still open: the task is not merged
+  assert.equal(missing(), true);
+  const shop = { url, repo: 'me/shop', number: 9, item_id: it.id, state: 'OPEN' as const, opened_at: first - 3_600_000, merged_at: null, closed_at: null, reviewed_at: null, merge_sha: null, added: [], reverted_at: null };
+  b.store.putPullRequest(shop);
+  assert.equal(missing(), true);
+  assert.equal(fig(see(b), 'change_failures').missing !== null, true);
+  // what broke after the first merge got out all the same
+  b.store.putOutsideFact(fact('INC-1', { ts: first + 3_600_000, task: `WI-${it.id}` }));
+  assert.equal(fig(see(b), 'caught_before_merge').said, '0 of 1');
+
+  const last = first + 5 * 3_600_000;
+  b.store.putPullRequest({ ...shop, state: 'MERGED', merged_at: last, closed_at: last, merge_sha: 'sha9' });
+  assert.equal(fig(see(b), 'time_to_merge').said, '7 h');
+
+  // each repository of the task keeps its deployments and facts under every filter
+  for (const [id, name, sha] of [['d1', 'me/farm', 'sha1'], ['d2', 'me/shop', 'sha9'], ['d3', 'me/barn', 'z']]) b.store.putDeployment({ repo: name, id, environment: 'production', sha, created_at: last + 3_600_000, state: 'SUCCESS' });
+  b.store.putOutsideFact(fact('CVE-1', { kind: 'finding', repo: 'me/shop', found_by: 'scan' }));
+  const said = (o: Partial<ReportOptions>) => ['time_to_merge', 'pull_requests_merged', 'deployments_per_week', 'findings_by_origin'].map((n) => fig(see(b, o), n).said);
+  assert.deepEqual(said({}), ['7 h', '2 of 2', '3 in all', '1']);
+  assert.deepEqual(said({ flow: 'harvest' }), ['7 h', '2 of 2', '2 in all', '1']);
+  assert.deepEqual(said({ repo: 'me/farm' }), ['7 h', '1 of 1', '1 in all', '–']);
+  assert.deepEqual(said({ repo: 'me/shop' }), ['7 h', '1 of 1', '1 in all', '1']);
+  assert.deepEqual(see(b).options.repos, ['me/barn', 'me/farm', 'me/shop']);
+});
+
 test('metrics: the panel says how old the figures from GitHub and the plugins are', () => {
   const b = new TestStore();
   const v = b.version(flowJson(3, { harvest: ['sow', 'pick'] }));

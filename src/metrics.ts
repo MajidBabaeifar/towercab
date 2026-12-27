@@ -110,9 +110,16 @@ const backs = once((f: Facts) => {
   for (const r of f.runs) if (isBack(r)) n.set(r.item.id, (n.get(r.item.id) ?? 0) + 1);
   return n;
 });
-const mergedAt = (f: Facts, i: ItemFact): number | null => {
-  const ts = (prsOf(f).get(i.id) ?? []).flatMap((p) => (p.merged_at === null ? [] : [p.merged_at]));
-  return ts.length ? Math.min(...ts) : null;
+const openedOf = once((f: Facts) => byItem(f.opened));
+const merges = (all: Facts, i: ItemFact): number[] => (prsOf(all).get(i.id) ?? []).flatMap((p) => (p.merged_at === null ? [] : [p.merged_at]));
+/** MET-71: when the whole task was merged: its last merge, and null while one of its pull requests is
+ * open or GitHub has not said yet. Takes the facts before any filter, so that none of them is missed. */
+const mergedAt = (all: Facts, i: ItemFact): number | null => {
+  const prs = prsOf(all).get(i.id) ?? [];
+  const told = new Set(prs.map((p) => p.url));
+  if (prs.some((p) => p.state === 'OPEN') || (openedOf(all).get(i.id) ?? []).some((o) => !told.has(o.url))) return null;
+  const ts = merges(all, i);
+  return ts.length ? Math.max(...ts) : null;
 };
 
 /** The first run of each step by each task that said yes or sent back (MET-36). */
@@ -242,7 +249,7 @@ export const METRICS: Metric[] = [
   {
     name: 'time_to_merge',
     title: 'Task start to merged pull request',
-    text: 'From the start of a task to the merge of its pull request.',
+    text: 'From the start of a task to the merge of its pull request, or of the last one when it has several.',
     unit: 'ms',
     kind: 'time',
     by: [],
@@ -250,8 +257,8 @@ export const METRICS: Metric[] = [
     from: 'github',
     playbook: [1],
     none: 'No pull request of a task was merged in this time.',
-    of: (f) => f.items.flatMap((i) => {
-      const m = mergedAt(f, i);
+    of: (f, all) => f.items.flatMap((i) => {
+      const m = mergedAt(all, i);
       return m === null ? [] : [{ ts: m, v: m - i.began, item: i, row: [] }];
     }),
   },
@@ -267,8 +274,8 @@ export const METRICS: Metric[] = [
     playbook: [4],
     lacks: lacksLink,
     none: 'No task that builds on another was merged in this time.',
-    of: (f) => f.links.flatMap((l) => {
-      const [a, b] = [mergedAt(f, l.from), mergedAt(f, l.to)];
+    of: (f, all) => f.links.flatMap((l) => {
+      const [a, b] = [mergedAt(all, l.from), mergedAt(all, l.to)];
       return a === null || b === null || b < a ? [] : [{ ts: b, v: b - a, item: l.to, row: [] }];
     }),
   },
@@ -782,11 +789,11 @@ export const METRICS: Metric[] = [
     from: 'github',
     playbook: [19, 29],
     none: 'No pull request of a task was merged in this time.',
-    of: (f) => {
+    of: (f, all) => {
       const hit = new Set(kinds(f, 'incident').flatMap((x) => (x.item ? [x.item.id] : [])));
       return f.items.flatMap((i) => {
-        const m = mergedAt(f, i);
-        const reverted = (prsOf(f).get(i.id) ?? []).some((p) => p.reverted_at !== null);
+        const m = mergedAt(all, i);
+        const reverted = (prsOf(all).get(i.id) ?? []).some((p) => p.reverted_at !== null);
         return m === null ? [] : [{ ts: m, v: reverted || hit.has(i.id) ? 1 : 0, item: i, row: [] }];
       });
     },
@@ -880,9 +887,10 @@ export const METRICS: Metric[] = [
     playbook: [22, 25],
     lacks: lacksPlugin('incidents or findings, so only what was caught is known, not what got out'),
     none: 'No problem was caught or got out in this time.',
-    of: (f) => [
+    // it got out as soon as one of the task's repositories had it
+    of: (f, all) => [
       ...f.runs.filter((r) => isBack(r) && !!stage(f, r)?.judge).map((r) => ({ ts: r.end as number, v: 1, item: r.item, row: [] })),
-      ...f.outside.filter((x) => x.item && x.ts >= (mergedAt(f, x.item) ?? x.item.ended ?? Infinity)).map((x) => ({ ts: x.ts, v: 0, item: x.item, row: [] })),
+      ...f.outside.filter((x) => x.item && x.ts >= Math.min(...merges(all, x.item), x.item.ended ?? Infinity)).map((x) => ({ ts: x.ts, v: 0, item: x.item, row: [] })),
     ],
   },
   {
@@ -976,8 +984,8 @@ export const METRICS: Metric[] = [
     playbook: [33],
     none: 'No task works on a repository yet.',
     of: (f) => {
-      const on = new Set([...f.versions.values()].at(-1)?.schedules.values() ?? []);
-      const repos = new Set([...f.items.map((i) => i.repo), ...on].filter(Boolean));
+      const on = new Set([...([...f.versions.values()].at(-1)?.schedules.values() ?? [])].flat());
+      const repos = new Set([...f.items.flatMap((i) => i.repos), ...on].filter(Boolean));
       return [...repos].map((r) => ({ ts: f.now, v: on.has(r) ? 1 : 0, item: null, row: [] }));
     },
   },
