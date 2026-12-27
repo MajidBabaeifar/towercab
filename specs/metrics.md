@@ -1,6 +1,7 @@
 # Metrics
 
-Status: Live: MET-35..MET-52, MET-60..MET-66, MET-68, MET-71..MET-84. MET-85 is built and waits for its test with a real Grafana.
+Status: Live: MET-35..MET-52, MET-60..MET-66, MET-68, MET-71..MET-84. MET-85 is built and tested in a self-hosted Grafana;
+its test in Grafana Cloud through Alloy has not been done.
 Prefix: MET
 
 ## Purpose
@@ -569,8 +570,10 @@ for a self-hosted Grafana and for Grafana Cloud.
   agent, the tasks behind a point and the marks for a changed flow.
 - A panel with a figure that cannot be added up ends its title with "last 30 days", because Grafana's
   time picker cannot recalculate it. Those panels follow the Flow filter only and say so.
+- Every bar shows its name, also when it is the only one in its panel.
 - Verified by: `offered: the dashboard asks only for figures that exist, and says which are of 30 days`,
-  `manual: import it in a self-hosted Grafana with Prometheus, and in Grafana Cloud through Alloy`
+  `manual: import it in a self-hosted Grafana with Prometheus` (done on 2026-12-28 with Grafana 13.2.2),
+  `manual: import it in Grafana Cloud through Alloy` (not done yet)
 
 ## Out of scope
 

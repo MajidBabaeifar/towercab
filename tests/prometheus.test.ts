@@ -324,7 +324,7 @@ test('offered: what Towercab itself uses, with all agents together', () => {
 });
 
 test('offered: the dashboard asks only for figures that exist, and says which are of 30 days', () => {
-  type Panel = { type: string; title: string; description?: string; targets?: { expr: string }[] };
+  type Panel = { type: string; title: string; targets?: { expr: string }[]; fieldConfig?: { defaults: { displayName?: string } } };
   const d = JSON.parse(readFileSync('docs/grafana/towercab.json', 'utf8')) as { panels: Panel[] };
   assert.deepEqual(d.panels.filter((p) => p.type === 'row').map((p) => p.title), ['Where is it stuck?', 'Where does the time go?', 'Is work piling up?', 'Why does work come back?', 'Am I the bottleneck?', 'What happened after merge?', 'Towercab itself']);
   const names = new Set(['towercab_self_cpu_cores', 'towercab_self_memory_bytes', 'towercab_series_left_out']);
@@ -337,6 +337,8 @@ test('offered: the dashboard asks only for figures that exist, and says which ar
       if (m.unit === 'tokens') names.add(`${n}_total`);
     }
   }
+  // Grafana leaves the name out of a bar gauge with a single bar, unless it is told
+  for (const p of d.panels) if (p.type === 'bargauge') assert.equal(p.fieldConfig?.defaults.displayName, '${__series.name}', p.title);
   for (const p of d.panels)
     for (const t of p.targets ?? []) {
       for (const [n] of t.expr.matchAll(/towercab_\w+/g)) assert.ok(names.has(n), `${p.title}: ${n}`);

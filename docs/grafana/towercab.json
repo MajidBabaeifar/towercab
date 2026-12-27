@@ -173,6 +173,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -186,7 +190,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -228,6 +233,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -240,7 +249,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -426,6 +436,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -438,7 +452,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -564,6 +579,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -576,7 +595,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -871,6 +891,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -885,7 +909,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -940,6 +965,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -954,7 +983,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -996,6 +1026,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1009,7 +1043,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -1051,6 +1086,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1065,7 +1104,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -1166,6 +1206,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1180,7 +1224,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -1221,6 +1266,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1235,7 +1284,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -1276,6 +1326,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1289,7 +1343,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -1343,6 +1398,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1356,7 +1415,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -1398,6 +1458,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1410,7 +1474,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -1476,6 +1541,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1488,7 +1557,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -1530,6 +1600,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1542,7 +1616,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -1597,6 +1672,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1609,7 +1688,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -1651,6 +1731,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1665,7 +1749,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -1706,6 +1791,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1720,7 +1809,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -1822,6 +1912,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -1834,7 +1928,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -2008,6 +2103,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -2022,7 +2121,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -2063,6 +2163,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -2077,7 +2181,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -2201,6 +2306,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -2214,7 +2323,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -2256,6 +2366,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -2270,7 +2384,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -2348,6 +2463,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -2360,7 +2479,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
@@ -2414,6 +2534,10 @@
           "fields": "",
           "values": false
         },
+        "text": {
+          "titleSize": 13,
+          "valueSize": 18
+        },
         "orientation": "horizontal",
         "displayMode": "basic",
         "showUnfilled": true,
@@ -2426,7 +2550,8 @@
           "color": {
             "mode": "fixed",
             "fixedColor": "blue"
-          }
+          },
+          "displayName": "${__series.name}"
         },
         "overrides": []
       }
