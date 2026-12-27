@@ -282,8 +282,11 @@ and `tcb stats` both read that definition, so they always say the same.
   each figure its value, what it was before, its series and the tasks behind each point. `GET
   /api/stats` answers with that report. Adding a metric is one entry; it shows in its panel and in
   the command without other code.
+- The charts start with the range, or at the first task when that is later. When GitHub or a plugin knows
+  of something older in the range, they start there, and a rate per week counts the weeks since then.
 - Verified by: `metrics: every metric has one definition with a stable name, a unit and its labels`,
   `metrics: every figure is a series over time with the tasks behind each point`,
+  `metrics: what is older than the first task stands at its own time in the charts`,
   `cli: stats shows the panels of the Observability tab from the server`
 
 ### MET-61 · One time range and one set of filters
@@ -444,9 +447,12 @@ A flow can say that a number a step reports (MET-43) is one of the playbook's.
 
 ### MET-77 · How old the figures from elsewhere are
 
-Panel F says when GitHub and each plugin last answered, and when a try failed since, why.
+Every panel that shows a figure read from GitHub says when GitHub last answered, and when a try failed
+since, why. Panel F also says it for each plugin.
 
-- While older commits of a main branch are still to be read (ENG-41), it says that a revert can be missing.
+- Panels B and D say it only while they show such a figure; F always does. A figure of another panel
+  never comes from a plugin.
+- While older commits of a main branch are still to be read (ENG-41), F says that a revert can be missing.
 - Verified by: `metrics: the panel says how old the figures from GitHub and the plugins are`,
   `engine: when GitHub does not answer, the figures stay and the panel says how old they are`
 

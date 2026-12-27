@@ -249,7 +249,7 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
     slice = { from, to: now, weeks: (now - from) / WEEK, has: inside(now - since, now) };
     const was0 = Math.max(now - 2 * since, first);
     if (was0 < now - since) before = { from: was0, to: now - since, weeks: (now - since - was0) / WEEK, equal: first <= now - 2 * since, has: (_, ts) => ts >= now - 2 * since && ts < now - since };
-    if (from > now - since + (since / 10) && all.items.length) notes.push(`There are records since ${date(first)}.`);
+    if (from > now - since + (since / 10) && all.items.length) notes.push(`Towercab has records since ${date(first)}.`);
   }
   if (slice.to - slice.from < HOUR) slice.from = slice.to - HOUR;
 
@@ -309,12 +309,17 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
     return [...out];
   };
 
-  const bars = buckets(slice.from, slice.to, 14);
-  const fine = buckets(slice.from, slice.to, 45);
-
   const yesOf = (m: Metric, xs: Sample[]): { yes?: number[] } => (m.kind === 'share' ? { yes: ids(xs.filter((x) => x.v)) } : {});
 
-  const samplesOf = (m: Metric, agent = filters.agent): Sample[] => (m.of?.(f, all) ?? []).filter((s) => !m.agent || agent === undefined || !!s.agents?.includes(agent));
+  const read = new Map(METRICS.map((m) => [m, m.of?.(f, all) ?? []]));
+  const samplesOf = (m: Metric, agent = filters.agent): Sample[] => (read.get(m) ?? []).filter((s) => !m.agent || agent === undefined || !!s.agents?.includes(agent));
+
+  // MET-60: GitHub and plugins may know of things from before the first task; the charts start there
+  const start = [...read.values()].flat().reduce((t, s) => (s.ts < t && slice.has(s.item, s.ts) ? s.ts : t), slice.from);
+  const bars = buckets(start, slice.to, 14);
+  const fine = buckets(start, slice.to, 45);
+  // for the same reason a rate is over the time its own samples cover, when that is longer
+  const weeksOf = (s: Slice, xs: Sample[]) => xs.reduce((n, x) => Math.max(n, (s.to - x.ts) / WEEK), s.weeks);
 
   const series = (m: Metric, xs: Sample[]): Point[] => {
     const sorted = [...xs].sort((a, b) => a.ts - b.ts);
@@ -378,13 +383,15 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
     // what was not recorded yet cannot be compared with
     const prior = m.recorded && before && all.waits_since !== null && before.from < all.waits_since ? null : before;
     const earlier = prior ? every.filter((s) => prior.has(s.item, s.ts)) : [];
-    const value = valueOf(m, mine, slice.weeks) as Value;
+    const weeks = weeksOf(slice, mine);
+    const priorWeeks = prior ? weeksOf(prior, earlier) : 0;
+    const value = valueOf(m, mine, weeks) as Value;
     const past = rowsOf(m, earlier);
     return {
       ...base,
       value,
       said: say(value, m.unit),
-      before: was(value, prior ? valueOf(m, earlier, prior.weeks) : null, m, !!prior?.equal),
+      before: was(value, prior ? valueOf(m, earlier, priorWeeks) : null, m, !!prior?.equal),
       items: ids(mine),
       ...yesOf(m, mine),
       missing: null,
@@ -393,9 +400,9 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
       points: m.name === 'repositories_scheduled' ? [] : series(m, mine),
       rows: m.by.length
         ? rowsOf(m, mine).map((g) => {
-            const v = valueOf(m, g.xs, slice.weeks) as Value;
+            const v = valueOf(m, g.xs, weeks) as Value;
             const p = past.find((x) => x.keys.join('\u0001') === g.keys.join('\u0001'));
-            return { keys: g.keys, title: split(g.keys), value: v, text: say(v, m.unit), before: was(v, p && prior ? valueOf(m, p.xs, prior.weeks) : null, m, !!prior?.equal), items: ids(g.xs), ...yesOf(m, g.xs), points: series(m, g.xs) };
+            return { keys: g.keys, title: split(g.keys), value: v, text: say(v, m.unit), before: was(v, p && prior ? valueOf(m, p.xs, priorWeeks) : null, m, !!prior?.equal), items: ids(g.xs), ...yesOf(m, g.xs), points: series(m, g.xs) };
           })
         : [],
     };
@@ -441,7 +448,9 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
       const rough = f.items.some((i) => i.rough && ((i.ended ?? now) >= slice.from));
       if (rough) notes.push(`Queue time ${all.waits_since === null ? '' : `before ${date(all.waits_since)} `}is a rough figure: Towercab did not record it then, so it is worked out from when the agent started.`);
     }
+    // MET-77: wherever figures from GitHub are shown; what the plugins bring in is all in F
     if (p.id === 'merge') notes.push(...freshness(o, now));
+    else if (figures.some((x) => x.m.panel === p.id && x.m.from === 'github' && !x.fig.missing)) notes.push(...freshness({ github: o.github?.map((g) => ({ ...g, unread: false })) }, now));
     return { ...p, says: [], notes, figures: figs };
   });
   const panel = (id: PanelId) => panels.find((p) => p.id === id) as Panel;
@@ -465,7 +474,7 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
     now,
     since,
     period,
-    axis: { from: slice.from, to: slice.to, ticks: axisTicks(slice.from, slice.to) },
+    axis: { from: start, to: slice.to, ticks: axisTicks(start, slice.to) },
     filters,
     options: {
       flows: [...new Set([...flowOrder.filter((x) => known.has(x)), ...known])].map((id) => ({ id, title: flowTitle(id) })),
@@ -477,7 +486,7 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
     count: active.size,
     ever: all.items.length,
     notes,
-    marks: marks(f, slice),
+    marks: marks(f, start, slice.to),
     stuck,
     panels,
     reasons: reasonRows,
@@ -497,11 +506,11 @@ function most(xs: { from: number; to: number | null }[], from: number): number {
 }
 
 /** MET-62: changes in the time shown; those close together share a mark. */
-function marks(f: Facts, slice: Slice): Report['marks'] {
+function marks(f: Facts, from: number, to: number): Report['marks'] {
   const out: Report['marks'] = [];
-  const close = (slice.to - slice.from) / 60;
+  const close = (to - from) / 60;
   for (const c of f.changes) {
-    if (c.ts < slice.from || c.ts > slice.to) continue;
+    if (c.ts < from || c.ts > to) continue;
     const last = out.at(-1);
     const text = `${date(c.ts)} ${clock(c.ts)} · ${c.text}`;
     if (last && c.ts - last.ts < close) last.text += `\n${text}`;
@@ -518,7 +527,7 @@ function githubLacks(f: Facts, github: ({ name: string } & Freshness)[]): string
 }
 
 /** MET-77: how old the figures from elsewhere are. */
-function freshness(o: ReportOptions, now: number): string[] {
+function freshness(o: Pick<ReportOptions, 'github' | 'plugins'>, now: number): string[] {
   return [...(o.github ?? []).map((x) => ({ ...x, who: `GitHub (${x.name})`, unread: x.unread })), ...(o.plugins ?? []).map((x) => ({ ...x, who: quote(x.name), unread: false }))].flatMap((x) => {
     const why = x.error?.replace(/\.$/, '');
     if (x.at === null) return why ? [`${x.who} has not answered yet: ${why}.`] : [];

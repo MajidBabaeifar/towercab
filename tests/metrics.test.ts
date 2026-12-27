@@ -704,13 +704,47 @@ test('metrics: a number of a step stands for the playbook metric the flow names'
 test('metrics: the panel says how old the figures from GitHub and the plugins are', () => {
   const b = new TestStore();
   const v = b.version(flowJson(3, { harvest: ['sow', 'pick'] }));
-  merged(b, v, 2, 1);
-  const r = see(b, { github: [{ name: 'me/farm', at: NOW - 3 * 3_600_000, error: 'no network' }], plugins: [{ name: 'alerts', at: NOW - 120_000, error: null }, { name: 'scans', at: null, error: 'no token' }] });
+  const from = merged(b, v, 2, 1);
+  const o = { github: [{ name: 'me/farm', at: NOW - 3 * 3_600_000, error: 'no network' }], plugins: [{ name: 'alerts', at: NOW - 120_000, error: null }, { name: 'scans', at: null, error: 'no token' }] };
+  const r = see(b, o);
   assert.deepEqual(panel(r, 'merge').notes, [
     'GitHub (me/farm) last answered 3 h ago, so its figures are that old. The last try failed: no network.',
     '"alerts" last answered 2 min ago.',
     '"scans" has not answered yet: no token.',
   ]);
+  // B shows the time to the merge; D has nothing from GitHub until a task was made from another's result
+  const old = ['GitHub (me/farm) last answered 3 h ago, so its figures are that old. The last try failed: no network.'];
+  assert.deepEqual(panel(r, 'time').notes, old);
+  assert.equal(fig(r, 'result_changed_later').missing !== null, true);
+  assert.deepEqual(panel(r, 'back').notes, []);
+  const to = crop(b, v, NOW - DAY, false);
+  b.store.putLink({ from_item: from.id, to_item: to.id, path: 'specs/a.md', changed_at: null });
+  const linked = see(b, o);
+  assert.equal(fig(linked, 'result_changed_later').missing, null);
+  assert.deepEqual(panel(linked, 'back').notes, old);
+  for (const id of ['stuck', 'piling', 'you'] as const) assert.deepEqual(panel(linked, id).notes, []);
+});
+
+test('metrics: what is older than the first task stands at its own time in the charts', () => {
+  const made = (age: number) => {
+    const b = new TestStore();
+    merged(b, b.version(flowJson(3, { harvest: ['sow', 'pick'] })), age, 1);
+    for (let i = 0; i < 30; i++) b.store.putDeployment({ repo: 'me/farm', id: `d${i}`, environment: 'production', sha: `s${i}`, created_at: NOW - i * DAY - 3_600_000, state: 'SUCCESS' });
+    b.store.putOutsideFact(fact('INC-1', { ts: NOW - 20 * DAY }));
+    return see(b);
+  };
+  const r = made(1);
+  const f = fig(r, 'deployments_per_week');
+  assert.equal(r.axis.from, NOW - 29 * DAY - 3_600_000);
+  assert.equal(f.points[0].from, r.axis.from);
+  assert.equal(f.points.reduce((n, p) => n + (p.v ?? 0), 0), 30);
+  assert.ok(f.points.every((p) => (p.v ?? 0) <= 3), f.points.map((p) => p.v).join());
+  // the other charts share the axis, and nothing stands before the first task
+  const done = fig(r, 'finished_per_week').points;
+  assert.deepEqual([done[0].from, done[0].v, done.at(-1)?.v], [r.axis.from, 0, 1]);
+  // the rate is over the weeks the deployments cover, however old the first task is
+  assert.equal(f.said, '7.2');
+  assert.equal(fig(made(8), 'deployments_per_week').said, '7.2');
 });
 
 test('metrics: a figure recorded only since a day says which', () => {
