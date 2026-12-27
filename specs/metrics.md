@@ -103,7 +103,7 @@ level filter gives it per level.
 
 - A finished task had help when any of these happened to it: an approval answered with anything but
   approve, an answered question, person step or hold, a wait the person settled, a stop at "Your
-  call", a block, an operator action by the person (not a note, a name or an upgrade), or the person
+  call", a block, an operator action by the person (not a note, a name, an upgrade or a change of what it runs after), or the person
   typing to one of its agents or its coordinator. Moving the mouse or scrolling over a terminal is
   not typing (AGT-14): a line that held only terminal reports is no help.
 - From the playbook's share resolved without a human.
@@ -316,6 +316,8 @@ so a bend in a line can be read beside it.
 The time from start to finish is split into agents working, waiting for the person, waiting for
 checks or other systems, and waiting in a queue, over time and per step.
 
+- A task that runs after others (ENG-32) starts when they are finished. Before that it is in no step and
+  its time counts nowhere, also not in the other times from the start of a task.
 - Every moment counts once. When several are true, waiting for the person comes first, then the
   queue, then another system; the rest is work.
 - Another system: the runs of a step that only waits (`github: wait_for_checks`, a version 2 `wait`
@@ -325,6 +327,7 @@ checks or other systems, and waiting in a queue, over time and per step.
   rough figure and until when.
 - `task_time_split` is the average finished task, `step_time_split` the average run of each step.
 - Verified by: `metrics: every moment of a task counts once: you, a queue, another system, or work`,
+  `metrics: the time a task waited for other tasks is no time in the flow`,
   `metrics: queue time from before waits were recorded is rough and says so`
 
 ### MET-64 · The bottleneck, with one sentence why

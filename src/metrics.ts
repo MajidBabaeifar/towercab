@@ -212,7 +212,7 @@ export const METRICS: Metric[] = [
     panel: 'time',
     from: 'records',
     none: 'No task finished in this time.',
-    of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: (i.ended as number) - i.created, item: i, row: [] })),
+    of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: (i.ended as number) - i.began, item: i, row: [] })),
   },
   {
     name: 'task_time_split',
@@ -252,7 +252,7 @@ export const METRICS: Metric[] = [
     none: 'No pull request of a task was merged in this time.',
     of: (f) => f.items.flatMap((i) => {
       const m = mergedAt(f, i);
-      return m === null ? [] : [{ ts: m, v: m - i.created, item: i, row: [] }];
+      return m === null ? [] : [{ ts: m, v: m - i.began, item: i, row: [] }];
     }),
   },
   {
@@ -344,7 +344,7 @@ export const METRICS: Metric[] = [
     from: 'records',
     playbook: [34],
     none: 'No task opened a pull request in this time.',
-    of: (f) => f.opened.map((o) => ({ ts: o.at, v: Math.max(0, o.at - o.item.created), item: o.item, row: [] })),
+    of: (f) => f.opened.map((o) => ({ ts: o.at, v: Math.max(0, o.at - o.item.began), item: o.item, row: [] })),
   },
 
   // C. Is work piling up?

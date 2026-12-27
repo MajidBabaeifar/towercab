@@ -40,6 +40,8 @@ export interface ItemFact {
   version: number;
   status: string;
   created: number;
+  /** when it started: when it was made, or when what it ran after was finished (ENG-32) */
+  began: number;
   /** when it finished, was dropped or cancelled */
   ended: number | null;
   /** MET-40: someone did more than the approvals its level asks for */
@@ -363,6 +365,7 @@ export function loadFacts(store: Store, now: number): Facts {
       version: num(r.version_id),
       status: String(r.status),
       created: num(r.created_at),
+      began: num(r.created_at),
       ended: null,
       helped: false,
       written: null,
@@ -388,13 +391,16 @@ export function loadFacts(store: Store, now: number): Facts {
   const events = (
     db
       .prepare(
-        "SELECT item_id, ts, type, data FROM events WHERE type IN ('sent_back','blocked','asks_you','op','ask_answered','refused') OR (type = 'relayed' AND data LIKE '%\"from\":\"you\"%') ORDER BY id",
+        "SELECT item_id, ts, type, data FROM events WHERE type IN ('sent_back','blocked','asks_you','op','ask_answered','refused','waits') OR (type = 'relayed' AND data LIKE '%\"from\":\"you\"%') ORDER BY id",
       )
       .all() as Row[]
   ).map((e) => ({ item: num(e.item_id), ts: num(e.ts), type: String(e.type), data: json<Record<string, unknown>>(e.data, {}) }));
   const eventsOf = byKey(events, (e) => e.item);
+  // ENG-34: when a task starts is no help with its work
+  const ORDERING = ['run_after', 'start_now'];
+  const reorders = (e: { type: string; data: Record<string, unknown> }) => e.type === 'op' && String(e.data.by ?? '').startsWith('owner') && ORDERING.includes(String(e.data.action));
   const ownerOp = (e: { type: string; data: Record<string, unknown> }) =>
-    e.type === 'op' && String(e.data.by ?? '').startsWith('owner') && !['note', 'name', 'upgrade'].includes(String(e.data.action));
+    e.type === 'op' && String(e.data.by ?? '').startsWith('owner') && !['note', 'name', 'upgrade', ...ORDERING].includes(String(e.data.action));
 
   const decisions = (db.prepare("SELECT item_id, kind, ref, stage, choices, choice, comment, created_at, closed_at, CASE WHEN kind = 'wait' THEN data END AS data FROM decisions ORDER BY id").all() as Row[]).map((d) => ({
     item: num(d.item_id),
@@ -432,7 +438,7 @@ export function loadFacts(store: Store, now: number): Facts {
     // AGT-14: a line that held only what a terminal sent by itself (a mouse move) is no help
     const typed = !['relayed', 'ask_answered'].includes(e.type) || !!cleanTyped(String(e.data.text ?? ''));
     if (typed && (['blocked', 'asks_you', 'ask_answered', 'relayed'].includes(e.type) || ownerOp(e))) it.helped = true;
-    if (typed && (['ask_answered', 'relayed'].includes(e.type) || ownerOp(e))) acts.push({ item: it, at: e.ts });
+    if (typed && (['ask_answered', 'relayed'].includes(e.type) || ownerOp(e) || reorders(e))) acts.push({ item: it, at: e.ts });
   }
   for (const r of db.prepare('SELECT s.item_id AS item, o.text AS text FROM owner_prompts o JOIN sessions s ON s.id = o.session_id WHERE s.item_id IS NOT NULL').all() as Row[]) {
     const it = items.get(num(r.item));
@@ -506,6 +512,8 @@ export function loadFacts(store: Store, now: number): Facts {
     const line = versions.get(it.version)?.routes.get(it.flow)?.stages ?? [];
     if (FINALS.has(it.status)) it.ended = num(all.findLast((r) => FINALS.has(String(r.stage)))?.ts) || null;
     const evs = eventsOf.get(id) ?? [];
+    // waiting for other tasks is time before this one, not work on it
+    if (evs.some((e) => e.type === 'waits')) it.began = num((all.find((r) => !FINALS.has(String(r.stage))) ?? all[0]).ts);
     const you = spans.you.get(id) ?? [];
     const queue = spans.queue.get(id) ?? [];
     const system = spans.system.get(id) ?? [];
@@ -563,7 +571,7 @@ export function loadFacts(store: Store, now: number): Facts {
         parts: split(you, queue, system, start, end ?? now),
       });
     });
-    it.parts = split(you, queue, system, it.created, it.ended ?? now);
+    it.parts = split(you, queue, system, it.began, it.ended ?? now);
     const last = all.findLast((r) => !CAP.test(String(r.reason)));
     if (!FINALS.has(it.status) && last) {
       const stage = String(last.stage);

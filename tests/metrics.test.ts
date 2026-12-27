@@ -476,6 +476,27 @@ test('metrics: every moment of a task counts once: you, a queue, another system,
   assert.match(panel(r, 'time').says[0], /^A finished task took 1 h 30 min on average; 40 min of it went to agents working\.$/);
 });
 
+test('metrics: the time a task waited for other tasks is no time in the flow', () => {
+  const b = new TestStore();
+  const v = b.version(flowJson(3, { harvest: ['sow', 'pick'] }));
+  const it = b.task({ flow: 'harvest', version: v, at: NOW - 2 * DAY, steps: [{ step: 'sow', to: 'pick' }, { step: 'pick', to: 'done' }], end: 'done' });
+  // made three days before it could start, and then started by hand
+  b.store.db.prepare('UPDATE items SET created_at = ? WHERE id = ?').run(NOW - 5 * DAY, it.id);
+  b.store.addEvent(it.id, 'waits', { for: ['WI-9'] }, NOW - 5 * DAY);
+  b.store.addEvent(it.id, 'op', { action: 'start_now', by: 'owner' }, NOW - 2 * DAY);
+  // another one still waits: it is in no step yet
+  const { id: _id, rev: _rev, ...row_ } = it;
+  const w = b.store.insertItem({ ...row_, status: 'active', waits: 1, run_after: [{ item: 9 }], created_at: NOW - 4 * DAY });
+  b.store.addEvent(w.id, 'waits', { for: ['WI-9'] }, NOW - 4 * DAY);
+  const r = see(b);
+  assert.equal(fig(r, 'task_time').said, '2 h');
+  assert.equal(row(r, 'task_time_split', 'Agents working').text, '2 h');
+  assert.equal(fig(r, 'finished_without_help').said, '1 of 1');
+  assert.equal(fig(r, 'your_actions').said, '1');
+  assert.deepEqual([r.count, r.ever], [1, 2]);
+  assert.match(r.stuck[0].sentence, /^No task is in the flow now\./);
+});
+
 test('metrics: queue time from before waits were recorded is rough and says so', () => {
   const b = new TestStore();
   const v = b.version(flowJson(3, { harvest: ['sow'] }));

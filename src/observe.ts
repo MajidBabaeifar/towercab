@@ -460,7 +460,7 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
 
   const active = new Set<number>();
   for (const r of f.runs) if (slice.has(r.item, r.start)) active.add(r.item.id);
-  for (const i of f.items) if (slice.has(i, i.ended ?? i.created)) active.add(i.id);
+  for (const i of f.items) if (i.ended !== null && slice.has(i, i.ended)) active.add(i.id);
   return {
     now,
     since,
