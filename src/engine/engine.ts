@@ -1107,8 +1107,8 @@ export class Engine extends EventEmitter {
     this.event(id, status === 'done' ? 'done' : status, { reason });
     // REPO-4: a cached repository's worktree goes; the branch stays in the cache
     const it = this.mustItem(id);
-    if (it.repos.length) return this.removeCheckouts(it, (r) => isCached(r.repo, this.runDir));
-    if (it.workspace && isCached(it.repo, this.runDir)) {
+    if (it.repos.length) this.removeCheckouts(it, (r) => isCached(r.repo, this.runDir));
+    else if (it.workspace && isCached(it.repo, this.runDir)) {
       try {
         removeWorkspace(it.repo, it.workspace);
         rmSync(it.workspace, { recursive: true, force: true });

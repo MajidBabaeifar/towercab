@@ -39,6 +39,8 @@ export interface Part {
  * has no commits of its own any more (rebased onto a base that holds the merged change). */
 const isMerged = (p: Part) => !!p.state.merged && p.state.merged === p.state.pushed && (p.state.merged === p.head || !p.commits);
 const isOpen = (p: Part) => !!p.state.pushed && !isMerged(p);
+/** A reason that others follow on the same line ends like a sentence. */
+const sentence = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
 const names = (ps: Part[]) => joinAnd(ps.map((p) => p.name));
 const save = (p: Part, s: RepoState) => {
   Object.assign(p.state, s);
@@ -108,7 +110,7 @@ export async function checkAll(parts: Part[], giveUpAfter: string): Promise<GitH
   const no = results.flatMap((r) => (r.status === 'fulfilled' && r.value.outcome === 'fail' ? [r.value.why as string] : []));
   if (no.length) return { outcome: 'fail', why: [...no, mergeState(parts)].filter(Boolean).join('\n\n'), outputs: {} };
   const broken = results.flatMap((r) => (r.status === 'rejected' ? [(r.reason as Error).message] : []));
-  if (broken.length) throw new Error(broken.join(' '));
+  if (broken.length) throw new Error(broken.map(sentence).join(' '));
   return { outcome: 'pass', outputs: { report: { summary: open.length ? `The checks of ${names(open)} passed` : 'Every change is merged already' } } };
 }
 
@@ -116,7 +118,7 @@ export async function checkAll(parts: Part[], giveUpAfter: string): Promise<GitH
  * first that does not merge stops the rest, and the answer says which are merged and which are not. */
 export async function mergeAll(parts: Part[], method: 'squash' | 'merge' | 'rebase', refuse: (p: Part) => string | null, onMerged: (p: Part) => void): Promise<GitHubResult> {
   const open = parts.filter(isOpen);
-  const said = (why: string) => `${why} ${mergeState(parts) || 'Nothing is merged.'}`;
+  const said = (why: string) => `${sentence(why)} ${mergeState(parts) || 'Nothing is merged.'}`;
   try {
     for (const p of open) {
       const why = refuse(p);

@@ -351,6 +351,24 @@ test('v3: a conflict halfway through the merge goes back, and the merged reposit
   }
 });
 
+test('v3: an item that runs after one with several repositories starts once all of it is merged', async () => {
+  const h = several();
+  const b = await h.boot();
+  try {
+    const first = create(b, ['shop', 'web'], 'ask');
+    const next = b.e.create({ title: 'Use the totals', source: 'build now', repo: ['web', 'api'], after: [`WI-${first.id}`], fields: { mock: { build: { outputs: { report: REPORT } } } } });
+    const d = await asked(b, first.id, 'merge');
+    const waiting = b.e.mustItem(next.id);
+    assert.deepEqual([waiting.waits, waiting.workspace, waiting.repos.map((r) => r.named)], [1, null, ['web', 'api']]);
+    b.e.decide(d.id, 'approve');
+    const at = await until(() => (b.e.mustItem(next.id).workspace ? b.e.mustItem(next.id) : null), 40_000, 'the next one starts');
+    assert.equal(b.e.mustItem(first.id).status, 'done');
+    assert.deepEqual(at.repos.map((r) => r.name), ['web', 'api']);
+  } finally {
+    await b.close();
+  }
+});
+
 test('v3: a merged repository rebased onto its base still counts as merged', async () => {
   const h = several({ state: { mergeFor: { 'me/web': ['conflict', 'refuse', 'refuse', 'refuse', 'refuse'] } } });
   const b = await h.boot();
