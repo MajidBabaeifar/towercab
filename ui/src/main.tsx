@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { age, api, conn, connect, go, listeners, parseHash, repoNames, type Detail, type Msg, type Row, type State } from './api.ts';
 import { SeveralRepos } from './needs.tsx';
 import { Home, Schedules } from './home.tsx';
-import { StatsPage } from './stats.tsx';
+import { Observability } from './observability.tsx';
 import { ITEM_TABS, ItemView } from './item.tsx';
 import { Act, AfterPicker, Dot, Kbd, Modal, Reason, sectionDot, Stepper, Toasts, toast } from './parts.tsx';
 import './style.css';
@@ -374,7 +374,7 @@ function App() {
     const out: Cmd[] = [
       { id: 'home', group: 'Go to', title: 'Today', hint: 'what needs you, what is moving', run: () => go('/') },
       { id: 'next', group: 'Go to', title: 'Next item that needs you', hint: 'Ctrl Shift Y', run: nextNeed },
-      { id: 'stats', group: 'Go to', title: "How it's going", hint: 'how each step of your flow is doing', run: () => go('/stats') },
+      { id: 'observability', group: 'Go to', title: 'Observability', hint: 'where your flow is stuck and why', run: () => go('/observability') },
       { id: 'new', group: 'Do', title: 'New item', hint: 'N', run: () => setDialog('new') },
       { id: 'theme', group: 'Do', title: `Switch to the ${theme === 'light' ? 'dark' : 'light'} theme`, run: () => setTheme(theme === 'light' ? 'dark' : 'light') },
       { id: 'notify', group: 'Do', title: 'Turn on desktop notifications', hint: typeof Notification !== 'undefined' ? Notification.permission : 'not available', run: () => void Notification?.requestPermission() },
@@ -429,8 +429,8 @@ function App() {
           {(state?.your_move ?? 0) > 0 && <span class="count you" title="Need you">{state?.your_move}</span>}
           {(state?.running.length ?? 0) > 0 && <span class="count" title="In progress">{state?.running.length}</span>}
         </a>
-        <a class={`nav ${route.page === 'stats' ? 'sel' : ''}`} href="#/stats">
-          <span>How it's going</span>
+        <a class={`nav ${route.page === 'observability' ? 'sel' : ''}`} href="#/observability">
+          <span>Observability</span>
         </a>
         {state?.invalid && (
           <div class="banner bad" role="alert">
@@ -501,8 +501,8 @@ function App() {
           ) : (
             <div class="page">{missing ? <div class="empty"><div class="empty-t">Can't open {route.item}</div><div class="empty-s">{missing}</div><a class="btn" href="#/">Back to Today</a></div> : <div class="muted">Loading…</div>}</div>
           )
-        ) : route.page === 'stats' ? (
-          <StatsPage now={now} />
+        ) : route.page === 'observability' ? (
+          <Observability view={route.view ?? {}} />
         ) : state ? (
           <Home state={state} now={now} reload={() => void load()} seenAt={since.current.ts} />
         ) : (

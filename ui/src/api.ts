@@ -1,5 +1,7 @@
 // What the page reads from the server, and the one socket it listens on.
 
+import { readHash } from './address.ts';
+
 export type Progress = { phase: string; state: 'done' | 'current' | 'todo'; gate: boolean };
 export type Glyph = 'working' | 'needs_you' | 'idle' | 'done' | 'asleep' | 'crashed';
 /** UI-31: something an item runs after; `label` starts with `id` */
@@ -218,20 +220,7 @@ export function wsSend(m: unknown) {
   else queue.push(s);
 }
 
-/** #/<item>, #/<item>/<tab>, #/<item>/agents/<session> (UI-7). */
-export function parseHash(): { item?: string; tab?: string; session?: string; page?: 'stats' } {
-  const [, a, b, c] = location.hash.split('/');
-  if (!a) return {};
-  // UI-30: item keys are WI-<n>, so a page's name never clashes with one
-  if (a === 'stats') return { page: 'stats' };
-  const item = decodeURIComponent(a);
-  const TABS = ['overview', 'changes', 'agents', 'history'];
-  if (!b) return { item };
-  if (b === 'outputs') return { item, tab: 'overview' };
-  if (TABS.includes(b)) return { item, tab: b, session: c ? decodeURIComponent(c) : undefined };
-  // an older link straight to a session
-  return { item, tab: 'agents', session: decodeURIComponent(b) };
-}
+export const parseHash = () => readHash(location.hash);
 export const go = (h: string) => {
   location.hash = h;
 };
@@ -276,45 +265,3 @@ export function plain(text: string): string {
 /** The repositories of a row, by short name. */
 export const repoNames = (r: { repo: string | null; repos?: string[] }): string[] => (r.repos ?? [r.repo]).flatMap((x) => repoName(x) ?? []);
 export const repoName = (r: string | null) => (r ? (r.split(/[/:]/).at(-1) ?? r) : null);
-
-// MET-44, UI-30: how each flow is doing (GET /api/stats); the server writes every text
-export type StatCell = { text: string; before: string | null; bar: number | null };
-export type StatNote = { ts: number; item: string; to: string | null; text: string };
-export type StatTable = {
-  per: 'step' | 'approval' | 'flow' | 'level' | 'agent' | 'number';
-  title: string;
-  text: string;
-  columns: { id: string; title: string; text: string }[];
-  rows: { key: string; title: string; cells: Record<string, StatCell> }[];
-  notes: { key: string; title: string; items: StatNote[] }[];
-};
-export type FlowStats = {
-  flow: string;
-  title: string;
-  now: { label: string; tasks: number };
-  before: { label: string; tasks: number } | null;
-  note: string | null;
-  headline: string[];
-  tables: StatTable[];
-};
-export type Stats = { compare: 'period' | 'change'; since: number; flows: FlowStats[]; all: { flow: string; title: string }[]; self: SelfStats };
-// MET-51, UI-36: what Towercab itself uses, in the same answer
-export type SelfFigures = { text: { now: string; usual: string; highest: string } };
-export type SelfChart = {
-  id: string;
-  title: string;
-  whose: 'own' | 'agents';
-  text: string;
-  max: number;
-  marks: { v: number; text: string }[];
-  points: { ts: number; v: number | null; text: string }[];
-};
-export type SelfStats = {
-  headline: string[];
-  period: string;
-  read: string | null;
-  rows: { key: string; title: string; text: string; item: string | null; cpu: SelfFigures; memory: SelfFigures }[];
-  axis: { from: number; to: number; ticks: { ts: number; text: string }[] };
-  charts: SelfChart[];
-  notes: string[];
-};

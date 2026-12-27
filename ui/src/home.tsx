@@ -101,7 +101,7 @@ export function Home({ state, now, reload, seenAt }: { state: State; now: number
         <h1>Today</h1>
         <p class="lede">{bits.join(' · ')}.</p>
         <p class="today-links">
-          <a href="#/stats">How it's going</a> <span class="muted">· how each step of your flow is doing over time</span>
+          <a href="#/observability">Observability</a> <span class="muted">· where your flow is stuck and why</span>
         </p>
       </header>
 

@@ -24,7 +24,7 @@ The page is a rail of items on the left and, on the right, either the home page 
 The rail lists every item under who has to act, and each row says where the item is and why.
 
 - Top to bottom: the name, a search button (UI-22), a link to the home page with the counts of
-  items that need you and items in progress, a link to How it's going (UI-37), a filter field, the sections, and New item.
+  items that need you and items in progress, a link to Observability (UI-40), a filter field, the sections, and New item.
 - Four sections with counts: Needs you, Working, Waiting, Done (collapsed). Needs you and the
   working sections are sorted oldest first (time in the section), Done newest first. Done leaves
   out items cancelled or dropped more than a day ago until you click `Show n older` (CLI-13).
@@ -313,7 +313,7 @@ You can write to any running agent of an item, and what you tell it is part of t
 The home page is what you read when you come back: what needs you, what is moving, what finished.
 
 - A one-line summary (`3 things need you · 2 items in progress · 4 finished since you last
-  looked`), and under it a link to How it's going (UI-30). Then Needs you: the card of every such item (UI-11), answerable in place. Then In
+  looked`), and under it a link to Observability (UI-40). Then Needs you: the card of every such item (UI-11), answerable in place. Then In
   progress: each item with its stage, reason, the last thing an agent did and its stage strip.
   Then Recently finished: up to eight, each with its last report and first link.
 - At the bottom: agents running out of the most allowed, steps waiting for a slot, when each
@@ -361,7 +361,7 @@ Opening an item shows what happened since you last opened it.
 
 Ctrl+K opens one field that jumps to any item or runs a command.
 
-- It lists Today, How it's going (UI-30), the next item that needs you, New item, the theme switch, notifications, the
+- It lists Today, Observability (UI-40), the next item that needs you, New item, the theme switch, notifications, the
   shortcuts, the open item's actions, and every item with its key and stage. Typing narrows it;
   arrows and Enter choose; Escape closes.
 - Verified by: `manual: Ctrl+K, type part of a title, Enter`
@@ -435,24 +435,7 @@ task a schedule started says so.
 
 ### UI-30 · How it's going
 
-One calm page, reached from the rail (UI-37), shows how each flow is doing over time (specs/metrics.md):
-first what stands out, in a sentence or two, then the tables.
-
-- `#/stats`, linked in the rail, under Today's summary and in Ctrl+K. It reads `GET /api/stats?since=<30d>&compare=period|change`
-  (MET-44) and shows one flow at a time, chosen in a list when there are several. The owner picks
-  the comparison (against the period before, or before and after the flow last changed) and the
-  period (7, 30 or 90 days); the browser remembers the choice.
-- The lede is the flow's sentences (MET-46). Then a line with how many tasks each side covers and
-  that figures from fewer than five tasks are counts. Then one table per kind of row (steps,
-  approvals, the flow's tasks, levels, agents, the steps' own numbers), each column explained on
-  hover by its measure's text, each figure with what it was before when that is shown, and a share
-  with a thin bar under it once five tasks are behind it. Under the steps, why each step sent work
-  back, newest first, each linked to its task.
-- No scores, no grades for people, no charts beyond the bar; the one exception is the section
-  Towercab itself (UI-36), at the end of the page. Every text comes from the server, so
-  the page and `tcb stats` (CLI-15) say the same. With no tasks it says each step is measured from
-  its first run and nothing needs setting up.
-- Verified by: `cli: stats shows each flow from the server`, `manual: open How it's going from Today, switch the comparison`
+Removed: replaced by the Observability tab (UI-40..UI-49).
 
 ### UI-31 · The order shows
 
@@ -479,35 +462,132 @@ You can say what an item runs after when you make it, and change it while it wai
 
 ### UI-36 · Towercab itself
 
-The last section of How it's going shows how much CPU and memory Towercab itself uses, now and over
-time, apart from what the agents use.
-
-- First the sentences (MET-52), then a table with a row for the server, the helpers beside agents,
-  all agents together and each running agent (linked to its item), and for CPU and for memory now,
-  usual and highest (MET-51).
-- Then four small line charts, one line each: CPU and memory of Towercab's own part (server and
-  helpers), and CPU and memory of all agents together. The axis below has hours up to two days and
-  days beyond, and covers the chosen period, or the time since the first reading when that is
-  shorter. A line shows averages of about 200 equal stretches of time at most, each of at least
-  five minutes, with each point's figure on hover or touch; the text for a screen reader gives
-  lowest, highest and latest. Time without readings is a gap in the line. No agents running is a
-  true zero.
-- The charts have their own scale each, use the page's colors in light and dark, and stack in one
-  column in a narrow window; their labels keep their size.
-- It shows with no tasks and with no readings yet, and then says when the first ones come. The
-  period can be chosen beside it when the controls on top do not show one (no tasks yet, or
-  comparing by change).
-- The page shows what was read when it was opened and says when that was; it asks for no reading.
-- Verified by: `footprint: the charts have hours or days on the axis and one point per stretch`,
-  `footprint: the section comes with no tasks and no readings, from the server and in tcb stats`,
-  `manual: open How it's going in light, dark and at 400 px wide`
+Removed: replaced by UI-49.
 
 ### UI-37 · How it's going, from anywhere
 
-The rail has a link to How it's going right under Today, so the page is one click away from any item.
+Removed: replaced by UI-40.
 
-- It is marked while the page is open, and in a narrow window it closes the drawer like any link.
-- Verified by: `manual: open an item, click How it's going in the rail`
+### UI-40 · Observability
+
+The Observability tab, one click away in the left column, shows where the flow is stuck and why, in
+seven panels from "where" to "why".
+
+- `#/observability`, linked in the rail right under Today, under Today's summary and in Ctrl+K; the
+  rail marks it while it is open. It reads `GET /api/stats` (MET-60) when it opens and when a filter
+  changes, and starts no measuring. It says when it was read, and a button reads it again.
+- The panels are A Where is it stuck, B Where does the time go, C Is work piling up, D Why does work
+  come back, E Am I the bottleneck, F What happened after merge, G Towercab itself. Each starts with
+  its sentences (MET-46), then its charts, then its other figures with the playbook's name on hover.
+  Every text comes from the server, so `tcb stats` (CLI-18) says the same.
+- A figure without data is in a folded list at the end of its panel, "Not measured yet", which says
+  what is missing and how to supply it (MET-75).
+- Verified by: `cli: stats shows the panels of the Observability tab from the server`,
+  `manual: open Observability, choose a filter, click a box, a bar and a point`
+
+### UI-41 · One time range and one row of filters, in the address
+
+One row at the top holds the time range, the flow, the level, the repository and the agent, for the
+whole page, and the address holds what is chosen.
+
+- Ranges: 7, 30 and 90 days, and since the flow last changed. A filter with a single choice is not
+  shown. The address is `#/observability?since=7d&flow=…&level=…&repo=…&agent=…`, without what was not
+  chosen, so it can be kept as a bookmark, and the browser's back button undoes a choice.
+- A panel or figure that does not follow a chosen filter says so (MET-61).
+- Verified by: `page: the time range and the filters are part of the address, and old links still work`
+
+### UI-42 · The flow as a diagram
+
+Panel A draws each flow as its steps, one box each under the owner's names, with arrows back to
+where work returns.
+
+- A box has the tasks there now, the usual time and the share sent back. The bottleneck has a thick
+  border and the word "Bottleneck", and its sentence (MET-64) stands above. An arrow back has the
+  number of times on it; it is thicker the more often.
+- Clicking a box lists the tasks there now and what each waits for; clicking an arrow or the share
+  lists the tasks sent back.
+- In a narrow window the steps stand below each other and the arrows are a line of words under the
+  box.
+- Verified by: `page: the steps stand side by side when they fit, and arrows back do not cross`,
+  `manual: open Observability, choose a filter, click a box, a bar and a point`,
+  `manual: open Observability in light, dark and at 400 px wide`
+
+### UI-43 · Charts that read easily
+
+The charts are plain lines and bars with their unit, a legend for more than one series, and each
+value on hover, focus or touch.
+
+- B: a bar per stretch of time and a bar per step, split in the four parts. C: tasks in each step on
+  top of each other, agents at once, and the share sent back by agents at once. D: the share sent
+  back per step over time as one small chart per step, from where to where, and the reasons with
+  their originals. E: per approval the middle half, the median and the slowest wait, and beside it
+  how often it was approved as it was. F: per stretch of time the pull requests merged, closed and
+  reverted, with the other figures.
+- `ui/src/plot.ts` works out the shapes, without a chart library.
+- Seven steps have a color of their own, in the order of the flow; more are drawn as "Other steps".
+  Colors stay with their step whatever the filter. Color is never the only sign: every series is
+  named in the legend and in the values.
+- Every chart has its numbers as a table, one click away.
+- Verified by: `page: steps keep their color and place, and the eighth and later ones share a band`,
+  `page: an axis ends at a round value above the highest`,
+  `manual: open Observability in light, dark and at 400 px wide`
+
+### UI-44 · The tasks behind a figure
+
+Clicking a bar, a point, a box or a figure opens the list of the tasks behind it, each a link to the
+task.
+
+- The list says what was clicked. It closes with Escape. Buttons, so the keyboard reaches them too.
+- Verified by: `manual: open Observability, choose a filter, click a box, a bar and a point`
+
+### UI-45 · Changes of the flow on the charts
+
+A thin dashed line on every chart over time marks when the flow or an agent's instructions changed
+(MET-62), and says what changed.
+
+- The changes are also listed in words under the filters.
+- Verified by: `manual: change a prompt, open Observability and read the mark`
+
+### UI-46 · Light, dark and narrow
+
+The tab is readable in light and dark and as narrow as a phone.
+
+- The chart colors are chosen for each theme and checked for color blindness and contrast. Charts
+  take the width there is and keep the size of their words; the page never scrolls sideways.
+- Verified by: `manual: open Observability in light, dark and at 400 px wide`
+
+### UI-47 · No tasks, or few
+
+With no tasks the tab says that it fills by itself; with fewer than five behind a figure it shows
+counts in place of percentages and trends (MET-45).
+
+- A chart over time of fewer than five tasks is replaced by its counts. Panel G shows also with no
+  tasks.
+- Verified by: `metrics: under five shows counts and no trend`,
+  `footprint: the section comes with no tasks and no readings, from the server and in tcb stats`
+
+### UI-48 · Old links still work
+
+A link to How it's going (`#/stats`) opens the Observability tab.
+
+- Verified by: `page: the time range and the filters are part of the address, and old links still work`
+
+### UI-49 · Towercab itself, small and last
+
+The last panel shows how much CPU and memory Towercab itself and the agents use, small and apart from
+the flow's figures, and says that no filter but the time range applies to it.
+
+- First the sentences (MET-52), then four small line charts, one line each: CPU and memory of
+  Towercab's own part (server and helpers), and of all agents together. The table with a row for the
+  server, the helpers, all agents and each running agent (now, usual and highest, MET-51) is folded
+  below.
+- A line shows averages of about 200 equal stretches of time at most, each of at least five minutes.
+  Time without readings is a gap; no agents running is a true zero. The axis covers the chosen
+  range, or the time since the first reading when that is shorter.
+- The page shows what was read when it was opened; it asks for no reading.
+- Verified by: `footprint: the charts have hours or days on the axis and one point per stretch`,
+  `footprint: the section comes with no tasks and no readings, from the server and in tcb stats`,
+  `manual: open Observability in light, dark and at 400 px wide`
 
 ## Out of scope
 
