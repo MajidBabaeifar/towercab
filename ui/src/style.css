@@ -314,14 +314,14 @@ a.brief-s { color: var(--accent); }
 
 /* timeline */
 .timeline { list-style: none; margin: 0; padding: 0; }
-.timeline li { display: grid; grid-template-columns: 58px 14px 1fr; gap: 8px; padding: 5px 0; align-items: baseline; }
+.timeline > li { display: grid; grid-template-columns: 58px 14px 1fr; gap: 8px; padding: 5px 0; align-items: baseline; }
 .t-time { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 .t-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); justify-self: center; position: relative; top: -1px; }
-.timeline li.bad .t-dot { background: var(--bad); }
-.timeline li.ask .t-dot { background: var(--you); }
+.timeline > li.bad .t-dot { background: var(--bad); }
+.timeline > li.ask .t-dot { background: var(--you); }
 .t-body { min-width: 0; }
 .t-detail { color: var(--muted); font-size: 13px; margin-top: 2px; }
-.timeline.rows li { position: relative; padding: 6px 8px; border-radius: 8px; }
+.timeline.rows > li { position: relative; padding: 6px 8px; border-radius: 8px; }
 .timeline .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); text-decoration: none; }
 
 /* changes */
