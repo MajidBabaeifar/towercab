@@ -111,8 +111,8 @@ Links open an item's view directly, and the tab title counts items waiting on yo
 - `#/` (Today), `#/<item>`, `#/<item>/overview|changes|agents|history`,
   `#/<item>/agents/<session>`. Older links (`#/<item>/outputs`, `#/<item>/<session>`) still open
   the matching view. Title `(n) Towercab`.
-- Before the `#`, `?filter=<text>` is the item filter; after it, `#/stats?flow=<flow>&since=<30d>&compare=<period|change>`
-  is what Statistics shows (UI-35).
+- Before the `#`, `?filter=<text>` is the item filter; after it, `#/observability?since=<7d>&flow=<flow>`
+  and its other filters are what Observability shows (UI-41).
 - Verified by: `manual: deep link and title`
 
 ### UI-8 · Overview
@@ -440,7 +440,7 @@ item a schedule started says so.
   before.
 - Verified by: `schedule: the page shows the next run in words and who started a task`
 
-### UI-30 · Statistics
+### UI-30 · How it's going
 
 Removed: replaced by the Observability tab (UI-40..UI-49).
 
@@ -471,7 +471,7 @@ You can say what an item runs after when you make it, and change it while it wai
 
 Removed: replaced by UI-49.
 
-### UI-37 · Statistics, from anywhere
+### UI-37 · How it's going, from anywhere
 
 Removed: replaced by UI-40.
 
@@ -652,7 +652,8 @@ A long list starts short, and the address says what you see.
 ## Decisions
 
 - 2026-12-27: decoration and joined-up facts went (UI-33 to UI-35). When every fact had a pill, a colour
-  or a badge, none of them said "look here" any more. The page "How it's going" is called Statistics.
+  or a badge, none of them said "look here" any more. "How it's going" became
+  Observability (UI-40), so the name Statistics planned for it was not used.
 - 2026-12-22: the page was rebuilt around answering in place. Before, every answer went through
   a per-item coordinator's terminal, which cost a running agent per item, added a slow hop that
   could lose or reword the answer, and made the person read terminals. Now buttons and reply

@@ -10,8 +10,7 @@ import { test } from 'node:test';
 import { numbersLine } from '../src/engine/engine.ts';
 import { METRICS, type PanelId } from '../src/metrics.ts';
 import { type Figure, formatReport, observe, type Report, type ReportOptions } from '../src/observe.ts';
-import { oneLine } from '../src/reasons.ts';
-import { alike, reasons } from '../src/reasons.ts';
+import { alike, oneLine, reasons } from '../src/reasons.ts';
 import { FINAL, type Item, Store } from '../src/store.ts';
 import { boot, tmpHome, until, wf } from './helpers.ts';
 
