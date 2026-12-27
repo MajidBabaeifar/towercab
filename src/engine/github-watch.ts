@@ -19,6 +19,8 @@ const BATCH = 50;
 interface Known extends Freshness {
   /** history of the main branch was read up to here */
   read?: number;
+  /** ENG-41: parts of that history longer than one answer, read on from `after` */
+  older?: { since: number; after: string | null }[];
 }
 
 interface Opened {
@@ -97,7 +99,7 @@ export class GitHubWatch {
         const due = this.next.get(repo);
         if (due && performance.now() < due.at) continue;
         // a repository Towercab has not worked on for long is left alone, once its past was read
-        if (prs.every((p) => now - p.at > FOLLOW_MS && (rows.has(p.url) || this.gone.has(p.url)))) continue;
+        if (prs.every((p) => now - p.at > FOLLOW_MS && (rows.has(p.url) || this.gone.has(p.url))) && !this.known(repo).older?.length) continue;
         const before = this.known(repo);
         try {
           await this.one(repo, prs, rows, before);
@@ -106,7 +108,7 @@ export class GitHubWatch {
           if (this.e.stopping) return;
           const why = (err as Error).message;
           if (why !== before.error) console.error(`tcb: GitHub did not say what became of the pull requests of ${repo}: ${why}`);
-          this.note(repo, { ...before, error: why });
+          this.note(repo, { ...this.known(repo), error: why });
           const failed = (due?.failed ?? 0) + 1;
           this.next.set(repo, { at: performance.now() + Math.min(LONGEST_MS, WATCH_EVERY_MS * 2 ** failed), failed });
         }
@@ -148,17 +150,7 @@ export class GitHubWatch {
         rows.set(p.url, row);
         store.putPullRequest(row);
       }
-      const mine = [...rows.values()].filter((r) => r.repo === repo && r.state === 'MERGED');
-      for (const c of answers[0].commits) {
-        const back = takesBack(c.message, repo);
-        for (const r of mine) {
-          if (r.reverted_at !== null || (r.merged_at ?? 0) > c.at) continue;
-          if (back.numbers.includes(r.number) || back.shas.some((s) => !!r.merge_sha && r.merge_sha.startsWith(s))) {
-            r.reverted_at = c.at;
-            store.putPullRequest(r);
-          }
-        }
-      }
+      const mine = this.reverts(repo, rows, answers[0].commits);
       for (const d of answers[0].deployments) store.putDeployment({ repo, ...d });
       const merges = new Map([...rows.values()].map((r) => [r.merge_sha, r.item_id]));
       for (const [i, l] of watched.entries()) {
@@ -167,8 +159,41 @@ export class GitHubWatch {
         if (at.length) store.putLink({ ...l, changed_at: Math.min(...at) });
       }
       this.link(repo, mine);
-      this.note(repo, { at: now, error: null, read: now });
+      const older = [...(before.older ?? []), ...(answers[0].rest ? [{ since, after: answers[0].rest }] : [])];
+      this.note(repo, { at: now, error: null, read: now, older });
     });
+    // what was left from an earlier time, one part each time
+    const part = before.older?.[0];
+    if (!part) return;
+    try {
+      const a = await this.e.github.whatHappened(repo, { numbers: [], since: part.since, after: part.after, paths: [] }, this.ending.signal);
+      if (this.e.stopping) return;
+      store.tx(() => {
+        this.reverts(repo, rows, a.commits);
+        const k = this.known(repo);
+        this.note(repo, { ...k, older: [...(a.rest ? [{ since: part.since, after: a.rest }] : []), ...(k.older ?? []).slice(1)] });
+      });
+    } catch (err) {
+      // the main branch was rewritten and GitHub no longer knows the place: that part starts again
+      if (/cursor/i.test((err as Error).message) && part.after) this.note(repo, { ...this.known(repo), older: [{ since: part.since, after: null }, ...(this.known(repo).older ?? []).slice(1)] });
+      throw err;
+    }
+  }
+
+  /** Marks the merged pull requests that these commits take back; gives all merged ones. */
+  private reverts(repo: string, rows: Map<string, PullRequestRow>, commits: RepoAnswer['commits']): PullRequestRow[] {
+    const mine = [...rows.values()].filter((r) => r.repo === repo && r.state === 'MERGED');
+    for (const c of commits) {
+      const back = takesBack(c.message, repo);
+      for (const r of mine) {
+        if ((r.merged_at ?? 0) > c.at || (r.reverted_at !== null && r.reverted_at <= c.at)) continue;
+        if (back.numbers.includes(r.number) || back.shas.some((s) => !!r.merge_sha && r.merge_sha.startsWith(s))) {
+          r.reverted_at = c.at;
+          this.e.store.putPullRequest(r);
+        }
+      }
+    }
+    return mine;
   }
 
   /** MET-72: a task whose ticket points to a file that an earlier task's pull request added. */
@@ -205,10 +230,10 @@ export class GitHubWatch {
   }
 
   /** MET-77: when GitHub last said how each repository's pull requests are doing. */
-  view(): ({ name: string } & Freshness)[] {
+  view(): ({ name: string; unread: boolean } & Freshness)[] {
     return [...this.opened().keys()].map((name) => {
-      const { at, error } = this.known(name);
-      return { name, at, error };
+      const { at, error, older } = this.known(name);
+      return { name, at, error, unread: !!older?.length };
     });
   }
 }

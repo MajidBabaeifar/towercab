@@ -163,6 +163,35 @@ test('engine: what became of the pull requests Towercab opened is read from GitH
   });
 });
 
+test('engine: a main branch longer than one answer is read on until its first revert is found', async () => {
+  const now = Date.now();
+  const at = now - 60 * 24 * HOUR;
+  // the revert is the oldest of 1250 commits; one answer holds the newest 1000
+  const commits = [{ repo: 'me/farm', sha: 'old', at: iso(at + 2 * HOUR), message: 'Revert "one (#1)" (#2)' }];
+  for (let i = 1; i < 1250; i++) commits.push({ repo: 'me/farm', sha: `s${i}`, at: iso(at + 3 * HOUR + i * 60_000), message: `chore: ${i}` });
+  await withGitHub([pr(1, at)], { commits }, async ({ b, set, asked }) => {
+    const it = b.e.create({ title: 'one' });
+    b.store.addEvent(it.id, 'pull_request', { url: 'https://github.com/me/farm/pull/1' }, at);
+    const says = () => observe(b.store, { now: b.e.now(), github: b.e.watch.view() }).panels.at(-1)?.notes.join(' ') ?? '';
+    const reverted = () => b.store.pullRequests()[0].reverted_at;
+    await b.e.watch.take();
+    assert.equal(reverted(), null);
+    assert.match(says(), /older commits of the main branch are still being read, so a revert among them can be missing\./);
+    // a rewritten branch: GitHub does not know the place, so that part is read from its start
+    set({ commits: commits.filter((c) => c.sha !== 's250') });
+    await b.e.watch.take(true);
+    assert.match(b.e.watch.view()[0].error ?? '', /valid cursor/);
+    await b.e.watch.take(true);
+    assert.equal(reverted(), null);
+    await b.e.watch.take(true);
+    assert.equal(reverted(), at + 2 * HOUR);
+    assert.doesNotMatch(says(), /still being read/);
+    const n = asked().length;
+    await b.e.watch.take(true);
+    assert.equal(asked().length, n + 1, 'once all is read, one question is enough');
+  });
+});
+
 test('engine: when GitHub does not answer, the figures stay and the panel says how old they are', async () => {
   const at = Date.now() - 48 * HOUR;
   await withGitHub([pr(1, at)], {}, async ({ b, set }) => {

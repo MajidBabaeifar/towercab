@@ -122,11 +122,17 @@ if (a === 'api' && b === 'graphql') {
     };
   }
   const target = {};
-  for (const [, alias, since, path] of q.matchAll(/(?:(f\d+): )?history\(first: 100, since: "([^"]+)"(?:, path: "([^"]+)")?\)/g))
+  for (const [, alias, since, path, after] of q.matchAll(/(?:(f\d+): )?history\(first: 100, since: "([^"]+)"(?:, path: "([^"]+)")?(?:, after: "([^"]+)")?\)/g)) {
+    // newest first, in pages of 100; a cursor names the place after the last one read
+    const list = (s.commits ?? []).filter((c) => c.repo === repo && c.at >= since && (!path || (c.paths ?? []).includes(path))).sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0));
+    const from = after ? list.findIndex((c) => `at ${c.sha}` === after) + 1 : 0;
+    if (after && !from) fail(`gh: \`${after}\` does not appear to be a valid cursor.`);
+    const nodes = list.slice(from, from + 100);
     target[alias ?? 'history'] = {
-      nodes: (s.commits ?? []).filter((c) => c.repo === repo && c.at >= since && (!path || (c.paths ?? []).includes(path))).map((c) => ({ oid: c.sha, committedDate: c.at, message: c.message })),
-      pageInfo: { hasNextPage: false, endCursor: null },
+      nodes: nodes.map((c) => ({ oid: c.sha, committedDate: c.at, message: c.message })),
+      pageInfo: { hasNextPage: list.length > from + 100, endCursor: nodes.length ? `at ${nodes.at(-1).sha}` : null },
     };
+  }
   r.defaultBranchRef = { target };
   if (q.includes('deployments(')) r.deployments = { nodes: (s.deployments ?? []).filter((d) => d.repo === repo).map((d) => ({ databaseId: d.id, environment: d.environment, commitOid: d.sha, createdAt: d.at, state: d.state })) };
   out(JSON.stringify({ data: { repository: r } }));

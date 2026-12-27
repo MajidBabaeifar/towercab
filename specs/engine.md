@@ -676,10 +676,13 @@ merged, closed, reverted, reviewed by a person, or changed later, and which depl
   the last 100 of each repository. `task_links` keeps which task was made from a file another one's
   pull request added (MET-72), and when that file was next changed by anything but that task's own
   merge.
+- One answer holds the newest 1000 commits of the main branch. Older ones since the first pull request are
+  read on from there, 1000 more at each following time, and panel F says so until all are read (MET-77).
 - When GitHub does not answer, the figures stay as they were, the reason is kept for the page
   (MET-77) and logged once, and no running work is disturbed.
 - Verified by: `engine: what became of the pull requests Towercab opened is read from GitHub`,
   `engine: when GitHub does not answer, the figures stay and the panel says how old they are`,
+  `engine: a main branch longer than one answer is read on until its first revert is found`,
   `engine: a commit that takes a pull request back is told from one that brings it back`
 
 ### ENG-42 · Facts from outside are checked at intervals

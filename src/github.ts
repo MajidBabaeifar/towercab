@@ -41,6 +41,8 @@ export interface RepoQuestion {
   numbers: number[];
   /** the main branch's commits and the deployments since then; null: not asked */
   since: number | null;
+  /** the commits after this place only (`rest` of an earlier answer), without the deployments */
+  after?: string | null;
   /** when these files changed on the main branch */
   paths: { path: string; since: number }[];
 }
@@ -58,6 +60,8 @@ export interface RepoAnswer {
     added: string[];
   }[];
   commits: { sha: string; at: number; message: string }[];
+  /** where to go on reading the commits; null when all since then were read */
+  rest: string | null;
   /** one list per asked path */
   changed: { sha: string; at: number }[][];
   deployments: { id: string; environment: string; sha: string; created_at: number; state: string }[];
@@ -179,12 +183,12 @@ export class GhCli implements GitHubApi {
             `p${n}: pullRequest(number: ${n}) { number state createdAt mergedAt closedAt mergeCommit { oid } reviews(first: 50) { nodes { submittedAt author { __typename } } } files(first: 100) { nodes { path changeType } } }`,
         ),
         branch([
-          ...(ask.since === null ? [] : [`history(first: 100, since: ${iso(ask.since)}) { ${COMMITS} }`]),
+          ...(ask.since === null ? [] : [`history(first: 100, since: ${iso(ask.since)}${ask.after ? `, after: ${JSON.stringify(ask.after)}` : ''}) { ${COMMITS} }`]),
           ...ask.paths.map((p, i) => `f${i}: history(first: 100, since: ${iso(p.since)}, path: ${JSON.stringify(p.path)}) { ${COMMITS} }`),
         ]),
-        ask.since === null ? '' : 'deployments(first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { databaseId environment commitOid createdAt state } }',
+        ask.since === null || ask.after ? '' : 'deployments(first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { databaseId environment commitOid createdAt state } }',
       ].filter(Boolean);
-      if (!parts.length) return { prs: [], commits: [], changed: [], deployments: [] };
+      if (!parts.length) return { prs: [], commits: [], rest: null, changed: [], deployments: [] };
       try {
         first = await query(parts.join(' '));
         break;
@@ -223,6 +227,7 @@ export class GhCli implements GitHubApi {
         ];
       }),
       commits: commits.map((c) => ({ ...at(c), message: c.message })),
+      rest: page?.hasNextPage ? page.endCursor : null,
       changed: ask.paths.map((_, i) => (target[`f${i}`]?.nodes ?? []).map(at)),
       deployments: (first.deployments?.nodes ?? []).map((d) => ({ id: String(d.databaseId), environment: d.environment ?? '', sha: d.commitOid, created_at: Date.parse(d.createdAt), state: d.state })),
     };
