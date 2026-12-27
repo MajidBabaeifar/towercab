@@ -8,6 +8,7 @@ import { Engine, type EngineOpts } from '../src/engine/engine.ts';
 import { Hub } from '../src/engine/hub.ts';
 import { WfServer } from '../src/server/server.ts';
 import { Sessions } from '../src/sessions.ts';
+import type { ReadProcesses } from '../src/processes.ts';
 import { Store } from '../src/store.ts';
 import { Clock } from '../src/util/clock.ts';
 
@@ -74,9 +75,12 @@ export class FakeClock extends Clock {
   }
 }
 
+/** MET-49: a made-up computer where the server is all that runs, so no test reads real processes. */
+export const madeUpProcesses: ReadProcesses = async () => ({ server: { procs: [{ key: 'server', cpu: 1000 }], mem: 90 * 1024 * 1024 }, helpers: { procs: [], mem: 0 }, agents: new Map(), ended: true, memory: 'shared' });
+
 export async function boot(home: string, o: { scale?: number; mock?: boolean; hub?: boolean; clock?: Clock; engine?: Partial<EngineOpts> } = {}): Promise<Booted> {
   const store = new Store(join(home, 'run', 'tcb.db'));
-  const e = new Engine({ home, store, clock: o.clock ?? new Clock(o.scale ?? 1000), sessions: new Sessions(), adapterOverride: o.mock === false ? {} : { '*': 'mock' }, ...o.engine });
+  const e = new Engine({ home, store, clock: o.clock ?? new Clock(o.scale ?? 1000), sessions: new Sessions(), adapterOverride: o.mock === false ? {} : { '*': 'mock' }, readProcesses: madeUpProcesses, ...o.engine });
   const r = e.reload();
   if (!r.ok) throw new Error(`invalid workflow: ${r.diagnostics.map((d) => `${d.line}:${d.col} ${d.message}`).join('; ')}`);
   const hub = new Hub(e);

@@ -428,7 +428,7 @@ pull request from a stranger is safe to check. Keep the trigger `pull_request` (
 
 ## How your flow is doing
 
-How it's going (linked from Today, or `tcb stats` in a shell) shows how each flow does over time,
+How it's going (in the left column, or `tcb stats` in a shell) shows how each flow does over time,
 so you know which agent to improve, where tasks wait for you, and when a level could ask less. It
 opens with what stands out ("checks sends work back most: 6 of 14 tasks"), then tables:
 
@@ -444,6 +444,9 @@ so there is nothing to set up and past tasks count from their first day. Compare
 with the 30 before, or before and after your last change of the flow. A step can add figures of its
 own: an agent's report may carry `numbers: {findings: 3}`, and a script may print
 `numbers: {"pages": 12}` before its last line. See [specs/metrics.md](specs/metrics.md).
+
+Its last section, Towercab itself, shows how much CPU and memory Towercab uses, now and over time,
+apart from what your agents use.
 
 ## Safety
 

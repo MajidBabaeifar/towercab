@@ -36,5 +36,5 @@ Status line: `Draft` = agreed, not built. `Live: <IDs>` lists the built rows.
 | [cli.md](cli.md) | CLI | The `tcb` command |
 | [repos.md](repos.md) | REPO | Naming repositories, git hosts, the clone cache, worktree cleanup |
 | [safety.md](safety.md) | SAF | Local-only server, token, what each agent may reach (push, network, secrets), env filtering |
-| [metrics.md](metrics.md) | MET | How a flow is doing over time: per step, approval, level and agent, from what tcb records |
+| [metrics.md](metrics.md) | MET | How a flow is doing over time: per step, approval, level and agent, from what tcb records, and what Towercab itself uses |
 | [delivery.md](delivery.md) | DEL | The delivery example in `examples/delivery` |

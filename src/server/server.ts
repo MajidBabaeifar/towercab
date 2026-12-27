@@ -24,6 +24,7 @@ function keptToken(runDir: string): string | null {
 import { Hub, parseItemId, TOOL_DOCS, TOOLS_BY_ROLE } from '../engine/hub.ts';
 import { OpError, runOp, SECTION_TITLES, type OpAction, type Section, upgradeAll } from '../engine/ops.ts';
 import { loadSource, parseLine } from '../engine/sources.ts';
+import { selfReport } from '../footprint.ts';
 import { parseSince, stats } from '../metrics.ts';
 import { FINAL, type Item } from '../store.ts';
 import { codeCommit, staleNotice } from '../util/commit.ts';
@@ -169,7 +170,7 @@ export class WfServer {
     const [a, b, c] = parts;
     if (method === 'GET' && a === 'status') return this.status();
     if (method === 'GET' && a === 'state') return this.state();
-    // MET-44, UI-30, CLI-15: how each flow is doing
+    // MET-44, UI-30, CLI-15: how each flow is doing, and what Towercab itself uses (UI-36)
     if (method === 'GET' && a === 'stats') {
       const compare = q.get('compare') ?? 'period';
       if (compare !== 'period' && compare !== 'change') throw new OpError(400, `compare takes period or change, not '${compare}'`);
@@ -179,7 +180,8 @@ export class WfServer {
       } catch (err) {
         throw new OpError(400, (err as Error).message);
       }
-      return stats(e.store, { now: e.now(), since, flow: q.get('flow') ?? undefined, compare });
+      const now = e.now();
+      return { ...stats(e.store, { now, since, flow: q.get('flow') ?? undefined, compare }), self: this.footprint(now, since) };
     }
     if (method === 'POST' && a === 'reload') return e.reload();
     if (method === 'POST' && a === 'load') return loadSource(e, String(body.source), { repo: body.repo as string | undefined });
@@ -271,6 +273,18 @@ export class WfServer {
     if (!d) throw new OpError(409, `WI-${item.id} has no open decision taking '${choice}'`);
     if (body.rev !== undefined && Number(body.rev) !== item.rev) throw new OpError(409, `WI-${item.id} changed; look again`);
     return this.e.decide(d.id, choice, (body.comment as string) ?? null);
+  }
+
+  /** MET-51: from the readings kept; asking for it reads no process. */
+  private footprint(now: number, since: number) {
+    const { meter, store } = this.e;
+    const running = [...meter.agents().keys()].flatMap((id) => {
+      const s = store.session(id);
+      if (!s) return [];
+      const item = s.item_id ? store.item(s.item_id) : undefined;
+      return [{ session: id, item: item ? `WI-${item.id}` : null, name: s.name, title: item?.title ?? null }];
+    });
+    return selfReport(store, { now, since, running, error: meter.error, memory: meter.memory });
   }
 
   status() {

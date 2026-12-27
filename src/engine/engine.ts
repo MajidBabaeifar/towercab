@@ -21,7 +21,9 @@ import { baseRef, DEFAULT_HOSTS, isCached, resolveRepo, syncRepo, type RepoConfi
 import { findBwrap, planSandbox, type Probe, probeSandbox, sandboxArgv } from '../sandbox.ts';
 import { branchName, createWorkspace, diff, git, headCommit, isGitRepo, mergeBase, noPushEnv, removeWorkspace } from '../workspace.ts';
 import { computeName, exprEnv, fillReason, itemView, renderTemplate, resolveRef } from './context.ts';
+import { Meter } from './meter.ts';
 import { Poller } from './poller.ts';
+import type { ReadProcesses } from '../processes.ts';
 import { Scheduler } from './scheduler.ts';
 import { claudeAllowRules, HARMLESS, type CommandPolicy } from '../commands.ts';
 import { atPrompt, TALK_QUIET_MS } from './ops.ts';
@@ -62,6 +64,8 @@ export interface EngineOpts {
   githubUrl?: string;
   /** how long one clone or fetch may take (ENG-28; default 10 minutes) */
   gitTimeoutMs?: number;
+  /** MET-49: how processes are read (default: this computer's; tests make them up) */
+  readProcesses?: ReadProcesses;
 }
 
 export interface CreateInput {
@@ -183,6 +187,8 @@ export class Engine extends EventEmitter {
   poller: Poller;
   /** ENG-23 */
   scheduler: Scheduler;
+  /** MET-49 */
+  meter: Meter;
   private flows = new Map<number, Workflow>();
   private drivers = new Map<number, { ac: AbortController; p: Promise<void> }>();
   private waiters = new Map<number, (d: Decision) => void>();
@@ -208,6 +214,7 @@ export class Engine extends EventEmitter {
     this.admission = new Admission(4);
     this.poller = new Poller(this);
     this.scheduler = new Scheduler(this);
+    this.meter = new Meter(this, o.readProcesses);
     mkdirSync(this.runDir, { recursive: true });
   }
 
@@ -1980,10 +1987,12 @@ export class Engine extends EventEmitter {
     for (const it of this.store.items()) if (it.status === 'active') this.startDriver(it.id);
     this.poller.start();
     this.scheduler.start();
+    this.meter.start();
   }
 
   async shutdown() {
     this.stopping = true;
+    this.meter.stop();
     await this.poller.stop();
     this.scheduler.stop();
     const ds = [...this.drivers.values()];
