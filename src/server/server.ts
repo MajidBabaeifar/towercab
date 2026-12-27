@@ -35,6 +35,8 @@ const UI_DIST = resolve(fileURLToPath(import.meta.url), '../../../ui/dist');
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' };
 /** A cancelled or dropped item older than this leaves the lists (CLI-13). */
 const OLD_AFTER = 24 * 3600_000;
+/** SAF-9: how soon a deleted key file is made anew */
+const KEY_CHECK_MS = 2000;
 
 export interface ServeOpts {
   port?: number;
@@ -55,8 +57,11 @@ export class WfServer {
   private changeTimer?: NodeJS.Timeout;
   /** MET-80: made at the first reading, so a flow that does not offer its figures has none */
   private offered?: OfferedMetrics;
-  /** SAF-9: the flow version the key file was last looked after for */
-  private keyFor?: number;
+  /** SAF-9: looks after the key file while the server runs */
+  private keyTimer?: NodeJS.Timeout;
+  private closed = false;
+  /** why the key could not be kept, said once */
+  private keyError: string | null = null;
 
   constructor(e: Engine, hub: Hub, o: ServeOpts = {}) {
     this.e = e;
@@ -103,6 +108,8 @@ export class WfServer {
   }
 
   async close() {
+    this.closed = true;
+    clearInterval(this.keyTimer);
     for (const c of this.clients) c.close();
     this.wss.close();
     await new Promise<void>((r) => this.http.close(() => r()));
@@ -159,14 +166,21 @@ export class WfServer {
 
   /** The key is there as soon as the flow offers its figures, so a collector can be pointed at it. */
   private keepMetricsKey() {
-    const { latest } = this.e;
-    if (!latest || this.keyFor === latest.id) return;
-    this.keyFor = latest.id;
+    if (this.closed || !this.e.latest?.wf.offer_metrics) {
+      clearInterval(this.keyTimer);
+      this.keyTimer = undefined;
+      return;
+    }
+    // a collector that cannot read the file asks for nothing, so a deleted key has to come back by itself
+    this.keyTimer ??= setInterval(() => this.keepMetricsKey(), KEY_CHECK_MS).unref();
     try {
-      if (latest.wf.offer_metrics) this.metricsKey();
+      if (!existsSync(join(this.e.runDir, 'metrics.key'))) this.metricsKey();
+      this.keyError = null;
     } catch (err) {
       // the work goes on; a collector that reads the address is told the same
-      console.error(`tcb: the key for /metrics could not be kept: ${(err as Error).message}`);
+      const why = (err as Error).message;
+      if (why !== this.keyError) console.error(`tcb: the key for /metrics could not be kept: ${why}`);
+      this.keyError = why;
     }
   }
 

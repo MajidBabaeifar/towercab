@@ -1,6 +1,6 @@
 # Metrics
 
-Status: Live: MET-35..MET-52, MET-60..MET-66, MET-68, MET-71..MET-85
+Status: Live: MET-35..MET-52, MET-60..MET-66, MET-68, MET-71..MET-84. MET-85 is built and waits for its test with a real Grafana.
 Prefix: MET
 
 ## Purpose
@@ -523,8 +523,11 @@ definitions, units and labels are the same and a new metric arrives in both.
   `repository`: a median of several cannot be worked out from the median of each, and one for every
   combination would be many series.
 - A running total never goes down, because Prometheus takes that for a restart and counts everything
-  again. What was offered last is kept in the database (`meta`), and only increases are added. So a
-  task moved to another level keeps its past under the old level and counts under the new one as well.
+  again. What was offered last is kept in the database (`meta`), and only increases are added.
+- A task whose level, repository or flow changes keeps its past in the series it was counted in, and what
+  it does from then on counts in the new one. So the sum over the series stays the number of things that
+  happened: when, among series that differ only in those labels, one goes down and another goes up at
+  the same reading, that much is a move and not an increase.
 - A new series of a known metric starts at 0 and has its count at the next answer, so its first event is
   seen as an increase.
 - Of Towercab itself (panel G): `towercab_self_cpu_cores` and `towercab_self_memory_bytes`, by `part`
@@ -532,6 +535,7 @@ definitions, units and labels are the same and a new metric arrives in both.
   minutes old.
 - Verified by: `offered: every metric of the tab, with its figures and labels`,
   `offered: a running total never goes down, and a new one starts at 0`,
+  `offered: a task that moves to another level or repository is counted once`,
   `offered: what Towercab itself uses, with all agents together`
 
 ### MET-83 · It never disturbs the work
@@ -539,7 +543,7 @@ definitions, units and labels are the same and a new metric arrives in both.
 Figures are worked out only when somebody reads them, and readings within 30 seconds of each other
 get the same answer.
 
-- There is no timer. While the computer sleeps the charts have a gap, and the next running total
+- No timer works them out. While the computer sleeps the charts have a gap, and the next running total
   includes what finished in between.
 - Verified by: `offered: worked out only when read, and once for readings close together`
 

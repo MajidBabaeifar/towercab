@@ -19,7 +19,7 @@ repositories, sources and the numbers your steps report. If it sends them on, fo
 Cloud, those names leave your computer. Titles of tasks, reasons, prompts and code are never in it.
 
 Towercab writes a key to `run/metrics.key` in your flow's folder. Only you can read the file, and the
-key can only read the figures. Delete the file to get a new key.
+key can only read the figures. Delete the file to get a new key: Towercab writes it within seconds.
 
 In the examples below, replace `/home/me/factory` with your flow's folder, and `7420` if you start
 Towercab on another port.
@@ -87,15 +87,17 @@ LoadCredential=towercab:/home/me/factory/run/metrics.key
 ```
 
 Then use `/run/credentials/prometheus.service/towercab` (or `alloy.service`) as the `credentials_file`,
-and restart the service.
+and restart the service, also after you make a new key.
 
 ### When the collector runs in a container
 
 Towercab answers on `127.0.0.1` only, so give the container your computer's own network, and your own
-user so that it can read the key (Linux):
+user so that it can read the key (Linux). It also needs a data folder that is yours:
 
 ```sh
+mkdir -p prometheus-data
 docker run --network host --user "$(id -u):$(id -g)" \
+  -v ./prometheus-data:/prometheus \
   -v /home/me/factory/run/metrics.key:/etc/towercab.key:ro \
   -v ./prometheus.yml:/etc/prometheus/prometheus.yml:ro \
   prom/prometheus

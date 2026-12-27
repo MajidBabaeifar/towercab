@@ -38,6 +38,9 @@ interface State {
 /** The label a row's key becomes. `found_by` is free text of a plugin and may name a person: not offered. */
 const NAMES: Record<Label, string | null> = { step: 'step', part: 'part', to: 'to', approval: 'approval', agent: 'agent', source: 'source', number: 'number', at_once: 'at_once', found_by: null };
 
+/** the labels in a series that say where a task belongs, which can change later */
+const PLACE = /\b(?:flow|level|repository)="(?:[^"\\]|\\.)*",?/g;
+
 const text = (s: string) => s.replaceAll('\\', '\\\\').replaceAll('\n', '\\n');
 const seriesId = (name: string, labels: Labels): string => {
   const on = Object.entries(labels).filter(([, v]) => v !== '');
@@ -144,6 +147,23 @@ export class OfferedMetrics {
     return this.last.text;
   }
 
+  /** MET-82: a task whose level, repository or flow changes takes its past from one series to another:
+   * one goes down and another up at the same reading. Says how much of each rise is such a move. */
+  private moves(xs: { id: string; v: number }[], old: State['totals']): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const group of Map.groupBy(xs, (x) => x.id.replace(PLACE, '')).values()) {
+      const change = group.map((x) => ({ id: x.id, by: x.v - (old[x.id]?.[0] ?? 0) }));
+      let left = change.reduce((n, x) => n + Math.max(0, -x.by), 0);
+      for (const x of change.filter((c) => c.by > 0).sort((a, b) => b.by - a.by)) {
+        if (!left) break;
+        const n = Math.min(left, x.by);
+        out.set(x.id, n);
+        left -= n;
+      }
+    }
+    return out;
+  }
+
   private work(now: number): string {
     const all = loadFacts(this.store, now);
     const saved = this.store.meta(STATE);
@@ -167,14 +187,17 @@ export class OfferedMetrics {
     const offered = [...found.filter((x) => known(x.id)), ...found.filter((x) => !known(x.id))].slice(0, room);
     const left = found.length - offered.length;
 
+    const moved = this.moves(offered.filter((x) => x.f.type === 'counter'), old.totals);
     for (const { f, metric, id, v } of offered) {
       let value = v;
       if (f.type === 'counter') {
         const was = old.totals[id];
+        // what moved here is in the total of the series it came from
+        const here = moved.get(id) ?? 0;
         // MET-82: a counter that goes down looks like a restart to Prometheus, which then counts it all
         // again; and one that is born above 0 hides its first events
-        if (was) totals[id] = [v, was[1] + Math.max(0, v - was[0])];
-        else totals[id] = old.metrics.includes(metric) && !old.full ? [0, 0] : [v, v];
+        if (was) totals[id] = [v, was[1] + Math.max(0, v - was[0] - here)];
+        else totals[id] = old.metrics.includes(metric) && !old.full ? [here, 0] : [v, v - here];
         value = totals[id][1];
       }
       (lines.get(f) as string[]).push(`${id} ${value}`);

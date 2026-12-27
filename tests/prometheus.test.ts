@@ -145,6 +145,23 @@ test('offered: only with its own key, which opens nothing else', async () => {
   }
 });
 
+test('offered: a deleted key comes back before anybody reads', async () => {
+  const b = await boot(tmpHome(ON));
+  try {
+    const file = join(b.e.runDir, 'metrics.key');
+    const key = readFileSync(file, 'utf8');
+    rmSync(file);
+    assert.ok(b.e.reload().ok);
+    assert.ok(existsSync(file), 'a reload of the unchanged flow makes it');
+    rmSync(file);
+    // and nothing at all has to happen
+    await until(() => existsSync(file) && readFileSync(file, 'utf8').length === key.length, 5000, 'the key');
+    assert.notEqual(readFileSync(file, 'utf8'), key);
+  } finally {
+    await b.close();
+  }
+});
+
 test('offered: every metric of the tab, with its figures and labels', () => {
   const b = new TestStore();
   const v = b.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'], other: ['x'] }));
@@ -201,7 +218,32 @@ test('offered: a running total never goes down, and a new one starts at 0', () =
   harvest(b, v, NOW - DAY);
   const next = read(o, NOW + 2 * MIN);
   assert.equal(next.get(done), 6);
-  assert.equal(next.get(careful), 1);
+  assert.equal(next.get(careful), 0);
+});
+
+test('offered: a task that moves to another level or repository is counted once', () => {
+  const b = new TestStore();
+  const v = b.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] }));
+  for (let i = 0; i < 4; i++) harvest(b, v, NOW - (3 + i) * DAY, i < 2);
+  const o = new OfferedMetrics(b.store);
+  let now = NOW;
+  const next = () => read(o, (now += MIN));
+  const names = ['towercab_finished_total', 'towercab_sent_back_to_total', 'towercab_agent_tokens_total', 'towercab_step_sent_back_of_total'];
+  const sums = (s: Map<string, number>) => names.map((n) => sum(s, n));
+  assert.deepEqual(sums(next()), [4, 2, 400, 12]);
+  // to a series that is new, then to one that is known, and back again; nothing happened, so no sum moves
+  for (const to of [{ autonomy: 'careful' }, { repo: 'github:me/farm' }, { autonomy: 'normal' }, { repo: null }]) {
+    b.store.patchItem(1, to, now);
+    assert.deepEqual(sums(next()), [4, 2, 400, 12]);
+    assert.deepEqual(sums(next()), [4, 2, 400, 12]);
+  }
+  // a move and new work at the same reading: only the work is an increase
+  b.store.patchItem(2, { autonomy: 'careful' }, now);
+  harvest(b, v, NOW - DAY, false, { level: 'careful' });
+  next();
+  const s = next();
+  assert.deepEqual(sums(s), [5, 2, 500, 15]);
+  assert.equal(sum(s, 'towercab_finished_total', 'level="careful"'), 1);
 });
 
 test('offered: worked out only when read, and once for readings close together', async () => {

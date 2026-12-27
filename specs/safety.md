@@ -171,8 +171,11 @@ addresses, and asks for a key that can read the figures and do nothing else.
 - The key is `run/metrics.key` (0600), beside `run/server.token`: outside the flow file, in the folder
   a flow keeps out of git. It is made when the flow switches the figures on (WF-37) and kept
   across restarts. Permissions that were opened are closed again at the next reading. Delete the file
-  for a new key: the old one stops working at once. Towercab never prints or logs it.
+  for a new key: the old one stops working at once, and a new file is there within two seconds, because
+  a collector that cannot read the file asks for nothing. The server looks for it while the figures are
+  switched on. Towercab never prints or logs it.
 - Verified by: `offered: only with its own key, which opens nothing else`,
+  `offered: a deleted key comes back before anybody reads`,
   `offered: off until the flow switches it on`
 
 ## Out of scope
