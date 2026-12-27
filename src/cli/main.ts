@@ -1,4 +1,4 @@
-// The tcb command (CLI-1..CLI-4, CLI-7, CLI-8, CLI-11, CLI-12, CLI-14, CLI-15). Exit codes: 0 ok, 1 server error, 2 usage, 3 no server running, 4 wait timed out.
+// The tcb command (CLI-1..CLI-4, CLI-7, CLI-8, CLI-11, CLI-12, CLI-14, CLI-18). Exit codes: 0 ok, 1 server error, 2 usage, 3 no server running, 4 wait timed out.
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { flowSize, formatDiagnostic, loadWorkflowFile } from '../config/load.ts'
 import { Engine } from '../engine/engine.ts';
 import { Hub } from '../engine/hub.ts';
 import { formatSelf, type SelfReport } from '../footprint.ts';
-import { formatReport, type Report } from '../metrics.ts';
+import { formatReport, type Report } from '../observe.ts';
 import { parseLine } from '../engine/sources.ts';
 import { WfServer } from '../server/server.ts';
 import { Sessions } from '../sessions.ts';
@@ -83,7 +83,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   op <item> run_after [item ...] --reason r               (what a waiting item runs after; none: it starts)
   op <item> start_now --reason r                          (start a waiting item without waiting any longer)
   op --all upgrade --reason r                             (every active item to the latest flow)
-  stats [--flow f] [--since 30d] [--change]               (how each flow is doing, and what Towercab itself uses; --change: before and after the flow's last change)
+  stats [--flow f] [--level l] [--repo r] [--agent a] [--since 30d] [--change]   (where the flow is stuck and why, as the Observability tab shows it; --change: since the flow last changed)
   log <item> [-f] | diff <item> [--attempt] [--stat] | purge <item> --yes
   wait [item] [--for your_move|done|blocked] [--timeout PT30M]   (exit 4 on timeout)
   screen <item|session> [--child step] [--lines n]
@@ -387,14 +387,13 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'stats': {
-      // CLI-15, MET-44, UI-36
-      if (a.flags.since === true || a.flags.flow === true) throw new Usage('stats [--flow f] [--since 30d] [--change]');
-      const qs = new URLSearchParams();
-      if (a.flags.flow) qs.set('flow', String(a.flags.flow));
-      if (a.flags.since) qs.set('since', String(a.flags.since));
-      if (a.flags.change) qs.set('compare', 'change');
+      // CLI-18: the panels of the Observability tab as text
+      const names = ['flow', 'level', 'repo', 'agent', 'since'];
+      if (names.some((k) => a.flags[k] === true)) throw new Usage('stats [--flow f] [--level l] [--repo r] [--agent a] [--since 30d] [--change]');
+      const qs = new URLSearchParams(names.flatMap((k) => (a.flags[k] ? [[k, String(a.flags[k])]] : [])));
+      if (a.flags.change) qs.set('since', 'change');
       const r = (await api(home, 'GET', `/api/stats?${qs}`)) as Report & { self: SelfReport };
-      print(a, r, () => `${formatReport(r, Date.now())}\n\n${formatSelf(r.self)}`);
+      print(a, r, () => `${formatReport(r)}\n\n${formatSelf(r.self)}`);
       return 0;
     }
     case 'show': {

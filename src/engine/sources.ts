@@ -56,7 +56,11 @@ function sameRepo(e: Engine, a: string, b: string): boolean {
   return id(a) === id(b);
 }
 
-type PluginModule = { load?: (options: unknown, ctx: { home: string; mode: string }) => Promise<Fixture[]> | Fixture[] };
+type PluginModule = {
+  load?: (options: unknown, ctx: { home: string; mode: string }) => Promise<Fixture[]> | Fixture[];
+  /** WF-36: what happened outside Towercab */
+  facts?: (options: unknown, ctx: { home: string; mode: string }) => Promise<unknown> | unknown;
+};
 
 // WF-31: Node keeps a module for good once imported, so a changed plugin is imported again under a
 // new address (`?tcb-plugin=<n>`), and the hook gives its relative imports the same one.
@@ -92,7 +96,7 @@ function hashFiles(files: string[]): string {
 }
 
 /** The plugin's code as it is on disk: imported again only when it or a helper it imports changed. */
-async function importPlugin(file: string): Promise<PluginModule> {
+export async function importPlugin(file: string): Promise<PluginModule> {
   const known = loaded.get(file);
   if (known && hashFiles(known.files) === known.hash) return known.mod;
   const tag = String(++generation);

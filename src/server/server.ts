@@ -26,7 +26,7 @@ import { Hub, parseItemId, TOOL_DOCS, TOOLS_BY_ROLE } from '../engine/hub.ts';
 import { OpError, runOp, SECTION_TITLES, type OpAction, type Section, upgradeAll } from '../engine/ops.ts';
 import { loadSource, parseLine } from '../engine/sources.ts';
 import { selfReport } from '../footprint.ts';
-import { parseSince, stats } from '../metrics.ts';
+import { observe, parseSince } from '../observe.ts';
 import { FINAL, type Item } from '../store.ts';
 import { codeCommit, staleNotice } from '../util/commit.ts';
 
@@ -171,18 +171,18 @@ export class WfServer {
     const [a, b, c] = parts;
     if (method === 'GET' && a === 'status') return this.status();
     if (method === 'GET' && a === 'state') return this.state();
-    // MET-44, UI-30, CLI-15: how each flow is doing, and what Towercab itself uses (UI-36)
+    // MET-60, UI-40, CLI-18: the Observability tab's panels, and what Towercab itself uses (MET-51)
     if (method === 'GET' && a === 'stats') {
-      const compare = q.get('compare') ?? 'period';
-      if (compare !== 'period' && compare !== 'change') throw new OpError(400, `compare takes period or change, not '${compare}'`);
-      let since: number;
+      let since: number | 'change';
       try {
         since = parseSince(q.get('since'));
       } catch (err) {
         throw new OpError(400, (err as Error).message);
       }
       const now = e.now();
-      return { ...stats(e.store, { now, since, flow: q.get('flow') ?? undefined, compare }), self: this.footprint(now, since) };
+      const by = (k: string) => q.get(k) || undefined;
+      const r = observe(e.store, { now, since, flow: by('flow'), level: by('level'), repo: by('repo'), agent: by('agent'), github: e.watch.view(), plugins: e.facts.view() });
+      return { ...r, self: this.footprint(now, since === 'change' ? now - r.axis.from : since) };
     }
     if (method === 'POST' && a === 'reload') return e.reload();
     if (method === 'POST' && a === 'load') return loadSource(e, String(body.source), { repo: body.repo as string | undefined });

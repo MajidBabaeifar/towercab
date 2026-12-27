@@ -642,6 +642,60 @@ much work is finished.
   `light: the page gets the same answer about open and finished items as before`,
   `light: whatever changes about a finished item shows at the next refresh`
 
+### ENG-40 · Every wait is recorded with its start and end
+
+Towercab keeps when a run started and stopped waiting for a free agent slot, and when its agent
+stood at a prompt in its terminal, so nothing has to be guessed about where time went.
+
+- Table `waits`: `item_id`, `step_run`, `kind` (`queue` or `prompt`), `started_at`, `ended_at` (empty
+  while it lasts). A queue wait starts when no slot is free (ENG-9) and ends when the run gets one or
+  is stopped; a prompt wait starts and ends when the hub sees the prompt come and go. Waits for the
+  person's answers are decisions, as before.
+- When Towercab stops, open waits end. After a crash they end at the last reading of the meter
+  (MET-49), the last sign of life. `meta.waits_since` is when a server first recorded waits.
+- A command that Towercab refuses to an agent leaves an event `refused` with the session's name. The
+  command is not kept, since it may hold a secret.
+- Verified by: `engine: a run that waits for a free slot keeps when the wait began and ended`,
+  `engine: a wait left open by a crash ends when Towercab last showed a sign of life`,
+  `sections: an answered prompt leaves Needs you at once`,
+  `engine: a command refused to an agent is counted, never written down`
+
+### ENG-41 · What became of a pull request is read from GitHub
+
+Towercab asks GitHub, in the background and sparingly, what became of the pull requests it opened:
+merged, closed, reverted, reviewed by a person, or changed later, and which deployments there were.
+
+- With the sign-in of the GitHub steps (ENG-30) and one GraphQL question per repository for up to 50
+  pull requests, a minute after the start and then every 15 minutes, in real time. After an error the
+  pause doubles, up to 4 hours. Merged pull requests are asked about once; others until 90 days after
+  they were opened. A repository with nothing opened in 90 days is left alone once its past was read.
+  With mock agents nothing is asked.
+- `pull_requests` keeps state, times, merge commit, the files it added and when the first review by
+  a person came (never who). Reverted means a later commit on the main branch says so: `Revert "…
+  (#n)"`, `Reverts #n` or `This reverts commit <sha>`; a revert of a revert is none. `deployments` keeps
+  the last 100 of each repository. `task_links` keeps which task was made from a file another one's
+  pull request added (MET-72), and when that file was next changed by anything but that task's own
+  merge.
+- One answer holds the newest 1000 commits of the main branch. Older ones since the first pull request are
+  read on from there, 1000 more at each following time, and panel F says so until all are read (MET-77).
+- When GitHub does not answer, the figures stay as they were, the reason is kept for the page
+  (MET-77) and logged once, and no running work is disturbed.
+- Verified by: `engine: what became of the pull requests Towercab opened is read from GitHub`,
+  `engine: when GitHub does not answer, the figures stay and the panel says how old they are`,
+  `engine: a main branch longer than one answer is read on until its first revert is found`,
+  `engine: a commit that takes a pull request back is told from one that brings it back`
+
+### ENG-42 · Facts from outside are checked at intervals
+
+Towercab asks each facts plugin of the flow (WF-36) at its interval what happened outside, and keeps
+the answers.
+
+- Table `outside_facts`, one row per plugin and `ref`: the same fact again replaces its row, so an
+  incident can get its end later. A fact it cannot read is left out with the reason; the others count.
+- A plugin that fails or answers nonsense leaves what it brought before, with the reason kept for the
+  page (MET-77) and logged once. A changed plugin is loaded again (WF-31).
+- Verified by: `engine: a plugin brings in incidents and findings, checked at intervals`
+
 ## Out of scope
 
 - Several people; items move between workflow versions.

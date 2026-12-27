@@ -348,6 +348,8 @@ test('sections: an answered prompt leaves Needs you at once', async () => {
     await until(() => section() === 'your_move', 10_000, 'the prompt');
     const sid = b.store.activeStepRuns(it.id)[0].session_id as string;
     await until(() => b.hub.prompted.has(sid), 2000, 'tcb to note the prompt');
+    // ENG-40: the wait at the prompt is kept with its start
+    assert.deepEqual(b.store.waits().map((w) => [w.kind, w.item_id, w.ended_at]), [['prompt', it.id, null]]);
     // the page hears about it without waiting for anything else to change
     let heard = 0;
     b.e.on('changed', (id?: number) => {
@@ -360,6 +362,8 @@ test('sections: an answered prompt leaves Needs you at once', async () => {
     assert.equal(sectionOf(b.e, b.e.mustItem(it.id)).reason, 'build running');
     await until(() => heard, 2000, 'the page to be told');
     assert.ok(heard - t0 < 1000, `told after ${heard - t0} ms`);
+    const [w] = b.store.waits();
+    assert.ok(w.ended_at !== null && w.ended_at >= w.started_at);
   } finally {
     await b.close();
   }

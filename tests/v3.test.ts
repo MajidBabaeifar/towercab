@@ -1647,3 +1647,14 @@ stages:
     await b.close();
   }
 });
+
+test('v3: settings.yaml names facts plugins and what a number stands for', () => {
+  const settings = readFileSync(join(FIXTURE, 'settings.yaml'), 'utf8');
+  const good = loadWorkflowFile(v3Home({ 'plugins/alerts.ts': 'export const facts = () => [];\n', 'settings.yaml': `${settings}\nfacts:\n  alerts:\n    plugin: plugins/alerts.ts\n    check_every: 30m\nnumbers:\n  review.score: plan_match\n` }).home);
+  assert.deepEqual(good.diagnostics, []);
+  assert.deepEqual(good.workflow?.facts, { alerts: { id: 'alerts', title: undefined, module: 'plugins/alerts.ts', every: 'PT30M' } });
+  assert.deepEqual(good.workflow?.stands_for, { 'review.score': 'plan_match' });
+  const bad = loadWorkflowFile(v3Home({ 'settings.yaml': `${settings}\nfacts:\n  alerts: { plugin: plugins/none.ts, check_every: 5s }\n  other: {}\nnumbers: { score: happiness }\n` }).home);
+  const said = bad.diagnostics.map((d) => d.message).join('\n');
+  for (const m of [/there is no file plugins\/none\.ts/, /check_every must be at least 1m/, /The facts 'other' need plugin/, /stands for 'happiness', which Towercab does not know\. Use one of: plan_match, /]) assert.match(said, m);
+});

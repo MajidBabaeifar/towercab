@@ -142,6 +142,74 @@ export interface Reading {
   mem_max: number | null;
 }
 
+/** ENG-40: a stretch in which a run could not go on: for a free agent slot, or at a permission prompt.
+ * `ended_at` null: it still waits. */
+export interface Wait {
+  id: number;
+  item_id: number;
+  step_run: number | null;
+  kind: 'queue' | 'prompt';
+  started_at: number;
+  ended_at: number | null;
+}
+
+/** ENG-41: what GitHub last said about a pull request Towercab opened. */
+export interface PullRequestRow {
+  url: string;
+  /** owner/name */
+  repo: string;
+  number: number;
+  item_id: number;
+  state: 'OPEN' | 'MERGED' | 'CLOSED';
+  opened_at: number | null;
+  merged_at: number | null;
+  closed_at: number | null;
+  /** the first review by a person */
+  reviewed_at: number | null;
+  /** the merge commit on the main branch */
+  merge_sha: string | null;
+  /** the files it added, for recognising a task built from its result (MET-72) */
+  added: string[];
+  reverted_at: number | null;
+}
+
+/** MET-72: `to_item` was made from a file that `from_item`'s pull request added. */
+export interface TaskLink {
+  from_item: number;
+  to_item: number;
+  path: string;
+  /** when that file was first changed on the main branch after `to_item` was made */
+  changed_at: number | null;
+}
+
+export interface DeploymentRow {
+  repo: string;
+  id: string;
+  environment: string;
+  sha: string;
+  created_at: number;
+  /** GitHub's word: SUCCESS, FAILURE, ERROR, INACTIVE (it worked and a newer one replaced it), … */
+  state: string;
+}
+
+/** WF-36: a fact a plugin of the flow brought in. */
+export interface OutsideFact {
+  source: string;
+  ref: string;
+  kind: string;
+  ts: number;
+  repo: string | null;
+  /** the task it belongs to, and the task made for it, as the plugin names them */
+  task: string | null;
+  fixed_by: string | null;
+  title: string | null;
+  url: string | null;
+  /** what sort of incident or finding it is, so repeats can be told */
+  type: string | null;
+  found_by: string | null;
+  resolved_at: number | null;
+}
+
 const HOUR = 3_600_000;
 /** MET-50: readings by the minute this long, then by the hour, then gone */
 export const MINUTES_KEPT = 48 * HOUR;
@@ -191,6 +259,16 @@ CREATE TABLE IF NOT EXISTS item_sections (item_id INTEGER PRIMARY KEY, section T
 CREATE TABLE IF NOT EXISTS readings (
   part TEXT, ts INTEGER, n INTEGER, cpu_avg REAL, cpu_mid REAL, cpu_max REAL, mem_avg REAL, mem_mid REAL, mem_max REAL,
   PRIMARY KEY (part, ts)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS waits (id INTEGER PRIMARY KEY, item_id INTEGER, step_run INTEGER, kind TEXT, started_at INTEGER, ended_at INTEGER);
+CREATE TABLE IF NOT EXISTS pull_requests (
+  url TEXT PRIMARY KEY, repo TEXT, number INTEGER, item_id INTEGER, state TEXT, opened_at INTEGER, merged_at INTEGER, closed_at INTEGER,
+  reviewed_at INTEGER, merge_sha TEXT, added TEXT DEFAULT '[]', reverted_at INTEGER);
+CREATE TABLE IF NOT EXISTS task_links (from_item INTEGER, to_item INTEGER, path TEXT, changed_at INTEGER, PRIMARY KEY (from_item, to_item));
+CREATE TABLE IF NOT EXISTS deployments (repo TEXT, id TEXT, environment TEXT, sha TEXT, created_at INTEGER, state TEXT, PRIMARY KEY (repo, id));
+CREATE TABLE IF NOT EXISTS outside_facts (
+  source TEXT, ref TEXT, kind TEXT, ts INTEGER, repo TEXT, task TEXT, fixed_by TEXT, title TEXT, url TEXT, type TEXT, found_by TEXT,
+  resolved_at INTEGER, PRIMARY KEY (source, ref));
+CREATE INDEX IF NOT EXISTS waits_open ON waits (ended_at) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS items_status ON items (status);
 CREATE INDEX IF NOT EXISTS trail_item ON trail (item_id);
 CREATE INDEX IF NOT EXISTS step_runs_item ON step_runs (item_id);
@@ -205,9 +283,10 @@ const JSON_COLS: Record<string, string[]> = {
   step_runs: ['outputs'],
   decisions: ['choices', 'data'],
   sessions: ['flags'],
+  pull_requests: ['added'],
 };
 
-const LISTS = ['labels', 'choices', 'run_after', 'repos'];
+const LISTS = ['labels', 'choices', 'run_after', 'repos', 'added'];
 
 function decode<T>(table: string, row: Record<string, unknown> | undefined): T | undefined {
   if (!row) return undefined;
@@ -503,6 +582,57 @@ export class Store {
   }
   agentActionsSince(session: string, since: number): number {
     return (this.sql('SELECT COUNT(*) AS n FROM agent_actions WHERE session_id = ? AND ts >= ?').get(session, since) as { n: number }).n;
+  }
+
+  // waits (ENG-40)
+  /** A wait starts; the same wait of a run is never open twice. */
+  openWait(item: number, step_run: number | null, kind: Wait['kind'], now: number) {
+    if (this.sql('SELECT 1 AS n FROM waits WHERE item_id = ? AND step_run IS ? AND kind = ? AND ended_at IS NULL').get(item, step_run, kind)) return;
+    this.run('INSERT INTO waits (item_id, step_run, kind, started_at) VALUES (?, ?, ?, ?)', item, step_run, kind, now);
+  }
+  closeWait(item: number, step_run: number | null, kind: Wait['kind'], now: number) {
+    this.run('UPDATE waits SET ended_at = MAX(started_at, ?) WHERE item_id = ? AND step_run IS ? AND kind = ? AND ended_at IS NULL', now, item, step_run, kind);
+  }
+  /** Every open wait ends: Towercab stops, or stopped without a chance to say so. */
+  closeWaits(at: number) {
+    this.run('UPDATE waits SET ended_at = MAX(started_at, ?) WHERE ended_at IS NULL', at);
+  }
+  waits(): Wait[] {
+    return this.sql('SELECT * FROM waits ORDER BY id').all() as never;
+  }
+
+  // what GitHub and the flow's plugins say (ENG-41, ENG-42)
+  pullRequests(): PullRequestRow[] {
+    return this.all<PullRequestRow>('pull_requests', 'SELECT * FROM pull_requests ORDER BY item_id, number');
+  }
+  putPullRequest(r: PullRequestRow) {
+    this.put('pull_requests', { ...r });
+  }
+  links(): TaskLink[] {
+    return this.sql('SELECT * FROM task_links ORDER BY from_item, to_item').all() as never;
+  }
+  putLink(l: TaskLink) {
+    this.put('task_links', { ...l });
+  }
+  deployments(): DeploymentRow[] {
+    return this.sql('SELECT * FROM deployments ORDER BY created_at').all() as never;
+  }
+  putDeployment(d: DeploymentRow) {
+    this.put('deployments', { ...d });
+  }
+  outsideFacts(): OutsideFact[] {
+    return this.sql('SELECT * FROM outside_facts ORDER BY ts, ref').all() as never;
+  }
+  putOutsideFact(f: OutsideFact) {
+    this.put('outside_facts', { ...f });
+  }
+  /** The addresses of the pull requests Towercab's own steps opened, by item. */
+  openedPullRequests(): { item_id: number; url: string; at: number }[] {
+    return this.sql("SELECT item_id, json_extract(data, '$.url') AS url, MIN(ts) AS at FROM events WHERE type = 'pull_request' GROUP BY item_id, url ORDER BY at").all() as never;
+  }
+  private put(table: string, row: Record<string, unknown>) {
+    const ks = Object.keys(row);
+    this.run(`INSERT OR REPLACE INTO ${table} (${ks.join(',')}) VALUES (${ks.map(() => '?').join(',')})`, ...ks.map((k) => this.enc(table, k, row[k])));
   }
 
   // readings (MET-50)

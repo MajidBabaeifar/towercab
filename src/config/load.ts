@@ -7,7 +7,9 @@ import { ExprError, names, parse as parseExpr } from '../expr.ts';
 import { isDuration, parseDuration } from '../util/duration.ts';
 import { parseLocal, WEEKDAYS } from '../util/schedule.ts';
 import { buildV3 } from './v3.ts';
+import { PLAYBOOK_NUMBERS } from './types.ts';
 import type {
+  FactsDef,
   Access,
   HostDef,
   InterviewDef,
@@ -55,6 +57,8 @@ const TOP_KEYS = [
   'hosts',
   'interview',
   'commands',
+  'facts',
+  'numbers',
 ];
 /** Keys kept for later versions of tcb; using them now is E900. */
 const RESERVED_KEYS = ['plugins', 'hooks', 'triggers', 'secrets', 'schedules', 'teams', 'remotes'];
@@ -361,7 +365,10 @@ function build(raw0: Obj, ctx: Ctx): Workflow {
 
   const actors = buildActors(ctx, raw.actors, adapters, security, autonomy.levels);
   const sources = buildSources(ctx, raw.sources, autonomy.levels);
+  const facts = buildFacts(ctx, raw.facts);
   const stages = buildStages(ctx, raw.stages, actors, defaults);
+  const stands_for = strMap(ctx, ['numbers'], raw.numbers);
+  for (const [name, metric] of Object.entries(stands_for)) if (!isPlaybookNumber(metric)) ctx.err(['numbers', name], 'E103', `'${metric}' is not one of ${PLAYBOOK_NUMBERS.join(', ')}`);
   const workflows = buildRoutes(ctx, raw.workflows, stages);
   for (const s of Object.values(sources))
     if (s.workflow && !workflows.some((w) => w.id === s.workflow))
@@ -394,6 +401,8 @@ function build(raw0: Obj, ctx: Ctx): Workflow {
     description: str(ctx, ['description'], raw.description),
     variables: vars,
     sources,
+    facts,
+    stands_for,
     actors,
     adapters,
     autonomy,
@@ -851,6 +860,31 @@ function buildSources(ctx: Ctx, v: unknown, levels: string[]): Record<string, So
       poll: poll || undefined,
       schedule: kind === 'schedule' ? buildSchedule(ctx, p, s, levels) : undefined,
     };
+  }
+  return out;
+}
+
+export const isPlaybookNumber = (name: string) => (PLAYBOOK_NUMBERS as readonly string[]).includes(name);
+
+/** WF-36: plugins that bring in facts from outside: a module, its options and how often to ask. */
+function buildFacts(ctx: Ctx, v: unknown): Record<string, FactsDef> {
+  const out: Record<string, FactsDef> = {};
+  if (v === undefined || v === null) return out;
+  if (!isObj(v)) {
+    ctx.err(['facts'], 'E103', 'must be a mapping');
+    return out;
+  }
+  for (const [id, f] of Object.entries(v)) {
+    const p = ['facts', id];
+    if (!isObj(f)) {
+      ctx.err(p, 'E103', 'must be a mapping');
+      continue;
+    }
+    keys(ctx, p, f, ['title', 'module', 'options', 'poll']);
+    if (typeof f.module !== 'string') ctx.err([...p, 'module'], 'E102', 'facts need the module of a plugin');
+    const every = f.poll === undefined ? 'PT15M' : dur(ctx, [...p, 'poll'], f.poll, 'PT15M');
+    if (parseDuration(every) < 60_000) ctx.err([...p, 'poll'], 'E111', 'poll must be at least PT1M');
+    out[id] = { id, title: str(ctx, [...p, 'title'], f.title), module: homePath(ctx, [...p, 'module'], f.module) ?? '', options: isObj(f.options) ? f.options : undefined, every };
   }
   return out;
 }

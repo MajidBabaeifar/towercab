@@ -35,7 +35,44 @@ export interface RawCheck {
 
 /** What the GitHub steps need from GitHub, whoever signs in. Repositories are `owner/name`. Every
  * call gives up after a time limit, and stops when `signal` is aborted. */
+/** ENG-41: what to ask GitHub about one repository. */
+export interface RepoQuestion {
+  /** pull requests */
+  numbers: number[];
+  /** the main branch's commits and the deployments since then; null: not asked */
+  since: number | null;
+  /** the commits after this place only (`rest` of an earlier answer), without the deployments */
+  after?: string | null;
+  /** when these files changed on the main branch */
+  paths: { path: string; since: number }[];
+}
+
+export interface RepoAnswer {
+  prs: {
+    number: number;
+    state: 'OPEN' | 'MERGED' | 'CLOSED';
+    opened_at: number | null;
+    merged_at: number | null;
+    closed_at: number | null;
+    /** the first review by a person */
+    reviewed_at: number | null;
+    merge_sha: string | null;
+    added: string[];
+  }[];
+  commits: { sha: string; at: number; message: string }[];
+  /** where to go on reading the commits; null when all since then were read */
+  rest: string | null;
+  /** one list per asked path */
+  changed: { sha: string; at: number }[][];
+  deployments: { id: string; environment: string; sha: string; created_at: number; state: string }[];
+}
+
+/** at most this many pages of 100 commits are read at once */
+const HISTORY_PAGES = 10;
+
 export interface GitHubApi {
+  /** ENG-41: what became of pull requests, with the main branch's commits and the deployments */
+  whatHappened(repo: string, ask: RepoQuestion, signal?: AbortSignal): Promise<RepoAnswer>;
   /** the pull request whose head is this branch (an open one first), or null when there is none */
   pullRequest(repo: string, branch: string, signal?: AbortSignal): Promise<PullRequest | null>;
   /** opens a pull request and gives its address */
@@ -109,6 +146,91 @@ export class GhCli implements GitHubApi {
 
   async mergePullRequest(repo: string, number: number, method: 'squash' | 'merge' | 'rebase', head: string, signal?: AbortSignal): Promise<void> {
     await this.run(['pr', 'merge', String(number), '-R', repo, `--${method}`, '--delete-branch', '--match-head-commit', head], signal);
+  }
+
+  async whatHappened(repo: string, ask: RepoQuestion, signal?: AbortSignal): Promise<RepoAnswer> {
+    const [owner, name] = repo.split('/');
+    const iso = (ts: number) => JSON.stringify(new Date(ts).toISOString());
+    type Commit = { oid: string; committedDate: string; message: string };
+    type History = { nodes: Commit[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
+    type Pr = {
+      number: number;
+      state: 'OPEN' | 'MERGED' | 'CLOSED';
+      createdAt: string | null;
+      mergedAt: string | null;
+      closedAt: string | null;
+      mergeCommit: { oid: string } | null;
+      reviews: { nodes: { submittedAt: string | null; author: { __typename: string } | null }[] };
+      files: { nodes: { path: string; changeType: string }[] } | null;
+    } | null;
+    type Repo = { defaultBranchRef: { target: Record<string, History> } | null; deployments?: { nodes: { databaseId: number; environment: string | null; commitOid: string; createdAt: string; state: string }[] } } & Record<string, unknown>;
+    const query = async (fields: string): Promise<Repo> => {
+      const q = `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${fields} } }`;
+      const r = JSON.parse(await this.run(['api', 'graphql', '-f', `query=${q}`], signal)) as { data?: { repository?: Repo | null } };
+      if (!r.data?.repository) throw new Error(`gh api graphql: GitHub knows no repository ${repo}`);
+      return r.data.repository;
+    };
+    const COMMITS = 'nodes { oid committedDate message } pageInfo { hasNextPage endCursor }';
+    const branch = (parts: string[]) => (parts.length ? `defaultBranchRef { target { ... on Commit { ${parts.join(' ')} } } }` : '');
+    const time = (s: string | null | undefined) => (s ? Date.parse(s) : null);
+
+    let numbers = ask.numbers;
+    let first: Repo;
+    for (;;) {
+      const parts = [
+        ...numbers.map(
+          (n) =>
+            `p${n}: pullRequest(number: ${n}) { number state createdAt mergedAt closedAt mergeCommit { oid } reviews(first: 50) { nodes { submittedAt author { __typename } } } files(first: 100) { nodes { path changeType } } }`,
+        ),
+        branch([
+          ...(ask.since === null ? [] : [`history(first: 100, since: ${iso(ask.since)}${ask.after ? `, after: ${JSON.stringify(ask.after)}` : ''}) { ${COMMITS} }`]),
+          ...ask.paths.map((p, i) => `f${i}: history(first: 100, since: ${iso(p.since)}, path: ${JSON.stringify(p.path)}) { ${COMMITS} }`),
+        ]),
+        ask.since === null || ask.after ? '' : 'deployments(first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { databaseId environment commitOid createdAt state } }',
+      ].filter(Boolean);
+      if (!parts.length) return { prs: [], commits: [], rest: null, changed: [], deployments: [] };
+      try {
+        first = await query(parts.join(' '));
+        break;
+      } catch (e) {
+        // one pull request GitHub no longer has must not hide the others
+        const gone = /pull ?request with the number of (\d+)/i.exec((e as Error).message);
+        if (!gone || !numbers.includes(Number(gone[1]))) throw e;
+        numbers = numbers.filter((n) => n !== Number(gone[1]));
+      }
+    }
+    const target = first.defaultBranchRef?.target ?? {};
+    const commits: Commit[] = [...(target.history?.nodes ?? [])];
+    let page: History['pageInfo'] | undefined = target.history?.pageInfo;
+    for (let i = 1; page?.hasNextPage && i < HISTORY_PAGES; i++) {
+      const more: History | undefined = (await query(branch([`history(first: 100, since: ${iso(ask.since as number)}, after: ${JSON.stringify(page.endCursor)}) { ${COMMITS} }`]))).defaultBranchRef?.target.history;
+      commits.push(...(more?.nodes ?? []));
+      page = more?.pageInfo;
+    }
+    const at = (c: Commit) => ({ sha: c.oid, at: Date.parse(c.committedDate) });
+    return {
+      prs: numbers.flatMap((n) => {
+        const p = first[`p${n}`] as Pr;
+        if (!p) return [];
+        const reviews = p.reviews.nodes.filter((r) => r.author?.__typename === 'User' && r.submittedAt).map((r) => Date.parse(r.submittedAt as string));
+        return [
+          {
+            number: n,
+            state: p.state,
+            opened_at: time(p.createdAt),
+            merged_at: time(p.mergedAt),
+            closed_at: time(p.closedAt),
+            reviewed_at: reviews.length ? Math.min(...reviews) : null,
+            merge_sha: p.mergeCommit?.oid ?? null,
+            added: (p.files?.nodes ?? []).filter((f) => f.changeType === 'ADDED').map((f) => f.path),
+          },
+        ];
+      }),
+      commits: commits.map((c) => ({ ...at(c), message: c.message })),
+      rest: page?.hasNextPage ? page.endCursor : null,
+      changed: ask.paths.map((_, i) => (target[`f${i}`]?.nodes ?? []).map(at)),
+      deployments: (first.deployments?.nodes ?? []).map((d) => ({ id: String(d.databaseId), environment: d.environment ?? '', sha: d.commitOid, created_at: Date.parse(d.createdAt), state: d.state })),
+    };
   }
 
   jobLog(repo: string, job: string, signal?: AbortSignal): Promise<string> {

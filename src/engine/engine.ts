@@ -7,7 +7,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import AjvMod from 'ajv/dist/2020.js';
 import { buildLaunch, busyPatterns, effectiveActor, promptPatterns } from '../adapters.ts';
 import { canResume, ownedByWf, trustFolder } from '../claude-trust.ts';
-import { numbersOf } from '../metrics.ts';
+import { numbersOf } from '../facts.ts';
 import { saidOf, usageOf } from '../usage.ts';
 import { INTERVIEW_STAGE, loadWorkflowFile } from '../config/load.ts';
 import { ASK_STAGE, BUILTIN_SCHEMAS, joinAnd, RETRIES } from '../config/v3.ts';
@@ -21,6 +21,8 @@ import { baseRef, checkoutNames, DEFAULT_HOSTS, isCached, repoNames, resolveRepo
 import { findBwrap, planSandbox, type Probe, probeSandbox, sandboxArgv } from '../sandbox.ts';
 import { branchName, createWorkspace, diff, git, headCommit, isGitRepo, mergeBase, noPushEnv, removeWorkspace } from '../workspace.ts';
 import { computeName, exprEnv, fillReason, itemView, renderTemplate, resolveRef } from './context.ts';
+import { FactsPoller } from './facts-poller.ts';
+import { GitHubWatch } from './github-watch.ts';
 import { Meter } from './meter.ts';
 import { Poller } from './poller.ts';
 import type { ReadProcesses } from '../processes.ts';
@@ -196,6 +198,10 @@ export class Engine extends EventEmitter {
   scheduler: Scheduler;
   /** MET-49 */
   meter: Meter;
+  /** ENG-41: what became of the pull requests Towercab opened */
+  watch: GitHubWatch;
+  /** ENG-42: facts the flow's plugins bring in */
+  facts: FactsPoller;
   private flows = new Map<number, Workflow>();
   private drivers = new Map<number, { ac: AbortController; p: Promise<void> }>();
   private waiters = new Map<number, (d: Decision) => void>();
@@ -222,6 +228,8 @@ export class Engine extends EventEmitter {
     this.poller = new Poller(this);
     this.scheduler = new Scheduler(this);
     this.meter = new Meter(this, o.readProcesses);
+    this.watch = new GitHubWatch(this);
+    this.facts = new FactsPoller(this);
     mkdirSync(this.runDir, { recursive: true });
   }
 
@@ -1468,6 +1476,8 @@ export class Engine extends EventEmitter {
     const live = this.sessions.spawn({ id: row.id, argv, cwd, env, log, append: append || !!existing });
     live.exited.then((code) => {
       const cur = this.store.session(row.id);
+      // ENG-40: a session that ended at a prompt waits there no longer
+      if (row.role === 'step' && row.item_id !== null && !this.stopping) this.store.closeWait(row.item_id, row.step_run, 'prompt', this.now());
       if (cur && cur.state !== 'hibernated') this.store.patchSession(row.id, { state: 'ended', ended_at: this.now(), exit_code: code });
       // AGT-11: keep what the session used; its workspace may be gone later
       const used = cur?.adapter === 'claude' && cur.agent_session ? usageOf(cwd, cur.agent_session) : null;
@@ -1986,11 +1996,16 @@ export class Engine extends EventEmitter {
       signal,
       () => {
         this.store.patchStepRun(run.id, { status: 'queued' });
+        // ENG-40: the wait for a free slot, with its start and end
+        this.store.openWait(item.id, run.id, 'queue', this.now());
         this.changed(item.id);
       },
       Math.max(0, route.indexOf(item.stage)),
       !!stage.finishing,
-    );
+    ).finally(() => {
+      // a shutdown has ended the open waits itself, and the store may be closed
+      if (!this.stopping) this.store.closeWait(item.id, run.id, 'queue', this.now());
+    });
     try {
       this.store.patchStepRun(run.id, { status: 'running' });
       const sid = this.sessionId(item, sub ? `${step.id}-${sub}` : step.id, run);
@@ -2299,6 +2314,9 @@ export class Engine extends EventEmitter {
   // ------------------------------------------------------------ restart (ENG-13)
 
   start() {
+    // ENG-40: a wait an earlier server left open ended when that server last showed a sign of life
+    if (!this.store.meta('waits_since')) this.store.setMeta('waits_since', String(this.now()));
+    this.store.closeWaits(this.store.readings('own', 0).at(-1)?.ts ?? 0);
     // AGT-5: questions from agents that had already ended before this start wait for no one
     for (const d of this.store.openDecisions()) {
       if (d.kind !== 'question') continue;
@@ -2315,12 +2333,15 @@ export class Engine extends EventEmitter {
     this.poller.start();
     this.scheduler.start();
     this.meter.start();
+    this.watch.start();
+    this.facts.start();
   }
 
   async shutdown() {
     this.stopping = true;
+    this.store.closeWaits(this.now());
     this.meter.stop();
-    await this.poller.stop();
+    await Promise.all([this.poller.stop(), this.facts.stop(), this.watch.stop()]);
     this.scheduler.stop();
     const ds = [...this.drivers.values()];
     for (const d of ds) d.ac.abort(new Aborted());

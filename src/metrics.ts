@@ -1,641 +1,1096 @@
-// MET-35..MET-48: how a flow is doing over time, read only from what Towercab records by itself.
-// Nothing here knows a step by name: rows are the flows, steps, approvals, levels and agents the
-// owner named. Each measure is one entry of MEASURES; the page and `tcb stats` show every entry in
-// the table of its `per`.
+// How a flow is doing (specs/metrics.md): `METRICS`, one entry per metric. The page's Observability
+// tab and `tcb stats` both read them through observe.ts, so a figure means the same everywhere.
+// Nothing here knows a step by name: flows, steps, approvals, levels and agents are the owner's.
 
-import type { Workflow } from './config/types.ts';
-import type { Store } from './store.ts';
-import { parseDuration, plainDuration } from './util/duration.ts';
-import { cleanTyped } from './util/typed.ts';
+import { DAY, HOUR, span } from './util/span.ts';
+import type { Facts, ItemFact, Run, StageFact } from './facts.ts';
+import { reasons, type Reason } from './reasons.ts';
 
-const DAY = 86_400_000;
-const WEEK = 7 * DAY;
-/** MET-45: below this many tasks a figure is a count, without a percentage or a trend */
+export { span };
+
+/** MET-45: under this many tasks a share is a count and a trend says nothing. */
 export const FEW = 5;
-const FINALS = new Set(['done', 'dropped', 'cancelled']);
-/** trail rows that record a cap, not an entry into the stage */
-const CAP = /^(max_tries|visit cap) \d+ reached$/;
-/** trail reasons of someone moving a task by hand (ENG-15) */
-const MOVED = /^(goto |reopen: |reroute |repository set$)/;
-/** decisions closed without the person (WF-16, ENG-17, ENG-15) */
-const AUTO = /^(autonomy |remembered answer$|standing order$)/;
-/** what the person answers that goes beyond an approval (MET-40) */
-const HELP_KINDS = new Set(['person', 'question', 'held', 'talk', 'proposal']);
+const WEEK = 7 * DAY;
 
-// ------------------------------------------------------------ facts (MET-35)
+// ------------------------------------------------------------ the model (MET-60)
 
-export interface ItemFact {
-  id: number;
-  key: string;
-  flow: string;
-  level: string;
-  version: number;
-  status: string;
-  created: number;
-  /** when it finished, was dropped or cancelled */
-  ended: number | null;
-  /** MET-40: someone did more than the approvals its level asks for */
-  helped: boolean;
-  /** MET-42: tokens written by its agents, when known */
-  written: number | null;
-}
+/** The panels of the page, from where to why. */
+export type PanelId = 'stuck' | 'time' | 'piling' | 'back' | 'you' | 'merge';
 
-/** One entry into a step (a trail row), and how it ended (MET-35). */
-export interface Run {
-  item: ItemFact;
-  step: string;
-  entry: number;
-  start: number;
-  end: number | null;
-  /** yes, sent back, no, moved by someone, sent back by the person before the step ran; null while it runs */
-  result: 'yes' | 'back' | 'no' | 'moved' | 'yours' | null;
-  /** the step it went to */
-  to: string | null;
-  why: string | null;
-  working: number;
-  waiting: number;
-}
+/** What a row of a metric is: `step` rows are `flow\0step`, `approval` rows `flow\0approval`. */
+export type Label = 'step' | 'part' | 'to' | 'approval' | 'agent' | 'source' | 'number' | 'at_once' | 'found_by';
 
-export interface Approval {
-  item: ItemFact;
-  ref: string;
-  stage: string;
-  at: number;
-  /** who closed it: the person, a level (or remembered answer), or nobody yet */
-  by: 'you' | 'level' | null;
-  waited: number;
-  as_is: boolean;
-}
-
-export interface AgentRun {
-  item: ItemFact;
-  agent: string;
-  at: number;
-  failed: boolean;
-}
-
-export interface Use {
-  item: ItemFact;
-  agent: string;
-  at: number;
-  written: number;
-  read: number;
-  cached: number;
-}
-
-export interface Num {
-  item: ItemFact;
-  step: string;
-  name: string;
-  at: number;
-  value: number;
-}
-
-interface VersionFact {
-  id: number;
-  created: number;
-  kind: number;
-  routes: Map<string, { title: string; stages: string[]; print: string }>;
-  titles: Map<string, string>;
-  agents: Set<string>;
-  levels: string[];
-}
-
-/** One flow's records. */
-export interface FlowFacts {
-  flow: string;
-  items: ItemFact[];
-  runs: Run[];
-  approvals: Approval[];
-  agentRuns: AgentRun[];
-  uses: Use[];
-  numbers: Num[];
-}
-
-const versionCache = new WeakMap<Store, Map<number, VersionFact>>();
-
-function versionFacts(store: Store): Map<number, VersionFact> {
-  let cache = versionCache.get(store);
-  if (!cache) versionCache.set(store, (cache = new Map()));
-  const ids = store.db.prepare('SELECT id FROM versions').all() as { id: number }[];
-  for (const { id } of ids) {
-    if (cache.has(id)) continue;
-    const v = store.db.prepare('SELECT id, created_at, json FROM versions WHERE id = ?').get(id) as { id: number; created_at: number; json: string };
-    const wf = JSON.parse(v.json) as Workflow;
-    const routes = new Map<string, { title: string; stages: string[]; print: string }>();
-    for (const r of wf.workflows ?? []) {
-      // MET-44: what this flow is made of: its steps, their agents and instructions
-      const parts = r.stages.map((s) => {
-        const st = wf.stages[s];
-        const actors = (st?.steps ?? []).flatMap((x) => [x.actor, ...(x.actors ?? [])]).filter((a): a is string => !!a);
-        return [st, actors.map((a) => wf.actors?.[a] ?? a)];
-      });
-      routes.set(r.id, { title: r.title || r.id, stages: r.stages, print: JSON.stringify(parts) });
-    }
-    cache.set(id, {
-      id,
-      created: v.created_at,
-      kind: wf.version,
-      routes,
-      titles: new Map(Object.values(wf.stages ?? {}).map((s) => [s.id, s.title || s.id])),
-      agents: new Set(Object.values(wf.actors ?? {}).filter((a) => a.kind === 'agent').map((a) => a.id)),
-      levels: wf.autonomy?.levels ?? [],
-    });
-  }
-  return cache;
-}
-
-type Row = Record<string, unknown>;
-const num = (x: unknown) => Number(x ?? 0);
-const json = <T>(s: unknown, d: T): T => {
-  if (typeof s !== 'string') return d;
-  try {
-    return JSON.parse(s) as T;
-  } catch {
-    return d;
-  }
-};
-
-/** Merged length of intervals, clipped to [from, to]. */
-function covered(spans: [number, number][], from: number, to: number): number {
-  const xs = spans.map(([a, b]) => [Math.max(a, from), Math.min(b, to)] as [number, number]).filter(([a, b]) => b > a).sort((p, q) => p[0] - q[0]);
-  let total = 0;
-  let end = -Infinity;
-  for (const [a, b] of xs) {
-    if (b <= end) continue;
-    total += b - Math.max(a, end);
-    end = b;
-  }
-  return total;
-}
-
-/** MET-43: `numbers: {name: number}` at the top of a run's outputs or inside one of them. */
-export function numbersOf(outputs: Record<string, unknown>): Record<string, number> {
-  const out: Record<string, number> = {};
-  const take = (o: unknown) => {
-    if (!o || typeof o !== 'object' || Array.isArray(o)) return;
-    for (const [k, v] of Object.entries(o as Record<string, unknown>)) if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
-  };
-  take(outputs.numbers);
-  for (const v of Object.values(outputs)) if (v && typeof v === 'object' && !Array.isArray(v)) take((v as Record<string, unknown>).numbers);
-  return out;
-}
-
-/** MET-35: everything the measures read, one query per table. */
-export function loadFacts(store: Store, now: number): { flows: Map<string, FlowFacts>; versions: Map<number, VersionFact> } {
-  const db = store.db;
-  const versions = versionFacts(store);
-  const items = new Map<number, ItemFact>();
-  for (const r of db.prepare('SELECT id, status, autonomy, route, version_id, created_at FROM items').all() as Row[])
-    items.set(num(r.id), {
-      id: num(r.id),
-      key: `WI-${num(r.id)}`,
-      flow: String(r.route ?? ''),
-      level: String(r.autonomy ?? ''),
-      version: num(r.version_id),
-      status: String(r.status),
-      created: num(r.created_at),
-      ended: null,
-      helped: false,
-      written: null,
-    });
-  const byItem = <T>(rows: T[], id: (r: T) => number) => {
-    const m = new Map<number, T[]>();
-    for (const r of rows) {
-      const k = id(r);
-      const list = m.get(k);
-      if (list) list.push(r);
-      else m.set(k, [r]);
-    }
-    return m;
-  };
-
-  // events that tell how a run ended or that the person stepped in
-  const events = (
-    db
-      .prepare(
-        "SELECT item_id, ts, type, data FROM events WHERE type IN ('sent_back','blocked','asks_you','op','ask_answered') OR (type = 'relayed' AND data LIKE '%\"from\":\"you\"%') ORDER BY id",
-      )
-      .all() as Row[]
-  ).map((e) => ({ item: num(e.item_id), ts: num(e.ts), type: String(e.type), data: json<Record<string, unknown>>(e.data, {}) }));
-  const eventsOf = byItem(events, (e) => e.item);
-  const ownerOp = (e: { type: string; data: Record<string, unknown> }) =>
-    e.type === 'op' && String(e.data.by ?? '').startsWith('owner') && !['note', 'name', 'upgrade'].includes(String(e.data.action));
-
-  const decisions = (db.prepare('SELECT item_id, kind, entry, ref, stage, choices, choice, comment, status, created_at, closed_at FROM decisions ORDER BY id').all() as Row[]).map((d) => ({
-    item: num(d.item_id),
-    kind: String(d.kind),
-    entry: num(d.entry),
-    ref: String(d.ref),
-    stage: String(d.stage ?? ''),
-    choices: json<string[]>(d.choices, []),
-    choice: d.choice == null ? null : String(d.choice),
-    comment: d.comment == null ? null : String(d.comment),
-    open: d.status === 'open',
-    created: num(d.created_at),
-    closed: d.closed_at == null ? null : num(d.closed_at),
-  }));
-  const decisionsOf = byItem(decisions, (d) => d.entry);
-  const approves = (d: { choices: string[]; choice: string | null }) => d.choice === (d.choices.includes('approve') ? 'approve' : d.choices[0]);
-
-  // MET-40: who helped
-  for (const d of decisions) {
-    const it = items.get(d.item);
-    if (!it || d.choice == null) continue;
-    if (HELP_KINDS.has(d.kind) || (d.kind === 'wait' && d.comment !== 'settled by poll') || (d.kind === 'approval' && !approves(d))) it.helped = true;
-  }
-  for (const e of events) {
-    const it = items.get(e.item);
-    // AGT-14: a line that held only what a terminal sent by itself (a mouse move) is no help
-    const typed = !['relayed', 'ask_answered'].includes(e.type) || !!cleanTyped(String(e.data.text ?? ''));
-    if (it && typed && (['blocked', 'asks_you', 'ask_answered', 'relayed'].includes(e.type) || ownerOp(e))) it.helped = true;
-  }
-  for (const r of db.prepare('SELECT s.item_id AS item, o.text AS text FROM owner_prompts o JOIN sessions s ON s.id = o.session_id WHERE s.item_id IS NOT NULL').all() as Row[]) {
-    const it = items.get(num(r.item));
-    if (it && !it.helped && cleanTyped(String(r.text ?? ''))) it.helped = true;
-  }
-
-  // runs (MET-35..MET-38)
-  const runs: Run[] = [];
-  const trail = byItem(db.prepare('SELECT id, item_id, ts, stage, reason FROM trail ORDER BY item_id, id').all() as Row[], (r) => num(r.item_id));
-  const notesOf = db.prepare('SELECT outputs FROM step_runs WHERE entry = ? AND status = ? ORDER BY id DESC LIMIT 1');
-  for (const [id, all] of trail) {
-    const it = items.get(id);
-    if (!it) continue;
-    const line = versions.get(it.version)?.routes.get(it.flow)?.stages ?? [];
-    const rows = all.filter((r) => !CAP.test(String(r.reason)) || FINALS.has(String(r.stage)));
-    const finals = rows.filter((r) => FINALS.has(String(r.stage)));
-    if (FINALS.has(it.status) && finals.length) it.ended = num(finals.at(-1)?.ts);
-    const evs = eventsOf.get(id) ?? [];
-    // the person kept a blocked task waiting until they acted
-    const blocks: [number, number][] = evs
-      .filter((e) => e.type === 'blocked')
-      .map((b) => [b.ts, evs.find((e) => e.ts >= b.ts && ownerOp(e))?.ts ?? Infinity]);
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i];
-      const step = String(r.stage);
-      if (FINALS.has(step) || step.startsWith('@')) continue;
-      const start = num(r.ts);
-      // a cap row names the step the task was going to; it still says where the run sent it
-      const next = all.find((x) => num(x.id) > num(r.id));
-      const end = next ? num(next.ts) : null;
-      let result: Run['result'] = null;
-      let why: string | null = null;
-      const to = next ? String(next.stage) : null;
-      if (next && to) {
-        const reason = String(next.reason);
-        const at = line.indexOf(step);
-        const there = line.indexOf(to);
-        if (to === 'cancelled' || MOVED.test(reason)) result = 'moved';
-        else if (to === 'done') result = 'yes';
-        else if (to === 'dropped' || to.startsWith('@')) result = 'no';
-        else if (at >= 0 && there >= 0) result = there > at ? 'yes' : 'back';
-        else result = reason.startsWith(`${step}: pass`) ? 'yes' : 'back';
-        if (result === 'back') {
-          const sent = evs.find((e) => e.type === 'sent_back' && e.data.from === step && e.ts >= start && e.ts <= (end as number));
-          if (sent?.data.by === 'you') result = 'yours';
-          else if (sent) why = String(sent.data.why ?? '');
-          else {
-            // version 2: the outcome, with what the step's report said
-            const word = reason.startsWith(`${step}: `) ? reason.slice(step.length + 2).split(' → ')[0] : reason;
-            const o = json<Record<string, unknown>>((notesOf.get(num(r.id), 'passed') as Row | undefined)?.outputs, {});
-            const v = o.verdict as { notes?: unknown } | undefined;
-            const notes = typeof o.why === 'string' && o.why.trim() ? o.why.trim() : typeof v?.notes === 'string' ? v.notes.trim() : '';
-            why = notes ? `${word}: ${notes}` : word;
-          }
-        }
-      }
-      const until = end ?? now;
-      const asked: [number, number][] = (decisionsOf.get(num(r.id)) ?? []).filter((d) => d.item === id && d.kind !== 'wait').map((d) => [d.created, d.closed ?? until]);
-      const waiting = covered([...asked, ...blocks], start, until);
-      runs.push({ item: it, step, entry: num(r.id), start, end, result, to: result === 'moved' ? null : to, why, working: until - start - waiting, waiting });
-    }
-  }
-
-  const approvals: Approval[] = decisions
-    .filter((d) => d.kind === 'approval' && items.has(d.item))
-    .map((d) => {
-      const by = d.choice == null ? null : d.comment && AUTO.test(d.comment) ? 'level' : 'you';
-      return { item: items.get(d.item) as ItemFact, ref: d.ref, stage: d.stage, at: d.created, by, waited: (d.closed ?? d.created) - d.created, as_is: approves(d) };
-    });
-
-  // agents (MET-42) and the steps' own numbers (MET-43)
-  const agentRuns: AgentRun[] = [];
-  const numbers: Num[] = [];
-  for (const r of db
-    .prepare("SELECT item_id, stage, actor, status, error, started_at, ended_at, CASE WHEN outputs LIKE '%\"numbers\"%' THEN outputs END AS outputs FROM step_runs ORDER BY id")
-    .all() as Row[]) {
-    const it = items.get(num(r.item_id));
-    if (!it) continue;
-    const actor = r.actor == null ? '' : String(r.actor);
-    const done = r.status === 'passed' || r.status === 'failed';
-    if (actor && done && versions.get(it.version)?.agents.has(actor))
-      agentRuns.push({ item: it, agent: actor, at: num(r.started_at), failed: r.status === 'failed' && !/^(interrupted|cancelled)/.test(String(r.error ?? '')) });
-    if (r.outputs && r.status === 'passed')
-      for (const [name, value] of Object.entries(numbersOf(json(r.outputs, {}))))
-        numbers.push({ item: it, step: String(r.stage), name, at: num(r.ended_at ?? r.started_at), value });
-  }
-
-  // a conversation continued by several runs keeps one running total: each session counts what it added
-  const uses: Use[] = [];
-  const totals = new Map<string, { written: number; read: number; cached: number }>();
-  for (const s of db.prepare("SELECT item_id, role, name, actor, agent_session, flags, started_at FROM sessions WHERE item_id IS NOT NULL AND flags LIKE '%\"usage\"%' ORDER BY started_at").all() as Row[]) {
-    const it = items.get(num(s.item_id));
-    const u = json<{ usage?: { output?: number; input?: number; cached?: number } }>(s.flags, {}).usage;
-    if (!it || !u) continue;
-    const cur = { written: num(u.output), read: num(u.input), cached: num(u.cached) };
-    const conv = s.agent_session ? `${it.id}:${String(s.agent_session)}` : null;
-    const prev = (conv && totals.get(conv)) || { written: 0, read: 0, cached: 0 };
-    if (conv) totals.set(conv, cur);
-    const add = { written: Math.max(0, cur.written - prev.written), read: Math.max(0, cur.read - prev.read), cached: Math.max(0, cur.cached - prev.cached) };
-    uses.push({ item: it, agent: String(s.actor ?? s.name ?? s.role), at: num(s.started_at), ...add });
-    it.written = (it.written ?? 0) + add.written;
-  }
-
-  const flows = new Map<string, FlowFacts>();
-  const of = (it: ItemFact) => {
-    let f = flows.get(it.flow);
-    if (!f) flows.set(it.flow, (f = { flow: it.flow, items: [], runs: [], approvals: [], agentRuns: [], uses: [], numbers: [] }));
-    return f;
-  };
-  for (const it of items.values()) of(it).items.push(it);
-  for (const r of runs) of(r.item).runs.push(r);
-  for (const a of approvals) of(a.item).approvals.push(a);
-  for (const a of agentRuns) of(a.item).agentRuns.push(a);
-  for (const u of uses) of(u.item).uses.push(u);
-  for (const n of numbers) of(n.item).numbers.push(n);
-  return { flows, versions };
-}
-
-// ------------------------------------------------------------ slices (MET-44)
-
-/** The tasks and times one column of the comparison covers. */
-export interface Slice {
-  label: string;
-  from: number;
-  to: number;
-  /** by change: the flow versions this side covers */
-  versions?: Set<number>;
-  weeks: number;
-}
-
-export const inSlice = (s: Slice, it: ItemFact, ts: number) => ts >= s.from && ts < s.to && (!s.versions || s.versions.has(it.version));
-
-// ------------------------------------------------------------ values
-
-export type Value =
-  | { kind: 'count'; n: number }
-  | { kind: 'rate'; n: number; of: number; split?: Record<string, number>; notes?: Note[] }
-  | { kind: 'time'; count: number; median: number; slowest: number; slowest_item: string | null }
-  | { kind: 'amount'; count: number; median: number; total: number; latest: number | null; unit?: 'tokens' }
-  | { kind: 'per_week'; n: number; weeks: number };
-
-export interface Note {
+/** One thing that happened: when, how much, and which task it belongs to. */
+export interface Sample {
   ts: number;
-  item: string;
-  to: string | null;
-  text: string;
+  v: number;
+  item: ItemFact | null;
+  /** the row's labels, in the order of `by` */
+  row: string[];
+  agents?: string[];
 }
 
-const median = (xs: number[]) => {
-  if (!xs.length) return 0;
-  const s = [...xs].sort((a, b) => a - b);
-  const m = s.length >> 1;
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-};
-
-function time(xs: { ms: number; item: string }[]): Value {
-  const top = xs.reduce<{ ms: number; item: string } | null>((a, x) => (!a || x.ms > a.ms ? x : a), null);
-  return { kind: 'time', count: xs.length, median: median(xs.map((x) => x.ms)), slowest: top?.ms ?? 0, slowest_item: top?.item ?? null };
+/** For a metric that is a state, not an event: one stretch in which a task or agent was there. */
+export interface Stretch {
+  from: number;
+  /** null: still there */
+  to: number | null;
+  item: ItemFact;
+  row: string[];
 }
 
-function amount(xs: { v: number; at: number }[], unit?: 'tokens'): Value {
-  const latest = xs.reduce<{ v: number; at: number } | null>((a, x) => (!a || x.at >= a.at ? x : a), null);
-  return { kind: 'amount', count: xs.length, median: median(xs.map((x) => x.v)), total: xs.reduce((n, x) => n + x.v, 0), latest: latest?.v ?? null, ...(unit ? { unit } : {}) };
-}
+/** How samples become a figure: a count (of tasks, with `distinct`), a share of yes, the median time,
+ * the average, the median amount, a count per week, or how many at a moment. */
+export type Kind = 'count' | 'share' | 'time' | 'average' | 'amount' | 'per_week' | 'level';
+export type Unit = 'tasks' | 'runs' | 'ms' | 'tokens' | 'number' | 'agents' | 'pull requests' | 'deployments' | 'incidents' | 'findings' | 'approvals' | 'repositories' | 'actions' | 'commands' | 'times';
+/** Where the facts come from: Towercab's records, GitHub, a plugin of the flow, or a step's report. */
+export type From = 'records' | 'github' | 'outside' | 'reported';
 
-function group<T>(xs: T[], key: (x: T) => string): Map<string, T[]> {
-  const m = new Map<string, T[]>();
-  for (const x of xs) {
-    const k = key(x);
-    const list = m.get(k);
-    if (list) list.push(x);
-    else m.set(k, [x]);
-  }
-  return m;
-}
-
-const mapValues = <T>(m: Map<string, T[]>, f: (xs: T[]) => Value) => new Map([...m].map(([k, xs]) => [k, f(xs)]));
-const levelName = (l: string) => l || 'no level';
-const finished = (f: FlowFacts, s: Slice) => f.items.filter((i) => i.status === 'done' && i.ended != null && inSlice(s, i, i.ended));
-
-// ------------------------------------------------------------ the measures (MET-36..MET-43, MET-47)
-
-export type Per = 'step' | 'approval' | 'flow' | 'level' | 'agent' | 'number';
-
-export interface Measure {
-  id: string;
+export interface Metric {
+  /** stable: never renamed once shipped */
+  name: string;
   title: string;
-  per: Per;
   /** what it means, in a sentence */
   text: string;
-  /** the value for each row (a step, an approval, …) of one flow in one slice */
-  of(f: FlowFacts, s: Slice): Map<string, Value>;
-  /** how the value reads, when not the default of its kind */
-  format?(v: Value): string;
+  unit: Unit;
+  kind: Kind;
+  by: Label[];
+  panel: PanelId;
+  from: From;
+  /** the playbook metrics it stands for (MET-74) */
+  playbook?: number[];
+  /** a task counts once: for a share, it is a yes when any of its samples is */
+  distinct?: boolean;
+  /** its samples name their agents, so the agent filter applies */
+  agent?: boolean;
+  /** recorded only from the first start that knows ENG-40: the figure says from when */
+  recorded?: boolean;
+  /** said when its facts are there but nothing of this kind happened */
+  none: string;
+  /** what else must be there before it can be measured, when it is not; null when it can be */
+  lacks?(f: Facts): string | null;
+  /** `all`: the facts before any filter */
+  of?(f: Facts, all: Facts): Sample[];
+  stretches?(f: Facts, all: Facts): Stretch[];
 }
 
-const runsIn = (f: FlowFacts, s: Slice) => f.runs.filter((r) => inSlice(s, r.item, r.start));
+// ------------------------------------------------------------ helpers over the facts
 
-export const MEASURES: Measure[] = [
+const isBack = (r: Run) => r.result === 'back';
+const at = (r: Run) => `${r.item.flow}\0${r.step}`;
+export const done = (f: Facts) => f.items.filter((i) => i.status === 'done' && i.ended !== null);
+const stage = (f: Facts, r: { item: ItemFact; step: string }): StageFact | undefined => f.versions.get(r.item.version)?.stages.get(r.step);
+
+/** One value per facts object, so metrics that share a reading do it once. */
+function once<T>(make: (f: Facts) => T): (f: Facts) => T {
+  const seen = new WeakMap<Facts, T>();
+  return (f) => {
+    let v = seen.get(f);
+    if (v === undefined) seen.set(f, (v = make(f)));
+    return v;
+  };
+}
+
+export const reasonsOf = once((f: Facts): Reason[] => reasons(f.runs));
+
+const byItem = <T extends { item: ItemFact }>(xs: T[]): Map<number, T[]> => {
+  const m = new Map<number, T[]>();
+  for (const x of xs) {
+    const l = m.get(x.item.id);
+    if (l) l.push(x);
+    else m.set(x.item.id, [x]);
+  }
+  return m;
+};
+const runsOf = once((f: Facts) => byItem(f.runs));
+const actsOf = once((f: Facts) => byItem(f.acts));
+const prsOf = once((f: Facts) => byItem(f.prs));
+const backs = once((f: Facts) => {
+  const n = new Map<number, number>();
+  for (const r of f.runs) if (isBack(r)) n.set(r.item.id, (n.get(r.item.id) ?? 0) + 1);
+  return n;
+});
+const openedOf = once((f: Facts) => byItem(f.opened));
+const merges = (all: Facts, i: ItemFact): number[] => (prsOf(all).get(i.id) ?? []).flatMap((p) => (p.merged_at === null ? [] : [p.merged_at]));
+/** MET-71: when the whole task was merged: its last merge, and null while one of its pull requests is
+ * open or GitHub has not said yet. Takes the facts before any filter, so that none of them is missed. */
+const mergedAt = (all: Facts, i: ItemFact): number | null => {
+  const prs = prsOf(all).get(i.id) ?? [];
+  const told = new Set(prs.map((p) => p.url));
+  if (prs.some((p) => p.state === 'OPEN') || (openedOf(all).get(i.id) ?? []).some((o) => !told.has(o.url))) return null;
+  const ts = merges(all, i);
+  return ts.length ? Math.max(...ts) : null;
+};
+
+/** The first run of each step by each task that said yes or sent back (MET-36). */
+const firstRuns = once((f: Facts) => {
+  const first = new Map<string, Run>();
+  for (const r of f.runs) {
+    if (!r.result || r.result === 'moved' || r.result === 'yours') continue;
+    const k = `${r.item.id}\0${r.step}`;
+    if (!first.has(k)) first.set(k, r);
+  }
+  return [...first.values()];
+});
+
+/** Runs that hit trouble, and whether the step passed later without the person doing anything. */
+function solved(f: Facts, trouble: (r: Run) => boolean): Sample[] {
+  return f.runs.filter(trouble).flatMap((r) => {
+    if (r.end === null) return [];
+    const later = r.result === 'yes' ? r : (runsOf(f).get(r.item.id) ?? []).find((x) => x.start >= (r.end as number) && x.step === r.step && x.result === 'yes');
+    // still being fixed: not known yet
+    if (!later && r.item.ended === null) return [];
+    const until = later?.end ?? (r.item.ended as number);
+    const helped = (actsOf(f).get(r.item.id) ?? []).some((a) => a.at >= r.start && a.at <= until);
+    return [{ ts: r.end, v: later && !helped ? 1 : 0, item: r.item, row: [], agents: r.agents }];
+  });
+}
+
+/** How many agents ran at a moment, of all flows. */
+const atOnce = once((f: Facts) => {
+  const from = f.agentRuns.map((a) => a.from).sort((a, b) => a - b);
+  const to = f.agentRuns.map((a) => a.end ?? Infinity).sort((a, b) => a - b);
+  const until = (xs: number[], t: number) => {
+    let lo = 0;
+    let hi = xs.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (xs[mid] <= t) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  return (t: number) => until(from, t) - until(to, t);
+});
+
+/** WF-36: the numbers steps report that stand for one playbook metric. */
+const reported = (metric: string) => (f: Facts): Sample[] => {
+  const latest = [...f.versions.values()].at(-1)?.stands_for ?? {};
+  return f.numbers.filter((n) => (latest[`${n.step}.${n.name}`] ?? latest[n.name]) === metric).map((n) => ({ ts: n.at, v: n.value, item: n.item, row: [] }));
+};
+const lacksNumber = (metric: string, what: string) => (f: Facts) =>
+  Object.values([...f.versions.values()].at(-1)?.stands_for ?? {}).includes(metric)
+    ? null
+    : `No step reports ${what}. Let a step report it as a number (\`numbers\` in its report) and name that number in the flow's settings: \`numbers: { <number>: ${metric} }\`.`;
+
+const kinds = (f: Facts, kind: string) => f.outside.filter((x) => x.kind === kind);
+/** environments that serve people: those named production, or all when none is */
+const production = once((f: Facts) => {
+  const named = new Set(f.deployments.filter((d) => /^prod/i.test(d.environment)).map((d) => d.repo));
+  return f.deployments.filter((d) => !named.has(d.repo) || /^prod/i.test(d.environment));
+});
+/** INACTIVE: it worked, and a newer one took its place */
+const worked = (state: string) => ['SUCCESS', 'ACTIVE', 'INACTIVE'].includes(state);
+
+const lacksPlugin = (what: string) => (f: Facts) =>
+  f.outside.length ? null : `Nothing brings in ${what}. Add a plugin under \`facts\` in the flow's settings that says what happened (the README shows one).`;
+const lacksLink = (f: Facts) =>
+  f.links.length ? null : 'No task is known to build on the result of another. Towercab sees it when the pull request of one task adds a file and the ticket of a later task points to that file.';
+
+const PARTS = ['work', 'you', 'system', 'queue'] as const;
+
+// ------------------------------------------------------------ the metrics
+
+/** Adding a metric is one entry here; the page and the command show it. */
+export const METRICS: Metric[] = [
+  // A. Where is it stuck?
   {
-    id: 'tasks',
-    title: 'Tasks',
-    per: 'step',
-    text: 'Tasks that ran the step.',
-    of: (f, s) => mapValues(group(runsIn(f, s), (r) => r.step), (rs) => ({ kind: 'count', n: new Set(rs.map((r) => r.item.id)).size })),
+    name: 'step_time',
+    title: 'Usual time in the step',
+    text: 'How long a task stays in the step each time, everything included: the median, the usual range and the slowest.',
+    unit: 'ms',
+    kind: 'time',
+    by: ['step'],
+    panel: 'stuck',
+    from: 'records',
+    agent: true,
+    none: 'No task went through a step in this time.',
+    of: (f) => f.runs.filter((r) => r.end !== null && r.result !== 'yours').map((r) => ({ ts: r.end as number, v: (r.end as number) - r.start, item: r.item, row: [at(r)], agents: r.agents })),
+  },
+
+  // B. Where does the time go?
+  {
+    name: 'task_time',
+    title: 'Start to finish',
+    text: 'How long finished tasks took from start to finish: the median, the usual range and the slowest.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'time',
+    from: 'records',
+    none: 'No task finished in this time.',
+    of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: (i.ended as number) - i.began, item: i, row: [] })),
   },
   {
-    id: 'right_first_time',
-    title: 'Right first time',
-    per: 'step',
-    text: 'Tasks whose first run of the step said yes. From the first-pass success rate.',
-    of: (f, s) => {
-      const first = new Map<string, Run>();
-      for (const r of f.runs) {
-        if (!r.result || r.result === 'moved' || r.result === 'yours') continue;
-        const k = `${r.step}\0${r.item.id}`;
-        if (!first.has(k)) first.set(k, r);
-      }
-      const rs = [...first.values()].filter((r) => inSlice(s, r.item, r.start));
-      return mapValues(group(rs, (r) => r.step), (xs) => ({ kind: 'rate', n: xs.filter((r) => r.result === 'yes').length, of: xs.length }));
+    name: 'task_time_split',
+    title: 'Where the time of a finished task went',
+    text: 'The average finished task from start to finish: agents working, waiting for you, waiting for checks or another system, waiting for a free agent slot.',
+    unit: 'ms',
+    kind: 'average',
+    by: ['part'],
+    panel: 'time',
+    from: 'records',
+    none: 'No task finished in this time.',
+    of: (f) => done(f).flatMap((i) => PARTS.map((p) => ({ ts: i.ended as number, v: i.parts[p], item: i, row: [p] }))),
+  },
+  {
+    name: 'step_time_split',
+    title: 'Where the time goes in each step',
+    text: 'The average run of each step, split the same way.',
+    unit: 'ms',
+    kind: 'average',
+    by: ['step', 'part'],
+    panel: 'time',
+    from: 'records',
+    agent: true,
+    none: 'No task went through a step in this time.',
+    of: (f) => f.runs.filter((r) => r.end !== null && r.result !== 'yours').flatMap((r) => PARTS.map((p) => ({ ts: r.end as number, v: r.parts[p], item: r.item, row: [at(r), p], agents: r.agents }))),
+  },
+  {
+    name: 'time_to_merge',
+    title: 'Task start to merged pull request',
+    text: 'From the start of a task to the merge of its pull request, or of the last one when it has several.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'time',
+    from: 'github',
+    playbook: [1],
+    none: 'No pull request of a task was merged in this time.',
+    of: (f, all) => f.items.flatMap((i) => {
+      const m = mergedAt(all, i);
+      return m === null ? [] : [{ ts: m, v: m - i.began, item: i, row: [] }];
+    }),
+  },
+  {
+    name: 'linked_result_time',
+    title: 'From one result to the next',
+    text: 'From the merge of one task’s pull request to the merge of the task that builds on it.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'time',
+    from: 'github',
+    playbook: [4],
+    lacks: lacksLink,
+    none: 'No task that builds on another was merged in this time.',
+    of: (f, all) => f.links.flatMap((l) => {
+      const [a, b] = [mergedAt(all, l.from), mergedAt(all, l.to)];
+      return a === null || b === null || b < a ? [] : [{ ts: b, v: b - a, item: l.to, row: [] }];
+    }),
+  },
+  {
+    name: 'approval_to_end',
+    title: 'First approval to finished',
+    text: 'From the first approval of a task to its end, for finished tasks.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'time',
+    from: 'records',
+    playbook: [7],
+    none: 'No task with an approval finished in this time.',
+    of: (f) => {
+      const first = new Map<number, number>();
+      for (const a of f.approvals) if (a.closed !== null && a.by && a.as_is) first.set(a.item.id, Math.min(first.get(a.item.id) ?? Infinity, a.closed));
+      return done(f).flatMap((i) => (first.has(i.id) ? [{ ts: i.ended as number, v: Math.max(0, (i.ended as number) - (first.get(i.id) as number)), item: i, row: [] }] : []));
     },
   },
   {
-    id: 'sent_back',
-    title: 'Sent back',
-    per: 'step',
-    text: 'Tasks the step sent back at least once, where to, and why. From the rework cycles per change.',
-    of: (f, s) =>
-      mapValues(group(runsIn(f, s), (r) => r.step), (rs) => {
-        const back = rs.filter((r) => r.result === 'back');
-        const split: Record<string, number> = {};
-        for (const r of back) split[r.to ?? ''] = (split[r.to ?? ''] ?? 0) + 1;
-        const notes = back
-          .sort((a, b) => (b.end ?? 0) - (a.end ?? 0))
-          .slice(0, 5)
-          .map((r) => ({ ts: r.end ?? r.start, item: r.item.key, to: r.to, text: r.why || 'it gave no reason' }));
-        return { kind: 'rate', n: new Set(back.map((r) => r.item.id)).size, of: new Set(rs.map((r) => r.item.id)).size, split, notes };
+    name: 'review_time_agents',
+    title: 'Review time, by agents',
+    text: 'How long an agent worked on each review: a step in which an agent says yes or no to the work.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'time',
+    from: 'records',
+    playbook: [18],
+    agent: true,
+    none: 'No agent reviewed work in this time.',
+    of: (f) => f.runs.filter((r) => r.end !== null && r.agents.length > 0 && stage(f, r)?.judge === 'agent').map((r) => ({ ts: r.end as number, v: r.parts.work, item: r.item, row: [], agents: r.agents })),
+  },
+  {
+    name: 'review_time_people',
+    title: 'Review time, by people',
+    text: 'From opening a pull request to the first review a person gave it on GitHub.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'time',
+    from: 'github',
+    playbook: [18],
+    none: 'No person reviewed a pull request on GitHub in this time.',
+    of: (f) => f.prs.filter((p) => p.reviewed_at !== null && p.opened_at !== null).map((p) => ({ ts: p.reviewed_at as number, v: (p.reviewed_at as number) - (p.opened_at as number), item: p.item, row: [] })),
+  },
+  {
+    name: 'time_to_first_review',
+    title: 'Work ready to first answer',
+    text: 'From the moment the work was ready to the first answer of the next step that judges it, once per task.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'time',
+    from: 'records',
+    playbook: [23],
+    none: 'No step judged work in this time.',
+    of: (f) =>
+      [...runsOf(f).values()].flatMap((rs) => {
+        const r = rs.find((x) => x.end !== null && !!stage(f, x)?.judge && (x.result === 'yes' || x.result === 'back'));
+        return r ? [{ ts: r.end as number, v: (r.end as number) - r.start, item: r.item, row: [] }] : [];
       }),
-    format: (v) => (v.kind === 'rate' ? `${rate(v)}${Object.keys(v.split ?? {}).length ? ` · ${Object.entries(v.split ?? {}).map(([k, n]) => `to ${k} ${n}`).join(', ')}` : ''}` : text(v)),
   },
   {
-    id: 'working',
-    title: 'Working',
-    per: 'step',
-    text: 'How long one run of the step worked, apart from waiting for you: the median and the slowest.',
-    of: (f, s) => mapValues(group(runsIn(f, s).filter((r) => r.end != null), (r) => r.step), (rs) => time(rs.map((r) => ({ ms: r.working, item: r.item.key })))),
+    name: 'time_to_pull_request',
+    title: 'Task start to pull request',
+    text: 'From the start of a task to its pull request, ready for review.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'time',
+    from: 'records',
+    playbook: [34],
+    none: 'No task opened a pull request in this time.',
+    of: (f) => f.opened.map((o) => ({ ts: o.at, v: Math.max(0, o.at - o.item.began), item: o.item, row: [] })),
+  },
+
+  // C. Is work piling up?
+  {
+    name: 'tasks_in_step',
+    title: 'Tasks in each step',
+    text: 'How many tasks were in each step at that moment. A band that grows wider is work piling up.',
+    unit: 'tasks',
+    kind: 'level',
+    by: ['step'],
+    panel: 'piling',
+    from: 'records',
+    none: 'No task was in the flow in this time.',
+    stretches: (f) => f.runs.map((r) => ({ from: r.start, to: r.end, item: r.item, row: [at(r)] })),
   },
   {
-    id: 'waiting',
-    title: 'Waiting for you',
-    per: 'step',
-    text: 'How long one run of the step waited for you (an approval, a question, a block): the median and the slowest.',
-    of: (f, s) => mapValues(group(runsIn(f, s).filter((r) => r.end != null), (r) => r.step), (rs) => time(rs.map((r) => ({ ms: r.waiting, item: r.item.key })))),
+    name: 'agents_at_once',
+    title: 'Agents at once',
+    text: 'The most agents that ran at the same moment, in all flows.',
+    unit: 'agents',
+    kind: 'level',
+    by: [],
+    panel: 'piling',
+    from: 'records',
+    playbook: [14],
+    none: 'No agent ran in this time.',
+    stretches: (_, all) => all.agentRuns.map((a) => ({ from: a.from, to: a.end, item: a.item, row: [] })),
   },
   {
-    id: 'asked',
-    title: 'Asked',
-    per: 'approval',
-    text: 'How often a task reached the approval.',
-    of: (f, s) => mapValues(group(f.approvals.filter((a) => inSlice(s, a.item, a.at)), (a) => a.ref), (as) => ({ kind: 'count', n: as.length })),
-  },
-  {
-    id: 'passed',
-    title: 'Passed without you',
-    per: 'approval',
-    text: 'Approvals a level, a remembered answer or a standing order decided without asking you.',
-    of: (f, s) => mapValues(group(f.approvals.filter((a) => inSlice(s, a.item, a.at)), (a) => a.ref), (as) => ({ kind: 'count', n: as.filter((a) => a.by === 'level').length })),
-  },
-  {
-    id: 'answer_wait',
-    title: 'Waiting for you',
-    per: 'approval',
-    text: 'From the question to your answer: the median and the slowest. From the wait time per gate.',
-    of: (f, s) => mapValues(group(f.approvals.filter((a) => a.by === 'you' && inSlice(s, a.item, a.at)), (a) => a.ref), (as) => time(as.map((a) => ({ ms: a.waited, item: a.item.key })))),
-  },
-  {
-    id: 'approved_as_is',
-    title: 'Approved as it was',
-    per: 'approval',
-    text: 'Of the approvals you answered, those you approved without sending the work back. Always yes is a sign a level could stop asking here.',
-    of: (f, s) =>
-      mapValues(group(f.approvals.filter((a) => a.by === 'you' && inSlice(s, a.item, a.at)), (a) => a.ref), (as) => ({ kind: 'rate', n: as.filter((a) => a.as_is).length, of: as.length })),
-  },
-  {
-    id: 'finished',
-    title: 'Finished, of those that ended',
-    per: 'flow',
-    text: 'Tasks that ended: finished, dropped or cancelled. From the survival rate.',
-    of: (f, s) => {
-      const ended = f.items.filter((i) => i.ended != null && FINALS.has(i.status) && inSlice(s, i, i.ended));
-      const split: Record<string, number> = {};
-      for (const i of ended) if (i.status !== 'done') split[i.status] = (split[i.status] ?? 0) + 1;
-      return new Map([[f.flow, { kind: 'rate', n: ended.filter((i) => i.status === 'done').length, of: ended.length, split }]]);
+    name: 'sent_back_by_agents_at_once',
+    title: 'Sent back, by agents at once',
+    text: 'How often a step sent work back, by how many agents ran when it started. A share that rises with the agents is quality that does not hold.',
+    unit: 'runs',
+    kind: 'share',
+    by: ['at_once'],
+    panel: 'piling',
+    from: 'records',
+    playbook: [14],
+    none: 'No step answered in this time.',
+    of: (f, all) => {
+      const n = atOnce(all);
+      return f.runs
+        .filter((r) => r.end !== null && r.agents.length > 0 && (r.result === 'yes' || isBack(r)))
+        // a moment after the start, when its own agent runs too
+        .map((r) => ({ ts: r.end as number, v: isBack(r) ? 1 : 0, item: r.item, row: [((k) => (k >= 4 ? '4 or more' : String(Math.max(1, k))))(n(Math.min(r.start + 1000, r.end as number - 1)))] }));
     },
-    format: (v) => (v.kind === 'rate' ? `${rate(v)}${Object.entries(v.split ?? {}).map(([k, n]) => ` · ${n} ${k}`).join('')}` : text(v)),
   },
   {
-    id: 'per_week',
+    name: 'finished_per_week',
     title: 'Finished per week',
-    per: 'flow',
-    text: 'Finished tasks per week. Read it beside the next line: speed alone misleads. From throughput.',
-    of: (f, s) => new Map([[f.flow, { kind: 'per_week', n: finished(f, s).length, weeks: s.weeks }]]),
+    text: 'Finished tasks per week. Read it beside the share sent back: speed alone misleads.',
+    unit: 'tasks',
+    kind: 'per_week',
+    by: [],
+    panel: 'piling',
+    from: 'records',
+    playbook: [16],
+    none: 'No task finished in this time.',
+    of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: 1, item: i, row: [] })),
   },
   {
-    id: 'finished_sent_back',
-    title: 'Sent back at least once',
-    per: 'flow',
-    text: 'Finished tasks that some step sent back at least once on the way.',
-    of: (f, s) => {
-      const done = finished(f, s);
-      const back = new Set(f.runs.filter((r) => r.result === 'back').map((r) => r.item.id));
-      return new Map([[f.flow, { kind: 'rate', n: done.filter((i) => back.has(i.id)).length, of: done.length }]]);
-    },
+    name: 'finished_sent_back',
+    title: 'Finished tasks sent back on the way',
+    text: 'Finished tasks that some step sent back at least once.',
+    unit: 'tasks',
+    kind: 'share',
+    by: [],
+    panel: 'piling',
+    from: 'records',
+    playbook: [16],
+    none: 'No task finished in this time.',
+    of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: backs(f).has(i.id) ? 1 : 0, item: i, row: [] })),
+  },
+
+  // D. Why does work come back?
+  {
+    name: 'step_sent_back',
+    title: 'Sent back by each step',
+    text: 'Tasks the step sent back at least once, of the tasks it answered.',
+    unit: 'tasks',
+    kind: 'share',
+    by: ['step'],
+    panel: 'back',
+    from: 'records',
+    distinct: true,
+    agent: true,
+    none: 'No step answered in this time.',
+    of: (f) => f.runs.filter((r) => r.end !== null && r.result !== 'yours' && r.result !== 'moved').map((r) => ({ ts: r.end as number, v: isBack(r) ? 1 : 0, item: r.item, row: [at(r)], agents: r.agents })),
   },
   {
-    id: 'without_help',
-    title: 'Without your help',
-    per: 'flow',
-    text: 'Finished tasks where nobody did more than the approvals their level asks for. From the share resolved without a human.',
-    of: (f, s) => {
-      const done = finished(f, s);
-      return new Map([[f.flow, { kind: 'rate', n: done.filter((i) => !i.helped).length, of: done.length }]]);
-    },
+    name: 'sent_back_to',
+    title: 'From where to where',
+    text: 'How many times each step sent work back, and to which step.',
+    unit: 'times',
+    kind: 'count',
+    by: ['step', 'to'],
+    panel: 'back',
+    from: 'records',
+    agent: true,
+    none: 'No step sent work back in this time.',
+    of: (f) => f.runs.filter(isBack).map((r) => ({ ts: r.end as number, v: 1, item: r.item, row: [at(r), `${r.item.flow}\0${r.to ?? ''}`], agents: r.agents })),
   },
   {
-    id: 'tokens_per_task',
+    name: 'step_right_first_time',
+    title: 'Right first time',
+    text: 'Tasks whose first run of the step said yes.',
+    unit: 'tasks',
+    kind: 'share',
+    by: ['step'],
+    panel: 'back',
+    from: 'records',
+    agent: true,
+    none: 'No step answered in this time.',
+    of: (f) => firstRuns(f).map((r) => ({ ts: r.end as number, v: r.result === 'yes' ? 1 : 0, item: r.item, row: [at(r)], agents: r.agents })),
+  },
+  {
+    name: 'finished_first_pass',
+    title: 'Finished in one pass',
+    text: 'Finished tasks that no step sent back.',
+    unit: 'tasks',
+    kind: 'share',
+    by: [],
+    panel: 'back',
+    from: 'records',
+    playbook: [6],
+    none: 'No task finished in this time.',
+    of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: backs(f).has(i.id) ? 0 : 1, item: i, row: [] })),
+  },
+  {
+    name: 'sent_back_per_task',
+    title: 'Times sent back per task',
+    text: 'How many times a finished task was sent back on the way, on average.',
+    unit: 'number',
+    kind: 'average',
+    by: [],
+    panel: 'back',
+    from: 'records',
+    playbook: [8],
+    none: 'No task finished in this time.',
+    of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: backs(f).get(i.id) ?? 0, item: i, row: [] })),
+  },
+  {
+    name: 'checks_right_first_time',
+    title: 'Checks right first time',
+    text: 'Tasks whose first wait for the checks of a pull request ended in yes.',
+    unit: 'tasks',
+    kind: 'share',
+    by: [],
+    panel: 'back',
+    from: 'records',
+    playbook: [17],
+    lacks: (f) => ([...f.versions.values()].some((v) => [...v.stages.values()].some((s) => s.checks)) ? null : 'No step of the flow waits for the checks of a pull request. A step with `github: wait_for_checks` fills this.'),
+    none: 'No pull request finished its checks in this time.',
+    of: (f) => firstRuns(f).filter((r) => stage(f, r)?.checks).map((r) => ({ ts: r.end as number, v: r.result === 'yes' ? 1 : 0, item: r.item, row: [] })),
+  },
+  {
+    name: 'repeated_reasons',
+    title: 'Sent back for a reason seen before',
+    text: 'Of the times work was sent back, those for a reason alike to one another task had before.',
+    unit: 'times',
+    kind: 'share',
+    by: [],
+    panel: 'back',
+    from: 'records',
+    playbook: [10],
+    agent: true,
+    none: 'No step sent work back in this time.',
+    of: (f) => reasonsOf(f).flatMap((g) => g.runs.map((r, i) => ({ ts: r.end as number, v: g.runs.slice(0, i).some((x) => x.item.id !== r.item.id) ? 1 : 0, item: r.item, row: [], agents: r.agents }))),
+  },
+  {
+    name: 'reason_to_new_instructions',
+    title: 'Repeated reason to new instructions',
+    text: 'From the second task sent back for one reason to the next change of the instructions of the agent the work went back to.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'back',
+    from: 'records',
+    playbook: [12],
+    none: 'No repeated reason was followed by new instructions for the agent concerned. Instructions kept outside the flow are not seen here.',
+    of: (f) =>
+      reasonsOf(f).flatMap((g) => {
+        const second = g.runs.find((r, i) => g.runs.slice(0, i).some((x) => x.item.id !== r.item.id));
+        if (!second?.to) return [];
+        const agents = stage(f, { item: second.item, step: second.to })?.agents ?? [];
+        const c = f.changes.find((x) => x.flow === g.flow && x.ts >= (second.end as number) && x.told.some((a) => agents.includes(a)));
+        return c ? [{ ts: c.ts, v: c.ts - (second.end as number), item: second.item, row: [] }] : [];
+      }),
+  },
+  {
+    name: 'result_changed_later',
+    title: 'Result changed after others built on it',
+    text: 'Results another task was built on that were changed on the main branch after that task began.',
+    unit: 'tasks',
+    kind: 'share',
+    by: [],
+    panel: 'back',
+    from: 'github',
+    playbook: [3, 5],
+    distinct: true,
+    lacks: lacksLink,
+    none: 'No task that builds on another began in this time.',
+    of: (f) => f.links.map((l) => ({ ts: l.to.created, v: l.changed_at === null ? 0 : 1, item: l.from, row: [] })),
+  },
+  {
+    name: 'policy_findings',
+    title: 'Findings that name a rule',
+    text: 'The number a review step reports for its findings that cite one of your rules.',
+    unit: 'number',
+    kind: 'amount',
+    by: [],
+    panel: 'back',
+    from: 'reported',
+    playbook: [13],
+    lacks: lacksNumber('policy_findings', 'how many of its findings cite a rule'),
+    none: 'No step reported it in this time.',
+    of: reported('policy_findings'),
+  },
+  {
+    name: 'eval_pass_rate',
+    title: 'Evals passed',
+    text: 'The number a step reports for the evals that passed.',
+    unit: 'number',
+    kind: 'amount',
+    by: [],
+    panel: 'back',
+    from: 'reported',
+    playbook: [20],
+    lacks: lacksNumber('eval_pass_rate', 'how many evals passed'),
+    none: 'No step reported it in this time.',
+    of: reported('eval_pass_rate'),
+  },
+  {
+    name: 'fixed_without_you',
+    title: 'Sent back, then fixed without you',
+    text: 'Of the times work was sent back, those the agents fixed without your help. One that is still being fixed is not counted.',
+    unit: 'times',
+    kind: 'share',
+    by: [],
+    panel: 'back',
+    from: 'records',
+    playbook: [24],
+    agent: true,
+    none: 'No step sent work back in this time.',
+    of: (f) => solved(f, isBack),
+  },
+  {
+    name: 'failures_without_you',
+    title: 'Failures handled without you',
+    text: 'Failed checks and technical problems that were solved without asking you.',
+    unit: 'times',
+    kind: 'share',
+    by: [],
+    panel: 'back',
+    from: 'records',
+    playbook: [28],
+    agent: true,
+    none: 'No check failed and no technical problem came up in this time.',
+    of: (f) => solved(f, (r) => r.problem || (isBack(r) && !!stage(f, r)?.checks)),
+  },
+  {
+    name: 'agent_problems',
+    title: 'Technical problems, by agent',
+    text: 'Runs of the agent that ended in a technical problem (it stopped, timed out or gave no valid report), not in a "no".',
+    unit: 'runs',
+    kind: 'share',
+    by: ['agent'],
+    panel: 'back',
+    from: 'records',
+    agent: true,
+    none: 'No agent finished a run in this time.',
+    of: (f) => f.agentRuns.filter((a) => a.done).map((a) => ({ ts: a.end ?? a.at, v: a.failed ? 1 : 0, item: a.item, row: [a.agent], agents: [a.agent] })),
+  },
+  {
+    name: 'agent_tokens',
+    title: 'Tokens written, by agent',
+    text: 'Tokens the agent wrote in one run: the median. Tokens, never money. A jump often comes with work that goes round in circles.',
+    unit: 'tokens',
+    kind: 'amount',
+    by: ['agent'],
+    panel: 'back',
+    from: 'records',
+    agent: true,
+    none: 'No agent said how many tokens it wrote in this time.',
+    of: (f) => f.uses.map((u) => ({ ts: u.at, v: u.written, item: u.item, row: [u.agent], agents: [u.agent] })),
+  },
+  {
+    name: 'tokens_per_task',
     title: 'Tokens per finished task',
-    per: 'flow',
     text: 'Tokens the agents wrote for one finished task: the median. Tokens, never money.',
-    of: (f, s) => new Map([[f.flow, amount(finished(f, s).filter((i) => i.written != null).map((i) => ({ v: i.written as number, at: i.ended as number })), 'tokens')]]),
-    format: (v) => (v.kind === 'amount' ? (v.count ? `${tokens(v.median)} a task` : 'not known') : text(v)),
+    unit: 'tokens',
+    kind: 'amount',
+    by: [],
+    panel: 'back',
+    from: 'records',
+    none: 'No finished task has known tokens in this time.',
+    of: (f) => done(f).filter((i) => i.written !== null).map((i) => ({ ts: i.ended as number, v: i.written as number, item: i, row: [] })),
   },
   {
-    id: 'level_finished',
-    title: 'Finished',
-    per: 'level',
-    text: 'Tasks at this level that finished.',
-    of: (f, s) => mapValues(group(finished(f, s), (i) => levelName(i.level)), (is) => ({ kind: 'count', n: is.length })),
-  },
-  {
-    id: 'level_without_help',
-    title: 'Without your help',
-    per: 'level',
-    text: 'Finished tasks at this level where nobody did more than the approvals the level asks for.',
-    of: (f, s) => mapValues(group(finished(f, s), (i) => levelName(i.level)), (is) => ({ kind: 'rate', n: is.filter((i) => !i.helped).length, of: is.length })),
-  },
-  {
-    id: 'level_approved_as_is',
-    title: 'Approved as it was',
-    per: 'level',
-    text: 'Of the approvals you answered for tasks at this level, those you approved without sending the work back.',
-    of: (f, s) =>
-      mapValues(group(f.approvals.filter((a) => a.by === 'you' && inSlice(s, a.item, a.at)), (a) => levelName(a.item.level)), (as) => ({ kind: 'rate', n: as.filter((a) => a.as_is).length, of: as.length })),
-  },
-  {
-    id: 'agent_runs',
-    title: 'Runs',
-    per: 'agent',
-    text: 'Times the agent ran a step.',
-    of: (f, s) => mapValues(group(f.agentRuns.filter((a) => inSlice(s, a.item, a.at)), (a) => a.agent), (as) => ({ kind: 'count', n: as.length })),
-  },
-  {
-    id: 'agent_problems',
-    title: 'Technical problems',
-    per: 'agent',
-    text: 'Runs that ended in a technical problem (it stopped, timed out or gave no valid report), not a "no".',
-    of: (f, s) => mapValues(group(f.agentRuns.filter((a) => inSlice(s, a.item, a.at)), (a) => a.agent), (as) => ({ kind: 'rate', n: as.filter((a) => a.failed).length, of: as.length })),
-  },
-  {
-    id: 'agent_tokens',
-    title: 'Tokens written',
-    per: 'agent',
-    text: 'Tokens the agent wrote: the median per run and all of them. Tokens, never money.',
-    of: (f, s) => mapValues(group(f.uses.filter((u) => inSlice(s, u.item, u.at)), (u) => u.agent), (us) => amount(us.map((u) => ({ v: u.written, at: u.at })), 'tokens')),
-    format: (v) => (v.kind === 'amount' ? `${tokens(v.median)} a run · ${tokens(v.total)} in all` : text(v)),
-  },
-  {
-    id: 'number',
-    title: 'Reported',
-    per: 'number',
+    name: 'reported_number',
+    title: 'Numbers the steps report',
     text: 'Numbers a step reports about its own work (`numbers` in its report): the median and the latest.',
-    of: (f, s) => mapValues(group(f.numbers.filter((n) => inSlice(s, n.item, n.at)), (n) => `${n.step}\0${n.name}`), (ns) => amount(ns.map((n) => ({ v: n.value, at: n.at })))),
-    format: (v) => (v.kind === 'amount' ? `median ${round(v.median)} · latest ${round(v.latest ?? 0)} · ${v.count} ${v.count === 1 ? 'report' : 'reports'}` : text(v)),
+    unit: 'number',
+    kind: 'amount',
+    by: ['step', 'number'],
+    panel: 'back',
+    from: 'reported',
+    none: 'No step reported a number in this time.',
+    of: (f) => f.numbers.map((n) => ({ ts: n.at, v: n.value, item: n.item, row: [`${n.item.flow}\0${n.step}`, n.name] })),
+  },
+
+  // E. Am I the bottleneck?
+  {
+    name: 'approval_wait',
+    title: 'Wait for your answer',
+    text: 'From the question to your answer at each approval: the median, the usual range and the slowest.',
+    unit: 'ms',
+    kind: 'time',
+    by: ['approval'],
+    panel: 'you',
+    from: 'records',
+    playbook: [26],
+    none: 'You answered no approval in this time.',
+    of: (f) => f.approvals.filter((a) => a.by === 'you').map((a) => ({ ts: a.closed as number, v: a.waited, item: a.item, row: [`${a.item.flow}\0${a.ref}`] })),
+  },
+  {
+    name: 'approved_as_is',
+    title: 'Approved as it was',
+    text: 'Of the approvals you answered, those you approved without sending the work back. Always yes is a sign a level could stop asking here.',
+    unit: 'approvals',
+    kind: 'share',
+    by: ['approval'],
+    panel: 'you',
+    from: 'records',
+    none: 'You answered no approval in this time.',
+    of: (f) => f.approvals.filter((a) => a.by === 'you').map((a) => ({ ts: a.closed as number, v: a.as_is ? 1 : 0, item: a.item, row: [`${a.item.flow}\0${a.ref}`] })),
+  },
+  {
+    name: 'passed_without_you',
+    title: 'Passed without you',
+    text: 'Approvals a level, a remembered answer or a standing order decided without asking you.',
+    unit: 'approvals',
+    kind: 'share',
+    by: ['approval'],
+    panel: 'you',
+    from: 'records',
+    none: 'No task reached an approval in this time.',
+    of: (f) => f.approvals.filter((a) => a.by !== null).map((a) => ({ ts: a.closed as number, v: a.by === 'level' ? 1 : 0, item: a.item, row: [`${a.item.flow}\0${a.ref}`] })),
+  },
+  {
+    name: 'your_actions',
+    title: 'What you did',
+    text: 'Your answers, messages and actions on tasks. How long you read before is not known.',
+    unit: 'actions',
+    kind: 'count',
+    by: [],
+    panel: 'you',
+    from: 'records',
+    playbook: [15],
+    none: 'You did nothing on a task in this time.',
+    of: (f) => f.acts.map((a) => ({ ts: a.at, v: 1, item: a.item, row: [] })),
+  },
+  {
+    name: 'waited_for_you',
+    title: 'Waited for you per finished task',
+    text: 'How long a finished task waited for you in all: the median, the usual range and the slowest.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'you',
+    from: 'records',
+    playbook: [15],
+    none: 'No task finished in this time.',
+    of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: i.parts.you, item: i, row: [] })),
+  },
+  {
+    name: 'finished_without_help',
+    title: 'Finished without your help',
+    text: 'Finished tasks where nobody did more than the approvals their level asks for.',
+    unit: 'tasks',
+    kind: 'share',
+    by: [],
+    panel: 'you',
+    from: 'records',
+    none: 'No task finished in this time.',
+    of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: i.helped ? 0 : 1, item: i, row: [] })),
+  },
+
+  // F. What happened after merge?
+  {
+    name: 'finished',
+    title: 'Finished, of the tasks that ended',
+    text: 'Tasks that finished; the others were dropped or cancelled.',
+    unit: 'tasks',
+    kind: 'share',
+    by: [],
+    panel: 'merge',
+    from: 'records',
+    none: 'No task ended in this time.',
+    of: (f) => f.items.filter((i) => i.ended !== null).map((i) => ({ ts: i.ended as number, v: i.status === 'done' ? 1 : 0, item: i, row: [] })),
+  },
+  {
+    name: 'pull_requests_merged',
+    title: 'Pull requests merged',
+    text: 'Pull requests that were merged; the others were closed without a merge.',
+    unit: 'pull requests',
+    kind: 'share',
+    by: [],
+    panel: 'merge',
+    from: 'github',
+    playbook: [2],
+    none: 'No pull request was merged or closed in this time.',
+    of: (f) => f.prs.filter((p) => p.state !== 'OPEN').map((p) => ({ ts: p.merged_at ?? p.closed_at ?? f.now, v: p.state === 'MERGED' ? 1 : 0, item: p.item, row: [] })),
+  },
+  {
+    name: 'changes_reverted',
+    title: 'Merged, then reverted',
+    text: 'Merged pull requests that were taken back on the main branch later.',
+    unit: 'pull requests',
+    kind: 'share',
+    by: [],
+    panel: 'merge',
+    from: 'github',
+    none: 'No pull request was merged in this time.',
+    of: (f) => f.prs.filter((p) => p.merged_at !== null).map((p) => ({ ts: p.merged_at as number, v: p.reverted_at === null ? 0 : 1, item: p.item, row: [] })),
+  },
+  {
+    name: 'change_failures',
+    title: 'Changes that failed',
+    text: 'Merged tasks that were reverted later or had an incident.',
+    unit: 'tasks',
+    kind: 'share',
+    by: [],
+    panel: 'merge',
+    from: 'github',
+    playbook: [19, 29],
+    none: 'No pull request of a task was merged in this time.',
+    of: (f, all) => {
+      const hit = new Set(kinds(f, 'incident').flatMap((x) => (x.item ? [x.item.id] : [])));
+      return f.items.flatMap((i) => {
+        const m = mergedAt(all, i);
+        const reverted = (prsOf(all).get(i.id) ?? []).some((p) => p.reverted_at !== null);
+        return m === null ? [] : [{ ts: m, v: reverted || hit.has(i.id) ? 1 : 0, item: i, row: [] }];
+      });
+    },
+  },
+  {
+    name: 'deployments_per_week',
+    title: 'Deployments per week',
+    text: 'Deployments GitHub knows of that worked, to production where an environment has that name.',
+    unit: 'deployments',
+    kind: 'per_week',
+    by: [],
+    panel: 'merge',
+    from: 'github',
+    playbook: [29],
+    lacks: (f) => (f.deployments.length || !f.prs.length ? null : 'GitHub knows no deployments of these repositories. A deploy that creates a GitHub Deployment fills this.'),
+    none: 'Nothing was deployed in this time.',
+    of: (f) => production(f).filter((d) => worked(d.state)).map((d) => ({ ts: d.created_at, v: 1, item: f.prs.find((p) => p.merge_sha === d.sha)?.item ?? null, row: [] })),
+  },
+  {
+    name: 'merge_to_deployment',
+    title: 'Merge to deployment',
+    text: 'From the merge of a pull request to the first deployment of its repository after it that worked.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'merge',
+    from: 'github',
+    playbook: [29],
+    lacks: (f) => (f.deployments.length || !f.prs.length ? null : 'GitHub knows no deployments of these repositories. A deploy that creates a GitHub Deployment fills this.'),
+    none: 'No merged work was deployed in this time.',
+    of: (f) => {
+      const good = production(f).filter((d) => worked(d.state));
+      return f.prs.flatMap((p) => {
+        if (p.merged_at === null) return [];
+        const d = good.find((x) => x.repo === p.repo && x.sha === p.merge_sha) ?? good.find((x) => x.repo === p.repo && x.created_at >= (p.merged_at as number));
+        return d ? [{ ts: d.created_at, v: Math.max(0, d.created_at - p.merged_at), item: p.item, row: [] }] : [];
+      });
+    },
+  },
+  {
+    name: 'recovery_time',
+    title: 'Time to recover',
+    text: 'From an incident to its end.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'merge',
+    from: 'outside',
+    playbook: [29],
+    lacks: lacksPlugin('incidents'),
+    none: 'No incident ended in this time.',
+    of: (f) => kinds(f, 'incident').filter((x) => x.resolved_at !== null).map((x) => ({ ts: x.resolved_at as number, v: Math.max(0, (x.resolved_at as number) - x.ts), item: x.item ?? x.made, row: [] })),
+  },
+  {
+    name: 'plan_match',
+    title: 'Change matches its plan',
+    text: 'The number a reviewing step reports for how well the change matches its plan.',
+    unit: 'number',
+    kind: 'amount',
+    by: [],
+    panel: 'merge',
+    from: 'reported',
+    playbook: [9],
+    lacks: lacksNumber('plan_match', 'whether the change matches its plan'),
+    none: 'No step reported it in this time.',
+    of: reported('plan_match'),
+  },
+  {
+    name: 'incident_to_fix',
+    title: 'Incident to a finished guard against it',
+    text: 'From an incident to the end of the task made to guard against it.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'merge',
+    from: 'outside',
+    playbook: [21],
+    lacks: lacksPlugin('incidents'),
+    none: 'No task made for an incident finished in this time.',
+    of: (f) => kinds(f, 'incident').flatMap((x) => (x.made?.status === 'done' && x.made.ended !== null ? [{ ts: x.made.ended, v: x.made.ended - x.ts, item: x.made, row: [] }] : [])),
+  },
+  {
+    name: 'caught_before_merge',
+    title: 'Caught before merge',
+    text: 'Problems a step caught by sending work back, of all problems; the others got out as an incident or a finding on a merged task.',
+    unit: 'times',
+    kind: 'share',
+    by: [],
+    panel: 'merge',
+    from: 'outside',
+    playbook: [22, 25],
+    lacks: lacksPlugin('incidents or findings, so only what was caught is known, not what got out'),
+    none: 'No problem was caught or got out in this time.',
+    // it got out as soon as one of the task's repositories had it
+    of: (f, all) => [
+      ...f.runs.filter((r) => isBack(r) && !!stage(f, r)?.judge).map((r) => ({ ts: r.end as number, v: 1, item: r.item, row: [] })),
+      ...f.outside.filter((x) => x.item && x.ts >= Math.min(...merges(all, x.item), x.item.ended ?? Infinity)).map((x) => ({ ts: x.ts, v: 0, item: x.item, row: [] })),
+    ],
+  },
+  {
+    name: 'incidents_past_approval',
+    title: 'Incidents that passed an approval',
+    text: 'Incidents of tasks that had an approval, so the approval did not stop them.',
+    unit: 'incidents',
+    kind: 'count',
+    by: [],
+    panel: 'merge',
+    from: 'outside',
+    playbook: [27],
+    lacks: lacksPlugin('incidents'),
+    none: 'No incident came from a task with an approval in this time.',
+    of: (f) => {
+      const ok = new Set(f.approvals.filter((a) => a.by && a.as_is).map((a) => a.item.id));
+      return kinds(f, 'incident').filter((x) => x.item && ok.has(x.item.id)).map((x) => ({ ts: x.ts, v: 1, item: x.item, row: [] }));
+    },
+  },
+  {
+    name: 'commands_refused',
+    title: 'Commands refused',
+    text: 'Commands an agent tried and Towercab did not let through.',
+    unit: 'commands',
+    kind: 'count',
+    by: [],
+    panel: 'merge',
+    from: 'records',
+    playbook: [27],
+    recorded: true,
+    none: 'Towercab refused no command in this time.',
+    of: (f) => f.refused.map((r) => ({ ts: r.at, v: 1, item: r.item, row: [] })),
+  },
+  {
+    name: 'incident_to_task',
+    title: 'Alert to the task made for it',
+    text: 'From an incident to the start of the task made for it.',
+    unit: 'ms',
+    kind: 'time',
+    by: [],
+    panel: 'merge',
+    from: 'outside',
+    playbook: [30],
+    lacks: lacksPlugin('incidents'),
+    none: 'No task was made for an incident in this time.',
+    of: (f) => kinds(f, 'incident').flatMap((x) => (x.made ? [{ ts: x.made.created, v: x.made.created - x.ts, item: x.made, row: [] }] : [])),
+  },
+  {
+    name: 'source_finished',
+    title: 'Finished, by where the task came from',
+    text: 'Tasks of each source that finished, of those that ended.',
+    unit: 'tasks',
+    kind: 'share',
+    by: ['source'],
+    panel: 'merge',
+    from: 'records',
+    playbook: [31],
+    none: 'No task ended in this time.',
+    of: (f) => f.items.filter((i) => i.ended !== null).map((i) => ({ ts: i.ended as number, v: i.status === 'done' ? 1 : 0, item: i, row: [i.source] })),
+  },
+  {
+    name: 'repeat_incidents',
+    title: 'Incidents seen before',
+    text: 'Incidents of a type that had already happened.',
+    unit: 'incidents',
+    kind: 'share',
+    by: [],
+    panel: 'merge',
+    from: 'outside',
+    playbook: [32],
+    lacks: (f) => lacksPlugin('incidents')(f) ?? (kinds(f, 'incident').some((x) => x.type) || !kinds(f, 'incident').length ? null : 'The plugin names no type for its incidents, so repeats cannot be told. Let it give each a `type`.'),
+    none: 'No incident happened in this time.',
+    of: (f) => {
+      const seen = new Set<string>();
+      return kinds(f, 'incident').filter((x) => x.type).map((x) => {
+        const again = seen.has(x.type as string);
+        seen.add(x.type as string);
+        return { ts: x.ts, v: again ? 1 : 0, item: x.item ?? x.made, row: [] };
+      });
+    },
+  },
+  {
+    name: 'repositories_scheduled',
+    title: 'Repositories on a schedule',
+    text: 'Repositories that a schedule of the flow works on now, of those your tasks work on.',
+    unit: 'repositories',
+    kind: 'share',
+    by: [],
+    panel: 'merge',
+    from: 'records',
+    playbook: [33],
+    none: 'No task works on a repository yet.',
+    of: (f) => {
+      const on = new Set([...([...f.versions.values()].at(-1)?.schedules.values() ?? [])].flat());
+      const repos = new Set([...f.items.flatMap((i) => i.repos), ...on].filter(Boolean));
+      return [...repos].map((r) => ({ ts: f.now, v: on.has(r) ? 1 : 0, item: null, row: [] }));
+    },
+  },
+  {
+    name: 'findings_by_origin',
+    title: 'Findings, by who found them',
+    text: 'Findings by what found them: a scan, a person, a customer.',
+    unit: 'findings',
+    kind: 'count',
+    by: ['found_by'],
+    panel: 'merge',
+    from: 'outside',
+    playbook: [35],
+    lacks: lacksPlugin('findings'),
+    none: 'No finding came in in this time.',
+    of: (f) => kinds(f, 'finding').map((x) => ({ ts: x.ts, v: 1, item: x.item ?? x.made, row: [x.found_by ?? 'not said'] })),
+  },
+  {
+    name: 'findings_per_scan',
+    title: 'Findings per scan',
+    text: 'The number a scheduled step reports for what it found.',
+    unit: 'number',
+    kind: 'amount',
+    by: [],
+    panel: 'merge',
+    from: 'reported',
+    playbook: [36],
+    lacks: lacksNumber('findings_per_scan', 'how much a scan found'),
+    none: 'No step reported it in this time.',
+    of: reported('findings_per_scan'),
   },
 ];
 
-// ------------------------------------------------------------ reading values (MET-45)
+// ------------------------------------------------------------ values (MET-45, MET-60)
+
+export type Value =
+  | { kind: 'count'; n: number }
+  /** `tasks`: how many different tasks (or things without one) are behind it */
+  | { kind: 'share'; n: number; of: number; tasks: number }
+  /** the median, the middle half (`low` to `high`), and the slowest with its task */
+  | { kind: 'time'; median: number; low: number; high: number; slowest: number; slowest_item: string | null; count: number }
+  | { kind: 'average'; mean: number; count: number }
+  | { kind: 'amount'; median: number; latest: number; total: number; count: number }
+  | { kind: 'per_week'; n: number; weeks: number }
+  | { kind: 'level'; n: number; most: number };
+
+/** the value at a share of the way through sorted numbers */
+function quantile(xs: number[], q: number): number {
+  const i = (xs.length - 1) * q;
+  const a = Math.floor(i);
+  return xs[a] + (xs[Math.ceil(i)] - xs[a]) * (i - a);
+}
+
+/** How many different tasks are behind samples; one without a task counts by itself. */
+export const tasksOf = (xs: Sample[]): number => new Set(xs.map((x, i) => x.item?.id ?? -1 - i)).size;
+
+/** A figure from its samples; null when there is nothing to say. */
+export function valueOf(m: Metric, xs: Sample[], weeks: number): Value | null {
+  if (!xs.length) return null;
+  switch (m.kind) {
+    case 'count':
+      return { kind: 'count', n: m.distinct ? new Set(xs.map((x) => x.item?.id)).size : xs.length };
+    case 'share':
+      if (m.distinct) {
+        const yes = new Set(xs.filter((x) => x.v).map((x) => x.item?.id));
+        return { kind: 'share', n: yes.size, of: tasksOf(xs), tasks: tasksOf(xs) };
+      }
+      return { kind: 'share', n: xs.filter((x) => x.v).length, of: xs.length, tasks: tasksOf(xs) };
+    case 'time': {
+      const vs = xs.map((x) => x.v).sort((a, b) => a - b);
+      const slow = xs.reduce((a, b) => (b.v > a.v ? b : a));
+      return { kind: 'time', median: quantile(vs, 0.5), low: quantile(vs, 0.25), high: quantile(vs, 0.75), slowest: slow.v, slowest_item: slow.item?.key ?? null, count: xs.length };
+    }
+    case 'average':
+      return { kind: 'average', mean: xs.reduce((n, x) => n + x.v, 0) / xs.length, count: xs.length };
+    case 'amount': {
+      const vs = xs.map((x) => x.v).sort((a, b) => a - b);
+      return { kind: 'amount', median: quantile(vs, 0.5), latest: xs.reduce((a, b) => (b.ts >= a.ts ? b : a)).v, total: vs.reduce((a, b) => a + b, 0), count: xs.length };
+    }
+    case 'per_week':
+      return { kind: 'per_week', n: xs.length, weeks };
+    case 'level':
+      return null;
+  }
+}
+
+/** The one number a chart draws and a trend compares. */
+export function core(v: Value): number {
+  switch (v.kind) {
+    case 'share':
+      return v.of ? v.n / v.of : 0;
+    case 'time':
+    case 'amount':
+      return v.median;
+    case 'average':
+      return v.mean;
+    case 'per_week':
+      return v.n / v.weeks;
+    default:
+      return v.n;
+  }
+}
+
+/** How many things are behind a value. */
+const behind = (v: Value): number => (v.kind === 'share' ? v.tasks : 'count' in v ? v.count : v.n);
 
 const round = (x: number) => (Math.abs(x) >= 100 ? Math.round(x) : Math.round(x * 10) / 10).toLocaleString('en');
 
@@ -645,347 +1100,43 @@ export function tokens(n: number): string {
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
-/** A length of time in plain words: "<1 min", "12 min", "3 h 5 min", "2 d 4 h". */
-export function span(ms: number): string {
-  const min = Math.floor(Math.max(0, ms) / 60_000);
-  if (min < 1) return '<1 min';
-  if (min < 60) return `${min} min`;
-  const h = Math.floor(min / 60);
-  if (h < 24) return min % 60 && h < 10 ? `${h} h ${min % 60} min` : `${h} h`;
-  return h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${Math.floor(h / 24)} d`;
-}
-
 const pct = (n: number, of: number) => Math.round((100 * n) / of);
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const inUnit = (n: number, unit: Unit) => (unit === 'ms' ? span(n) : unit === 'tokens' ? tokens(n) : round(n));
 
 /** MET-45: a share of fewer than five is a count. */
-export function rate(v: { n: number; of: number }): string {
-  if (!v.of) return '–';
-  return v.of < FEW ? `${v.n} of ${v.of}` : `${pct(v.n, v.of)}% (${v.n} of ${v.of})`;
-}
-
-/** How many tasks are behind a value, for MET-45. */
-function sample(v: Value): number {
-  switch (v.kind) {
-    case 'rate':
-      return v.of;
-    case 'time':
-    case 'amount':
-      return v.count;
-    default:
-      return v.n;
-  }
-}
-
-export function text(v: Value): string {
+export function say(v: Value, unit: Unit): string {
   switch (v.kind) {
     case 'count':
-      return String(v.n);
-    case 'rate':
-      return rate(v);
+      return round(v.n);
+    case 'share':
+      return v.tasks < FEW ? `${v.n} of ${v.of}` : `${pct(v.n, v.of)}% (${v.n} of ${v.of})`;
     case 'time':
-      if (!v.count) return '–';
-      if (!v.slowest) return 'none';
       return span(v.slowest) === span(v.median) ? span(v.median) : `${span(v.median)} · slowest ${span(v.slowest)}${v.slowest_item ? ` (${v.slowest_item})` : ''}`;
+    case 'average':
+      return inUnit(v.mean, unit);
     case 'amount':
-      return v.count ? (v.unit === 'tokens' ? tokens(v.median) : round(v.median)) : '–';
+      return unit === 'tokens' ? `${tokens(v.median)} · ${tokens(v.total)} in all` : v.count === 1 ? round(v.median) : `${round(v.median)} · latest ${round(v.latest)}`;
     case 'per_week':
-      return round(v.n / Math.max(1, v.weeks));
+      // a week has not passed yet: a count, not a rate
+      return v.weeks < 1 || v.n < FEW ? `${v.n} in all` : round(v.n / v.weeks);
+    case 'level':
+      return v.most > v.n ? `${v.n} now · ${v.most} at most` : `${v.n} now`;
   }
 }
 
-/** The figure a trend compares: a share, a median, a count. */
-function core(v: Value): string {
-  switch (v.kind) {
-    case 'rate':
-      return `${pct(v.n, v.of)}%`;
-    case 'time':
-      return span(v.median);
-    case 'amount':
-      return v.unit === 'tokens' ? tokens(v.median) : round(v.median);
-    case 'per_week':
-      return round(v.n / Math.max(1, v.weeks));
-    case 'count':
-      return String(v.n);
-  }
+/** One number of a chart in words. */
+const sayCore = (v: number, m: { kind: Kind; unit: Unit }): string => (m.kind === 'share' ? `${Math.round(v * 100)}%` : inUnit(v, m.unit));
+
+/** MET-44, MET-45: what it was before, only when both sides have enough behind them and it differs.
+ * `equal`: both windows are equally long and recorded throughout. */
+export function was(v: Value | null, b: Value | null, m: Metric, equal: boolean): string | null {
+  if (!v || !b || v.kind === 'level' || behind(v) < FEW || behind(b) < FEW) return null;
+  // a total says nothing beside one of a longer or shorter time, nor a rate worked out from days
+  if (v.kind === 'count' && !equal) return null;
+  if (v.kind === 'per_week' && (v.weeks < 1 || b.kind !== 'per_week' || b.weeks < 1)) return null;
+  const [x, y] = [sayCore(core(v), m), sayCore(core(b), m)];
+  return x === y ? null : `was ${y}`;
 }
 
-/** MET-44, MET-45: what the value was before, only when both sides have enough tasks and it differs. */
-function was(v: Value, b: Value | undefined): string | null {
-  if (!b || b.kind !== v.kind || sample(v) < FEW || sample(b) < FEW) return null;
-  return core(b) === core(v) ? null : `was ${core(b)}`;
-}
-
-// ------------------------------------------------------------ the report (MET-44, MET-46)
-
-export interface Cell {
-  value: Value | null;
-  text: string;
-  /** the same measure before ("was 40%"), when both sides have enough tasks */
-  before: string | null;
-  /** a share from 0 to 1 for a simple bar, when there are enough tasks */
-  bar: number | null;
-}
-
-export interface Table {
-  per: Per;
-  title: string;
-  text: string;
-  columns: { id: string; title: string; text: string }[];
-  rows: { key: string; title: string; cells: Record<string, Cell> }[];
-  /** reasons and other lists that belong under a row, newest first */
-  notes: { key: string; title: string; items: Note[] }[];
-}
-
-export interface FlowReport {
-  flow: string;
-  title: string;
-  now: { label: string; tasks: number };
-  before: { label: string; tasks: number } | null;
-  /** why there is nothing to compare with, when there is not */
-  note: string | null;
-  headline: string[];
-  tables: Table[];
-}
-
-export interface Report {
-  compare: 'period' | 'change';
-  since: number;
-  flows: FlowReport[];
-  /** every flow with tasks, for choosing one */
-  all: { flow: string; title: string }[];
-}
-
-export interface StatsOptions {
-  now: number;
-  /** MET-44: the length of a period (30 days) */
-  since?: number;
-  flow?: string;
-  compare?: 'period' | 'change';
-}
-
-const TABLES: Record<Per, { title: string; text: string }> = {
-  step: { title: 'Steps', text: 'Each step of the flow, under its own name. A run is one time a task went through the step.' },
-  approval: { title: 'Approvals', text: 'Each place where a task waits for your approval.' },
-  flow: { title: 'Tasks', text: 'Tasks of this flow that ended.' },
-  level: { title: 'Levels', text: 'Finished tasks by the level they ran at.' },
-  agent: { title: 'Agents', text: 'Each agent, by the work it did in this flow.' },
-  number: { title: 'Numbers the steps report', text: 'What steps say about their own work, by the same rules.' },
-};
-
-/** CLI-15: `--since 30d` (or ISO 8601) as milliseconds; 30 days when not given. */
-export function parseSince(s: string | null | undefined): number {
-  if (!s) return 30 * DAY;
-  let ms = Number.NaN;
-  try {
-    ms = parseDuration(plainDuration(s) ?? s);
-  } catch {
-    /* said below */
-  }
-  if (!(ms > 0)) throw new Error(`'${s}' is not a length of time; write it like 30d, 7d or 12h`);
-  return ms;
-}
-
-/** "30 days", "1 day", "12 hours". */
-export function periodWords(ms: number): string {
-  const d = Math.round(ms / DAY);
-  if (d >= 1) return d === 1 ? 'day' : `${d} days`;
-  const h = Math.max(1, Math.round(ms / 3_600_000));
-  return h === 1 ? 'hour' : `${h} hours`;
-}
-
-const isoDay = (ts: number) => new Date(ts).toISOString().slice(0, 10);
-
-function slices(f: FlowFacts, versions: Map<number, VersionFact>, o: Required<Pick<StatsOptions, 'now' | 'since' | 'compare'>>): { now: Slice; before: Slice | null; note: string | null } {
-  const { now, since } = o;
-  if (o.compare === 'period') {
-    const words = periodWords(since);
-    return {
-      now: { label: `in the last ${words}`, from: now - since, to: Infinity, weeks: since / WEEK },
-      before: { label: `in the ${words} before`, from: now - 2 * since, to: now - since, weeks: since / WEEK },
-      note: null,
-    };
-  }
-  // MET-44: the last version that changed this flow's steps, agents or instructions
-  const vs = [...versions.values()].filter((v) => v.routes.has(f.flow)).sort((a, b) => a.id - b.id);
-  let change: VersionFact | null = null;
-  for (let i = 1; i < vs.length; i++) if (vs[i].routes.get(f.flow)?.print !== vs[i - 1].routes.get(f.flow)?.print) change = vs[i];
-  const all = new Set(f.items.map((i) => i.version));
-  if (!change) {
-    const first = Math.min(...f.items.map((i) => i.created), now);
-    return { now: { label: 'since its first task', from: -Infinity, to: Infinity, versions: all, weeks: Math.max(1, (now - first) / WEEK) }, before: null, note: 'The flow has not changed since its first task, so there is nothing before to compare with.' };
-  }
-  const at = change;
-  const after = new Set([...all].filter((v) => v >= at.id));
-  const prior = new Set([...all].filter((v) => v < at.id));
-  const first = Math.min(...f.items.filter((i) => prior.has(i.version)).map((i) => i.created), at.created);
-  return {
-    now: { label: `since the flow changed on ${isoDay(at.created)} (version ${at.id})`, from: -Infinity, to: Infinity, versions: after, weeks: Math.max(1, (now - at.created) / WEEK) },
-    before: { label: 'before that change', from: -Infinity, to: Infinity, versions: prior, weeks: Math.max(1, (at.created - first) / WEEK) },
-    note: null,
-  };
-}
-
-/** Steps in the order of the flow as it is now; names it no longer has follow, as they first ran. */
-function rowOrder(per: Per, keys: string[], f: FlowFacts, latest: VersionFact | undefined): string[] {
-  const line = latest?.routes.get(f.flow)?.stages ?? [];
-  const firstRun = new Map<string, number>();
-  for (const r of f.runs) if (!firstRun.has(r.step)) firstRun.set(r.step, r.start);
-  const stepRank = (s: string) => {
-    const i = line.indexOf(s);
-    return i >= 0 ? i : line.length + (firstRun.get(s) ?? Infinity) / 1e15;
-  };
-  const by = (rank: (k: string) => number) => [...keys].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
-  switch (per) {
-    case 'step':
-      return by(stepRank);
-    case 'approval': {
-      const stage = new Map(f.approvals.map((a) => [a.ref, a.stage]));
-      return by((k) => stepRank(stage.get(k) ?? k));
-    }
-    case 'number':
-      return by((k) => stepRank(k.split('\0')[0]));
-    case 'level': {
-      const levels = latest?.levels ?? [];
-      return by((k) => (levels.includes(k) ? levels.indexOf(k) : levels.length));
-    }
-    default:
-      return [...keys].sort((a, b) => a.localeCompare(b));
-  }
-}
-
-/** Compute every measure for the flows asked for (MET-44..MET-47). */
-export function stats(store: Store, opts: StatsOptions): Report {
-  const o = { now: opts.now, since: opts.since ?? 30 * DAY, compare: opts.compare ?? 'period' } as const;
-  const { flows, versions } = loadFacts(store, o.now);
-  const latest = [...versions.values()].sort((a, b) => b.id - a.id);
-  const titleOf = (flow: string) => latest.find((v) => v.routes.has(flow))?.routes.get(flow)?.title ?? flow;
-  const order = (flow: string) => {
-    const i = [...(latest[0]?.routes.keys() ?? [])].indexOf(flow);
-    return i >= 0 ? i : Infinity;
-  };
-  const all = [...flows.keys()].sort((a, b) => order(a) - order(b) || a.localeCompare(b)).map((flow) => ({ flow, title: titleOf(flow) }));
-  const out: FlowReport[] = [];
-  for (const { flow, title } of all) {
-    if (opts.flow && opts.flow !== flow && opts.flow !== title) continue;
-    const f = flows.get(flow) as FlowFacts;
-    const lv = latest.find((v) => v.routes.has(flow));
-    const sl = slices(f, versions, o);
-    const stepTitle = (s: string) => latest.find((v) => v.titles.has(s))?.titles.get(s) ?? s;
-    const kind = lv?.kind ?? 2;
-    const rowTitle = (per: Per, key: string) => {
-      if (per === 'step') return stepTitle(key);
-      if (per === 'number') {
-        const [s, n] = key.split('\0');
-        return `${stepTitle(s)} · ${n}`;
-      }
-      if (per === 'approval') {
-        const stage = f.approvals.find((a) => a.ref === key)?.stage ?? key;
-        return kind === 3 || stage === key ? `Before ${stepTitle(key)}` : `${key} (in ${stepTitle(stage)})`;
-      }
-      return key;
-    };
-    const tables: Table[] = [];
-    for (const per of Object.keys(TABLES) as Per[]) {
-      const ms = MEASURES.filter((m) => m.per === per);
-      const now = ms.map((m) => m.of(f, sl.now));
-      const before = ms.map((m) => (sl.before ? m.of(f, sl.before) : new Map<string, Value>()));
-      const keys = new Set([...now, ...before].flatMap((m) => [...m.keys()]));
-      if (!keys.size) continue;
-      const rows = rowOrder(per, [...keys], f, lv).map((key) => {
-        const cells: Record<string, Cell> = {};
-        ms.forEach((m, i) => {
-          const v = now[i].get(key) ?? null;
-          const b = before[i].get(key);
-          cells[m.id] = {
-            value: v,
-            text: v ? (m.format ?? text)(v) : '–',
-            before: v ? was(v, b) : null,
-            bar: v?.kind === 'rate' && v.of >= FEW ? v.n / v.of : null,
-          };
-        });
-        return { key, title: per === 'flow' ? title : rowTitle(per, key), cells };
-      });
-      const notes = rows.flatMap((r) => Object.values(r.cells).flatMap((c) => (c.value?.kind === 'rate' && c.value.notes?.length ? [{ key: r.key, title: r.title, items: c.value.notes }] : [])));
-      tables.push({ per, ...TABLES[per], columns: ms.map((m) => ({ id: m.id, title: m.title, text: m.text })), rows, notes });
-    }
-    const tasks = (s: Slice) => {
-      const ran = new Set(runsIn(f, s).map((r) => r.item.id));
-      return f.items.filter((i) => ran.has(i.id) || inSlice(s, i, i.created)).length;
-    };
-    const report: FlowReport = {
-      flow,
-      title,
-      now: { label: sl.now.label, tasks: tasks(sl.now) },
-      before: sl.before ? { label: sl.before.label, tasks: tasks(sl.before) } : null,
-      note: sl.note,
-      headline: [],
-      tables,
-    };
-    report.headline = headline(report);
-    out.push(report);
-  }
-  return { compare: o.compare, since: o.since, flows: out, all };
-}
-
-const quote = (s: string) => `"${s}"`;
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** MET-46: one or two sentences that say what stands out. */
-export function headline(r: FlowReport): string[] {
-  const t = (per: Per) => r.tables.find((x) => x.per === per);
-  const steps = t('step')?.rows ?? [];
-  const said: string[] = [];
-  const ran = steps.some((row) => row.cells.tasks?.value);
-  if (!ran) return [`No task ran a step of this flow ${r.now.label}.`];
-  const backs = steps
-    .map((row) => ({ row, v: row.cells.sent_back?.value }))
-    .filter((x): x is { row: (typeof steps)[number]; v: Extract<Value, { kind: 'rate' }> } => x.v?.kind === 'rate' && x.v.n > 0)
-    .sort((a, b) => b.v.n - a.v.n || b.v.n / b.v.of - a.v.n / a.v.of);
-  if (backs[0]) said.push(`${quote(backs[0].row.title)} sends work back most: ${backs[0].v.n} of ${plural(backs[0].v.of, 'task')}.`);
-  const always = (t('approval')?.rows ?? [])
-    .map((row) => ({ row, v: row.cells.approved_as_is?.value }))
-    .find((x) => x.v?.kind === 'rate' && x.v.of >= FEW && x.v.n === x.v.of);
-  if (always && always.v?.kind === 'rate') {
-    const where = always.row.title.startsWith('Before ') ? `before ${quote(always.row.title.slice(7))}` : `at ${quote(always.row.title)}`;
-    said.push(`You approved all ${always.v.of} approvals ${where} as they were, so a level could stop asking there.`);
-  }
-  const slow = steps
-    .map((row) => ({ row, v: row.cells.waiting?.value }))
-    .filter((x) => x.v?.kind === 'time' && x.v.median > 0)
-    .sort((a, b) => ((b.v as { median: number }).median ?? 0) - ((a.v as { median: number }).median ?? 0))[0];
-  if (slow && slow.v?.kind === 'time') said.push(`Tasks wait for you longest at ${quote(slow.row.title)}: ${span(slow.v.median)} in the middle case.`);
-  const fin = t('flow')?.rows[0]?.cells;
-  const done = fin?.finished?.value;
-  if (done?.kind === 'rate') said.push(done.n ? `${plural(done.n, 'task')} finished ${r.now.label}, ${fin?.per_week?.text ?? ''} a week.` : `No task finished ${r.now.label}.`);
-  return said.slice(0, 2);
-}
-
-// ------------------------------------------------------------ as text (CLI-15)
-
-const ago = (ts: number, now: number) => `${span(now - ts).replace('<1 min', 'just now')}${now - ts >= 60_000 ? ' ago' : ''}`;
-
-/** The report as plain text: per flow, the sentences first, then each table. */
-export function formatReport(r: Report, now: number): string {
-  if (!r.flows.length) return r.all.length ? `No flow by that name has tasks. Flows with tasks: ${r.all.map((f) => f.title).join(', ')}.` : 'No tasks yet, so there is nothing to measure.';
-  const out: string[] = [];
-  for (const f of r.flows) {
-    const vs = f.before ? `; ${f.before.tasks} ${f.before.label}` : '';
-    out.push(`${f.title}: ${plural(f.now.tasks, 'task')} ${f.now.label}${vs}`, '', ...f.headline, ...(f.note ? [f.note] : []), '');
-    for (const t of f.tables) {
-      const head = [t.title, ...t.columns.map((c) => c.title)];
-      const body = t.rows.map((row) => [row.title, ...t.columns.map((c) => {
-        const cell = row.cells[c.id];
-        return cell.before ? `${cell.text} (${cell.before})` : cell.text;
-      })]);
-      const width = head.map((h, i) => Math.max(h.length, ...body.map((b) => b[i].length)));
-      const line = (cols: string[]) => cols.map((x, i) => (i === cols.length - 1 ? x : x.padEnd(width[i]))).join('   ').trimEnd();
-      out.push(line(head), ...body.map(line));
-      for (const n of t.notes) {
-        out.push(`  Why ${n.title} sent work back, newest first:`);
-        for (const x of n.items) out.push(`    ${x.item}${x.to ? ` to ${x.to}` : ''}, ${ago(x.ts, now)}: ${x.text.replace(/\s+/g, ' ').slice(0, 160)}`);
-      }
-      out.push('');
-    }
-  }
-  return out.join('\n').trimEnd();
-}
+export { DAY, HOUR, WEEK };

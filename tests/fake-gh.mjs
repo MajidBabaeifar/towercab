@@ -103,6 +103,40 @@ if (a === 'pr' && b === 'merge') {
   pr.deleted = args.includes('--delete-branch');
   out('');
 }
+// ENG-41: what became of its pull requests. The state's own reviews, commits and deployments:
+//   prs[]: createdAt, mergedAt, closedAt, mergeCommit, reviews: [{ at, by: 'User' | 'Bot' }], added: [path]
+//   commits: [{ repo, sha, at, message, paths }]; deployments: [{ repo, id, environment, sha, at, state }]
+if (a === 'api' && b === 'graphql') {
+  const q = (opt('-f') ?? '').replace(/^query=/, '');
+  s.asked = [...(s.asked ?? []), q];
+  dirty = true;
+  const repo = /owner: "([^"]+)", name: "([^"]+)"/.exec(q).slice(1).join('/');
+  const r = {};
+  for (const [, n] of q.matchAll(/pullRequest\(number: (\d+)\)/g)) {
+    const p = prs.find((x) => x.repo === repo && x.number === Number(n));
+    if (!p) fail(`gh: Could not resolve to a PullRequest with the number of ${n}.`);
+    r[`p${n}`] = {
+      number: p.number, state: p.state, createdAt: p.createdAt ?? null, mergedAt: p.mergedAt ?? null, closedAt: p.closedAt ?? null, mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null,
+      reviews: { nodes: (p.reviews ?? []).map((x) => ({ submittedAt: x.at, author: { __typename: x.by } })) },
+      files: { nodes: (p.added ?? []).map((path) => ({ path, changeType: 'ADDED' })) },
+    };
+  }
+  const target = {};
+  for (const [, alias, since, path, after] of q.matchAll(/(?:(f\d+): )?history\(first: 100, since: "([^"]+)"(?:, path: "([^"]+)")?(?:, after: "([^"]+)")?\)/g)) {
+    // newest first, in pages of 100; a cursor names the place after the last one read
+    const list = (s.commits ?? []).filter((c) => c.repo === repo && c.at >= since && (!path || (c.paths ?? []).includes(path))).sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0));
+    const from = after ? list.findIndex((c) => `at ${c.sha}` === after) + 1 : 0;
+    if (after && !from) fail(`gh: \`${after}\` does not appear to be a valid cursor.`);
+    const nodes = list.slice(from, from + 100);
+    target[alias ?? 'history'] = {
+      nodes: nodes.map((c) => ({ oid: c.sha, committedDate: c.at, message: c.message })),
+      pageInfo: { hasNextPage: list.length > from + 100, endCursor: nodes.length ? `at ${nodes.at(-1).sha}` : null },
+    };
+  }
+  r.defaultBranchRef = { target };
+  if (q.includes('deployments(')) r.deployments = { nodes: (s.deployments ?? []).filter((d) => d.repo === repo).map((d) => ({ databaseId: d.id, environment: d.environment, commitOid: d.sha, createdAt: d.at, state: d.state })) };
+  out(JSON.stringify({ data: { repository: r } }));
+}
 if (a === 'api') {
   const path = args.find((x, i) => i > 0 && !x.startsWith('-') && !['--jq', '-X', '-f'].includes(args[i - 1]));
   const edit = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/.exec(path ?? '');

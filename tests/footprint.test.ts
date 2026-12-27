@@ -1,4 +1,4 @@
-// MET-49..MET-52, UI-36: what Towercab itself uses. Every process here is made up; nothing asserts what
+// MET-49..MET-52, UI-49: what Towercab itself uses. Every process here is made up; nothing asserts what
 // this computer really uses.
 
 import assert from 'node:assert/strict';
@@ -228,7 +228,7 @@ test('footprint: old readings fold into hours and then go', () => {
   assert.deepEqual({ ...store.readings('server', 0)[0] }, { part: 'server', ts: old, n: 1, cpu_avg: null, cpu_mid: null, cpu_max: null, mem_avg: 5, mem_mid: 5, mem_max: 5 });
 });
 
-// ------------------------------------------------------------ the report (MET-51, MET-52, UI-36)
+// ------------------------------------------------------------ the report (MET-51, MET-52, UI-49)
 
 const opts = (o: Partial<SelfOptions> = {}): SelfOptions => ({ now: NOW, since: 7 * DAY, running: [], error: null, memory: 'shared', ...o });
 
@@ -343,9 +343,9 @@ test('footprint: the section comes with no tasks and no readings, from the serve
   let reads = 0;
   const b = await boot(home, { engine: { readProcesses: async (...a) => (++reads === 1 ? Promise.reject(new Error('busy')) : madeUpProcesses(...a)) } });
   try {
-    const get = async () => (await (await fetch(`http://127.0.0.1:${b.srv.port}/api/stats?since=7d`, { headers: { authorization: `Bearer ${b.srv.token}` } })).json()) as { flows: unknown[]; self: SelfReport };
+    const get = async () => (await (await fetch(`http://127.0.0.1:${b.srv.port}/api/stats?since=7d`, { headers: { authorization: `Bearer ${b.srv.token}` } })).json()) as { count: number; self: SelfReport };
     const empty = await get();
-    assert.deepEqual([empty.flows.length, empty.self.read], [0, null]);
+    assert.deepEqual([empty.count, empty.self.read], [0, null]);
     assert.match(empty.self.headline[0], /cannot be measured on this computer: busy/);
     await b.e.meter.take();
     const r = await get();

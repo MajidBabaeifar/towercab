@@ -339,7 +339,7 @@ The terminals are still there, one click away, and you can type into any of them
 | Level | How much you want to be asked: the steps before which a task at that level waits for your approval. |
 | Source | Where tasks come from: New item, a plugin that brings in tickets, or a schedule. |
 | Item | One piece of work, a task (`WI-<n>`): active, blocked, done, dropped or cancelled. |
-| Run | One time a task goes through a step. How it's going counts how runs ended: yes, sent back or no. |
+| Run | One time a task goes through a step. Observability counts how runs ended: yes, sent back or no. |
 | Coordinator | An agent that knows one item. It runs only when you start it, to talk an item through or act on your word. |
 
 ## Requirements
@@ -434,25 +434,69 @@ pull request from a stranger is safe to check. Keep the trigger `pull_request` (
 
 ## How your flow is doing
 
-How it's going (in the left column, or `tcb stats` in a shell) shows how each flow does over time,
-so you know which agent to improve, where tasks wait for you, and when a level could ask less. It
-opens with what stands out ("checks sends work back most: 6 of 14 tasks"), then tables:
+**Observability** (in the left column) shows where your flow is stuck and why, from the question to its
+cause. The panels are:
 
-- per step: right first time, how often it sent work back, where to and why, and how long a run
-  worked and waited for you;
-- per approval: how long you take to answer and how often you approved as it was;
-- per flow and level: finished tasks done without your help, finished or dropped, finished per week
-  beside how many were sent back;
-- per agent: runs, technical problems and tokens written (tokens, never money).
+- **Where is it stuck?** Your flow as a diagram, under your own step names: the tasks in each step now,
+  how long a step usually takes, how much it sends back and to where. The bottleneck is marked, with
+  one sentence that says why.
+- **Where does the time go?** Agents working, waiting for you, waiting for checks or other systems, and
+  waiting in a queue, over time and per step.
+- **Is work piling up?** The tasks in each step over time, and how many agents ran at once.
+- **Why does work come back?** What each step sent back and to where, with alike reasons counted together.
+- **Am I the bottleneck?** How long each approval waits for you, and which ones you always accept as they are.
+- **What happened after merge?** Pull requests merged, closed and reverted, deployments, incidents and findings.
+- **Towercab itself**: the CPU and memory that Towercab and your agents use.
 
-Everything comes from what Towercab already records, under the names you gave your flows and steps,
-so there is nothing to set up and past tasks count from their first day. Compare the last 30 days
-with the 30 before, or before and after your last change of the flow. A step can add figures of its
-own: an agent's report may carry `numbers: {findings: 3}`, and a script may print
-`numbers: {"pages": 12}` before its last line. See [specs/metrics.md](specs/metrics.md).
+One time range and one set of filters (flow, level, repository, agent) apply to the whole tab and are
+part of its address, so you can keep or share a view. A dashed line marks when your flow or an
+agent's instructions changed. Click a box, a bar or a point to see the tasks behind it.
 
-Its last section, Towercab itself, shows how much CPU and memory Towercab uses, now and over time,
-apart from what your agents use.
+`tcb stats` says the same in a shell, from the same definitions: `--since 7d`, `--change` (since the flow
+last changed), `--flow`, `--level`, `--repo`, `--agent`, and `--json` for the series.
+
+Nothing needs setting up: the figures come from what Towercab records anyway, and past tasks count from
+their first day. What became of the pull requests that Towercab opened is read from GitHub with the
+sign-in you already have. A figure without data is listed under "Not measured yet", with what is missing.
+With fewer than five tasks you see counts, not percentages. Tokens are never turned into money, and
+nobody gets a score.
+
+### Figures of your own
+
+A step can report numbers: an agent's report may carry `numbers: {findings: 3}`, and a script may print
+`numbers: {"pages": 12}` before its last line. If such a number stands for a metric that Towercab knows, say so in
+`settings.yaml`. The metrics are `plan_match`, `policy_findings`, `eval_pass_rate` and `findings_per_scan`:
+
+```yaml
+numbers:
+  review.matches_plan: plan_match   # <step>.<number>, or only <number> for every step
+facts:
+  alerts:
+    title: Our alerts
+    plugin: plugins/alerts.ts
+    check_every: 15m
+```
+
+`facts` brings in incidents and findings that only other systems know of. The plugin lists them, and
+Towercab asks it at that interval:
+
+```ts
+import { readFileSync } from 'node:fs';
+
+export function facts(options, { home }) {
+  // or ask your alert service; this one reads a file beside the flow
+  return JSON.parse(readFileSync(`${home}/alerts.json`, 'utf8'));
+}
+```
+
+```json
+[{ "ref": "INC-7", "kind": "incident", "at": "2026-12-20T10:00:00Z", "resolved_at": "2026-12-20T11:30:00Z",
+   "repo": "owner/shop", "task": "WI-12", "type": "checkout down", "title": "The checkout does not load" }]
+```
+
+`ref`, `kind` (`incident` or `finding`) and `at` are needed; the rest is optional. `task` is the task
+that caused it, `fixed_by` the task that repairs it, `found_by` who found it. See
+[specs/metrics.md](specs/metrics.md).
 
 ## Safety
 
