@@ -8,8 +8,9 @@ import { LineCounter, parseDocument } from 'yaml';
 import { V3_ALLOWED } from '../commands.ts';
 import { isDuration, parseDuration, plainDuration } from '../util/duration.ts';
 import { EVERY_FORMS, type PlainTime, readEvery } from '../util/schedule.ts';
-import { buildDefaults, buildSecurity, Ctx, INTERVIEW_STAGE, interviewStage, isObj, type Obj, type Path } from './load.ts';
-import type { AgentActor, AgentHostDef, Command, Diagnostic, GateCond, GitHubStepDef, LevelDef, RouteDef, SourceDef, StageDef, StepDef, Workflow } from './types.ts';
+import { buildDefaults, buildSecurity, Ctx, INTERVIEW_STAGE, interviewStage, isObj, isPlaybookNumber, type Obj, type Path } from './load.ts';
+import { PLAYBOOK_NUMBERS } from './types.ts';
+import type { AgentActor, AgentHostDef, Command, Diagnostic, FactsDef, GateCond, GitHubStepDef, LevelDef, RouteDef, SourceDef, StageDef, StepDef, Workflow } from './types.ts';
 
 /** ENG-29: the stage where an item asks the person: try again, skip this step, or drop. */
 export const ASK_STAGE = '@ask';
@@ -58,7 +59,7 @@ export const BUILTIN_SCHEMAS: Record<string, Record<string, unknown>> = {
 export const V3_INFORM = ['gate_opened', 'blocked', 'step_failed', 'verdict', 'child_question', 'talk_required', 'done', 'sent_back', 'asks_you', 'dropped', 'cancelled'];
 
 const TOP_KEYS = ['version', 'name', 'description', 'autonomy', 'flows'];
-const SETTINGS_KEYS = ['sources', 'coordinator', 'limits', 'allowed_commands'];
+const SETTINGS_KEYS = ['sources', 'coordinator', 'limits', 'allowed_commands', 'facts', 'numbers'];
 const AGENT_KEYS = ['runs_on', 'model', 'remembers', 'caches', 'read_only', 'talks_to_me', 'network', 'sandbox', 'keep_env', 'allowed_commands', 'may_push'];
 const RUNS_ON = ['claude', 'mock', 'codex', 'opencode'];
 const STEP_KEYS = { agent: ['name', 'agent'], script: ['name', 'script', 'repeat_every', 'give_up_after', 'may_push', 'network', 'each_repository'], github: ['name', 'github', 'give_up_after', 'method'] };
@@ -430,6 +431,8 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
     return fallback;
   };
   const allowed = s.list(['allowed_commands'], settings.allowed_commands, 'allowed_commands');
+  const facts = readFacts(s, settings.facts, home);
+  const stands_for = readNumbers(s, settings.numbers);
 
   const actors = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, a.actor]));
   const security = buildSecurity(ctx, {});
@@ -459,6 +462,8 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
       description: w.text(['description'], raw.description, 'description'),
       variables: {},
       sources,
+      facts,
+      stands_for,
       actors,
       adapters: {},
       autonomy: { levels, defs, default: defaultLevel, raise_after_start: 'allow' },
@@ -474,6 +479,52 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
       commands: { modes: {}, ask: false },
     },
   };
+}
+
+/** WF-36: `facts`: plugins that bring in incidents and findings, checked at intervals. */
+function readFacts(s: Reader, v: unknown, home: string): Record<string, FactsDef> {
+  const out: Record<string, FactsDef> = {};
+  if (v === undefined || v === null) return out;
+  if (!isObj(v)) {
+    s.say(['facts'], 'E103', 'facts must list plugins by name, each with plugin and check_every.');
+    return out;
+  }
+  for (const [id, f] of Object.entries(v)) {
+    const p = ['facts', id];
+    const who = `The facts '${id}'`;
+    if (!isObj(f)) {
+      s.say(p, 'E103', `${who} must have settings: plugin, and if you like title and check_every.`);
+      continue;
+    }
+    s.keys(p, f, ['title', 'plugin', 'check_every'], who);
+    const module = s.text([...p, 'plugin'], f.plugin, `${who}: plugin`);
+    if (!module) {
+      s.say([...p, 'plugin'], 'E102', `${who} need plugin: a file in the flow's folder that says what happened.`);
+      continue;
+    }
+    if (isAbsolute(module) || relative(home, resolve(home, module)).startsWith('..')) s.say([...p, 'plugin'], 'E106', `${who}: the plugin must be a file in the flow's folder.`);
+    else if (!existsSync(resolve(home, module))) s.say([...p, 'plugin'], 'E104', `${who}: there is no file ${module} in the flow's folder.`);
+    const every = s.duration([...p, 'check_every'], f.check_every, `check_every of the facts '${id}'`) ?? 'PT15M';
+    if (parseDuration(every) < 60_000) s.say([...p, 'check_every'], 'E111', `${who}: check_every must be at least 1m.`);
+    out[id] = { id, title: s.text([...p, 'title'], f.title, `${who}: title`), module, every };
+  }
+  return out;
+}
+
+/** WF-36: `numbers`: which playbook metric a number a step reports stands for. */
+function readNumbers(s: Reader, v: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (v === undefined || v === null) return out;
+  if (!isObj(v)) {
+    s.say(['numbers'], 'E103', 'numbers must have one line per number, like "matches_plan: plan_match".');
+    return out;
+  }
+  for (const [name, m] of Object.entries(v)) {
+    const metric = String(m);
+    if (!isPlaybookNumber(metric)) s.say(['numbers', name], 'E103', `The number '${name}' stands for '${metric}', which Towercab does not know. Use one of: ${PLAYBOOK_NUMBERS.join(', ')}.`);
+    else out[name] = metric;
+  }
+  return out;
 }
 
 /** WF-30: a schedule: when it runs (`every`), the title of the task it starts (`task`), and what else the task is given. */

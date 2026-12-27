@@ -18,7 +18,7 @@ The file has a fixed set of top-level keys, and a few of them are required.
 
 - Keys: `version` (1 or 2; a version 3 flow is read as WF-19 says), `name`, `description`, `templates`, `variables`, `sources`, `actors`,
   `adapters`, `autonomy`, `limits`, `security`, `defaults`, `workflows`, `coordinator`, `naming`,
-  `stages`, `repos`, `hosts`, `interview`, `commands` (ENG-18). Unknown keys are errors; `global` (the removed global agent) is an error that points to
+  `stages`, `repos`, `hosts`, `interview`, `commands` (ENG-18), `facts`, `numbers` (WF-36). Unknown keys are errors; `global` (the removed global agent) is an error that points to
   the CLI (CLI-3).
 - Required: `version`, `name`, at least one actor, one source and one stage. Version 2 also requires
   `coordinator`.
@@ -479,6 +479,24 @@ A source may say which of its other tickets a ticket runs after, and Towercab ma
   can change it there (ENG-34).
 - Verified by: `sources: a ticket brings its order`, `sources: a listed ticket without an item keeps the other waiting`,
   `sources: tickets in a circle are refused`
+
+### WF-36 · Facts from outside, and what a number stands for
+
+A flow can bring in incidents and findings with a plugin that is checked like a ticket source, and
+can say which metric of the playbook a step's number stands for.
+
+- Version 3, in `settings.yaml`: `facts: { <name>: { plugin, title, check_every } }` and
+  `numbers: { <number>: <metric> }`. Version 2, at the top level: `facts: { <name>: { module, title,
+  options, poll } }` and the same `numbers`. The interval is 15 minutes unless given, at least one.
+- The plugin exports `facts(options, {home, mode})` and gives a list of `{ref, kind, at}` with, where
+  known, `repo` (`owner/name`), `task`, `fixed_by`, `title`, `url`, `type`, `found_by` and `resolved_at`.
+  `ref` stays the same each time, `kind` is `incident` or `finding`, times are ISO 8601 or
+  milliseconds. MET-73 says how tasks are named.
+- `<number>` is the name in the step's report (MET-43), or `<step>.<name>` for that step only.
+  `<metric>` is `plan_match`, `policy_findings`, `eval_pass_rate` or `findings_per_scan`; anything else
+  is an error that lists them.
+- Verified by: `workflow: facts plugins and what a number stands for are read and checked`,
+  `v3: settings.yaml names facts plugins and what a number stands for`
 
 ## Out of scope
 

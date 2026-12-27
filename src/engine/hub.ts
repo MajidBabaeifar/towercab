@@ -383,6 +383,11 @@ export class Hub {
       if (waiting === this.prompted.has(id)) continue;
       if (waiting) this.prompted.add(id);
       else this.prompted.delete(id);
+      // ENG-40: how long a run stood still at a prompt in its terminal
+      if (row.role === 'step') {
+        if (waiting) this.e.store.openWait(row.item_id, row.step_run, 'prompt', now);
+        else this.e.store.closeWait(row.item_id, row.step_run, 'prompt', now);
+      }
       if (waiting && row.role === 'step') this.e.event(row.item_id, 'child_prompt', { from: row.name, session: id, screen: bottomRows(l.screen(), 6).map((r) => r.trim()).join(' | ') });
       else this.e.changed(row.item_id);
     }
@@ -842,7 +847,7 @@ export class Hub {
         return this.spawnHelper(row, item, String(args.prompt ?? ''), null);
       }
       case 'tcb_can_edit':
-        return this.canEdit(row, args);
+        return this.refusing(row, this.canEdit(row, args));
     }
     throw new OpError(400, `unknown tool ${name}`);
   }
@@ -870,9 +875,16 @@ export class Hub {
     return { ok: true, session: sid };
   }
 
+  /** ENG-40: notes that a command was refused, never which: a command line may hold secrets. */
+  private refusing<T extends { allow: boolean; command?: boolean }>(row: SessionRow, r: T): Omit<T, 'command'> {
+    const { command, ...answer } = r;
+    if (!r.allow && command && row.item_id !== null) this.e.event(row.item_id, 'refused', { by: row.name });
+    return answer;
+  }
+
   /** Writer lock (AGT-6), remote-command deny (SAF-3) and the command mode (ENG-18, ENG-20), asked by
    * the PreToolUse hook. `decision: 'allow'` tells Claude Code to run a command without its own prompt. */
-  canEdit(row: SessionRow, args: Record<string, unknown>): { allow: boolean; reason?: string; decision?: 'allow' | 'ask' } {
+  canEdit(row: SessionRow, args: Record<string, unknown>): { allow: boolean; reason?: string; decision?: 'allow' | 'ask'; command?: boolean } {
     const tool = String(args.tool ?? '');
     const command = String(args.command ?? '');
     if (tool === 'Bash' && command) {
@@ -881,11 +893,11 @@ export class Hub {
       const deny = [...remoteDenied(push, network), ...this.e.global().security.agent_disallowed_commands];
       const words = command.split(/[;&|()\s]+/).filter(Boolean);
       const bad = words.find((w) => deny.includes(w.split('/').pop() as string));
-      if (bad) return { allow: false, reason: `tcb: '${bad}' is not allowed for agents` };
-      if (!network && /\bgit\s+clone\b/.test(command)) return { allow: false, reason: 'tcb: this agent may not clone (give its actor network: true to allow it)' };
-      if (!push && /\bgit\s+push\b/.test(command)) return { allow: false, reason: 'tcb: this agent may not push (give its actor push: true to allow it)' };
+      if (bad) return { allow: false, command: true, reason: `tcb: '${bad}' is not allowed for agents` };
+      if (!network && /\bgit\s+clone\b/.test(command)) return { allow: false, command: true, reason: 'tcb: this agent may not clone (give its actor network: true to allow it)' };
+      if (!push && /\bgit\s+push\b/.test(command)) return { allow: false, command: true, reason: 'tcb: this agent may not push (give its actor push: true to allow it)' };
       if (!push && !network && /\bgit\s+(fetch|pull)\b/.test(command))
-        return { allow: false, reason: 'tcb: this agent may not fetch or pull (give its actor push: true or network: true to allow it)' };
+        return { allow: false, command: true, reason: 'tcb: this agent may not fetch or pull (give its actor push: true or network: true to allow it)' };
       return this.commandCheck(row, command);
     }
     const editing = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool);
@@ -901,7 +913,7 @@ export class Hub {
   }
 
   /** ENG-18, ENG-20: run the command, or refuse it with how to ask the owner once. */
-  private commandCheck(row: SessionRow, command: string): { allow: boolean; reason?: string; decision?: 'allow' | 'ask' } {
+  private commandCheck(row: SessionRow, command: string): { allow: boolean; reason?: string; decision?: 'allow' | 'ask'; command?: boolean } {
     const item = row.item_id !== null ? this.e.store.item(row.item_id) : undefined;
     if (!item) return { allow: true };
     const perms = row.flags.permissions;
@@ -917,7 +929,7 @@ export class Hub {
       row.role === 'coordinator'
         ? 'Ask the owner in your terminal; if they agree, run tcb_op allow_command with the command prefix and their words as owner_quote, then run it again.'
         : 'Ask the owner once with tcb_ask (the command and why you need it), keep working on anything that does not depend on it, and run it again when the answer says it is allowed.';
-    return { allow: false, reason: `tcb: '${part.slice(0, 120)}' needs the owner's OK on WI-${item.id} (command mode: ${mode}). ${how}` };
+    return { allow: false, command: true, reason: `tcb: '${part.slice(0, 120)}' needs the owner's OK on WI-${item.id} (command mode: ${mode}). ${how}` };
   }
 
   private countOwnAction(row: SessionRow, item: number | null, action: string, own: boolean) {

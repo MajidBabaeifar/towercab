@@ -4,6 +4,18 @@ import type { PlainTime } from '../util/schedule.ts';
 
 export type Command = string[] | string;
 
+/** WF-36: a plugin that brings in facts from outside (incidents, findings), checked every `every`. */
+export interface FactsDef {
+  id: string;
+  title?: string;
+  module: string;
+  options?: Record<string, unknown>;
+  every: string;
+}
+
+/** WF-36: the playbook metrics only a step's own number can fill (MET-76), by the name a flow uses. */
+export const PLAYBOOK_NUMBERS = ['plan_match', 'policy_findings', 'eval_pass_rate', 'findings_per_scan'] as const;
+
 export interface SourceDef {
   id: string;
   /** UI-3: how New item names a manual source, says what it does, and what it asks for besides the request */
@@ -255,6 +267,10 @@ export interface Workflow {
   description?: string;
   variables: Record<string, unknown>;
   sources: Record<string, SourceDef>;
+  /** WF-36: plugins that bring in facts from outside; absent in versions stored before they existed */
+  facts?: Record<string, FactsDef>;
+  /** WF-36: a number a step reports (`name`, or `step.name`) → the playbook metric it stands for */
+  stands_for?: Record<string, string>;
   actors: Record<string, ActorDef>;
   adapters: Record<string, AdapterDef>;
   autonomy: {
