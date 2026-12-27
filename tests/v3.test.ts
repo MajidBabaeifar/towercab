@@ -380,6 +380,32 @@ test('v3: a task runs to merged at the hands_off level', async () => {
   }
 });
 
+test('v3: a task that runs after another starts at its merge, not at its pull request', async () => {
+  const h = v3Home();
+  const b = await start(h);
+  try {
+    const one = create(b);
+    const two = b.e.create({ title: 'Use the widget', source: 'build now', repo: 'shop', autonomy: 'hands_off', after: [`WI-${one.id}`], fields: { acceptance: 'it is used', mock: { build: BUILT, review: OK_REVIEW } } });
+    const at = await until(() => {
+      const it = b.e.mustItem(one.id);
+      return it.stage === 'merge' && b.store.openDecisions(one.id).length ? it : null;
+    }, 30_000, 'the merge to wait for its approval');
+    assert.equal(h.state().prs[0].state, 'OPEN');
+    assert.equal(at.status, 'active');
+    assert.equal(b.e.mustItem(two.id).waits, 1);
+    // main moves on before the wait is over: the later task starts from there
+    const main = h.advanceMain();
+    await drive(b, one.id);
+    const started = await until(() => {
+      const it = b.e.mustItem(two.id);
+      return it.workspace ? it : null;
+    }, 30_000, 'the later task to start');
+    execFileSync('git', ['merge-base', '--is-ancestor', main, started.branch as string], { cwd: started.repo as string });
+  } finally {
+    await b.close();
+  }
+});
+
 test('v3: without a default level a task without one is asked before every step', async () => {
   const h = v3Home({ 'workflow.yaml': readFileSync(join(FIXTURE, 'workflow.yaml'), 'utf8').replace('    default: true\n', '') });
   const b = await start(h);

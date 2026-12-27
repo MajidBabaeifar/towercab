@@ -2,7 +2,7 @@
 
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Glyph, Progress } from './api.ts';
+import { go, type After, type Glyph, type Progress, type State } from './api.ts';
 
 const DOT_TITLE: Record<string, string> = { needs_you: 'needs you', working: 'working', idle: 'quiet', waiting: 'waiting', done: 'done', asleep: 'asleep', crashed: 'stopped unexpectedly', stopped: 'stopped' };
 export function Dot({ s }: { s: Glyph | 'waiting' | 'stopped' | string }) {
@@ -37,6 +37,75 @@ export function Stepper({ progress, compact }: { progress: Progress[]; compact?:
         </li>
       ))}
     </ol>
+  );
+}
+
+/** UI-31: why a row is where it is; what it waits for links to that item. The row may be a link
+ * itself, so these are not `<a>`. */
+export function Reason({ reason, waits }: { reason: string; waits?: After[] }) {
+  if (!waits?.length) return <>{reason}</>;
+  return (
+    <>
+      waits for{' '}
+      {waits.map((w, i) => {
+        const open = (e: Event) => {
+          e.preventDefault();
+          e.stopPropagation();
+          go(`/${w.id}`);
+        };
+        return (
+          <>
+            {i > 0 && '; '}
+            {w.item === null ? (
+              w.label
+            ) : (
+              <span class="to-item" role="link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open(e)}>
+                {w.label}
+              </span>
+            )}
+          </>
+        );
+      })}
+    </>
+  );
+}
+
+/** UI-32: pick the unfinished items this one runs after. */
+export function AfterPicker({ state, value, onChange, self }: { state: State | null; value: { id: string; label: string }[]; onChange: (v: { id: string; label: string }[]) => void; self?: string }) {
+  const rows = (state?.sections ?? []).filter((s) => s.id !== 'done').flatMap((s) => s.items);
+  const left = rows.filter((r) => r.key !== self && !value.some((v) => v.id === r.key)).sort((a, b) => b.id - a.id);
+  return (
+    <div class="field">
+      <span>Run after (optional)</span>
+      {value.map((v) => (
+        <div class="after-pick">
+          <span>{v.label}</span>
+          <button type="button" class="ghost" aria-label={`Remove ${v.id}`} onClick={() => onChange(value.filter((x) => x.id !== v.id))}>
+            ✕
+          </button>
+        </div>
+      ))}
+      {left.length > 0 && (
+        <select
+          aria-label="Run after"
+          value=""
+          onChange={(e) => {
+            const el = e.target as HTMLSelectElement;
+            const r = left.find((x) => x.key === el.value);
+            el.value = '';
+            if (r) onChange([...value, { id: r.key, label: `${r.key}: ${r.title}` }]);
+          }}
+        >
+          <option value="">{value.length ? 'Add another item…' : 'Pick an unfinished item…'}</option>
+          {left.map((r) => (
+            <option value={r.key}>
+              {r.key}: {r.title.length > 90 ? `${r.title.slice(0, 89)}…` : r.title}
+            </option>
+          ))}
+        </select>
+      )}
+      {!left.length && !value.length && <span class="muted">No unfinished item to wait for.</span>}
+    </div>
   );
 }
 

@@ -25,6 +25,7 @@ import { Meter } from './meter.ts';
 import { Poller } from './poller.ts';
 import type { ReadProcesses } from '../processes.ts';
 import { Scheduler } from './scheduler.ts';
+import { circle, isWaiting, parseAfter, pendingOf } from './order.ts';
 import { claudeAllowRules, HARMLESS, type CommandPolicy } from '../commands.ts';
 import { atPrompt, TALK_QUIET_MS } from './ops.ts';
 
@@ -80,6 +81,10 @@ export interface CreateInput {
   base_branch?: string;
   workflow?: string;
   priority?: number;
+  /** ENG-32: the items it runs after (`WI-12`) */
+  after?: string[];
+  /** WF-34: the tickets of its own source it runs after */
+  after_tickets?: string[];
 }
 
 export interface StepResult {
@@ -330,6 +335,7 @@ export class Engine extends EventEmitter {
     autonomy ??= wf.autonomy.default;
     // ENG-29: in version 3 an unknown level is held for the person to pick one, never replaced
     if (wf.version !== 3 && !wf.autonomy.levels.includes(autonomy)) throw new Error(`unknown autonomy level '${autonomy}' (levels: ${wf.autonomy.levels.join(', ')})`);
+    const run_after = [...parseAfter(this.store, input.after ?? []), ...[...new Set(input.after_tickets ?? [])].map((t) => ({ ref: t }))];
     const now = this.now();
     const draft: Item = {
       id: 0,
@@ -365,19 +371,27 @@ export class Engine extends EventEmitter {
       ask: null,
       escalate: 0,
       held: null,
+      run_after,
+      waits: 0,
       rev: 1,
       created_at: now,
       updated_at: now,
     };
     if (source.accept && !evalExpr(source.accept, exprEnv(this.store, wf, draft, this.mode)))
       throw refuse(`does not match ${sourceId}.accept`, itemView(draft));
+    const loop = circle(this.store, draft, run_after);
+    if (loop) throw new Error(`refused: ${loop}`);
+    const waits = pendingOf(this.store, draft).length ? 1 : 0;
     const route = this.routeFor(wf, draft, input.workflow ?? source.workflow);
     const first = wf.workflows.find((w) => w.id === route)?.stages[0] as string;
-    const { id: _drop, rev: _rev, ...row } = { ...draft, route, stage: first, name: computeName(wf, draft) };
+    const { id: _drop, rev: _rev, ...row } = { ...draft, waits, route, stage: first, name: computeName(wf, draft) };
     const item = this.store.insertItem(row);
-    // ENG-16: a ticket missing what its route needs is interviewed first; ENG-18: so is one whose
-    // command mode the person picks
-    const missing = wf.interview ? Object.keys(this.interviewMissing(item)) : [];
+    if (waits) {
+      // ENG-32: nothing is made for it before what it runs after is finished
+      this.event(item.id, 'created', { route, source: sourceId });
+      this.event(item.id, 'waits', { for: pendingOf(this.store, item).map((p) => p.label) });
+      return this.mustItem(item.id);
+    }
     // workspace: at once for a local folder; before the first stage for a remote repository (REPO-3).
     // A folder that isn't a repository is left to the driver, which blocks the item with the reason (REPO-1).
     if (!wf.interview || !Object.keys(this.missingNeeds(item)).length) {
@@ -398,11 +412,37 @@ export class Engine extends EventEmitter {
       }
     }
     this.event(item.id, 'created', { route, source: sourceId });
-    if (missing.length) this.event(item.id, 'interview', { missing });
-    this.enterStage(this.mustItem(item.id), missing.length ? INTERVIEW_STAGE : first, 'created');
-    this.emit('item-created', item.id);
-    this.startDriver(item.id);
+    this.begin(item.id, 'created');
     return this.mustItem(item.id);
+  }
+
+  /** The item's first stage, or the interview before it, and from there its driver. */
+  begin(id: number, reason: string) {
+    const item = this.mustItem(id);
+    // ENG-16: a ticket missing what its route needs is interviewed first; ENG-18: so is one whose
+    // command mode the person picks
+    const missing = this.flow(item.version_id).interview ? Object.keys(this.interviewMissing(item)) : [];
+    if (missing.length) this.event(id, 'interview', { missing });
+    this.enterStage(item, missing.length ? INTERVIEW_STAGE : this.line(item)[0], reason);
+    if (item.waits) this.store.patchItem(id, { waits: 0 }, this.now());
+    this.emit('item-created', id);
+    this.startDriver(id);
+  }
+
+  /** ENG-32: start every waiting item whose order is through. */
+  releaseWaiting() {
+    for (const { id } of this.store.waitingItems()) {
+      const it = this.mustItem(id);
+      if (!isWaiting(it) || pendingOf(this.store, it).length) continue;
+      try {
+        this.event(id, 'released', {});
+        this.begin(id, 'what it waited for is finished');
+      } catch (e) {
+        // its own problem, never that of the item that just finished
+        this.store.patchItem(id, { waits: 0 }, this.now());
+        this.block(id, `internal error: ${(e as Error).message}`);
+      }
+    }
   }
 
   /** ENG-16: what the item's route needs that the item has no value for, field → what it is. */
@@ -927,12 +967,14 @@ export class Engine extends EventEmitter {
         /* left for purge */
       }
     }
+    if (status === 'done') this.releaseWaiting();
   }
 
   // ------------------------------------------------------------ the driver (ENG-2)
 
   startDriver(id: number) {
-    if (this.stopping || this.drivers.has(id)) return;
+    // ENG-32: an item that waits for others has no driver, so no agent, workspace or slot
+    if (this.stopping || this.drivers.has(id) || isWaiting(this.mustItem(id))) return;
     const ac = new AbortController();
     const p = this.drive(id, ac.signal)
       .catch((e: unknown) => {
@@ -1985,6 +2027,7 @@ export class Engine extends EventEmitter {
         this.store.patchSession(s.id, { state: s.role === 'coordinator' ? 'hibernated' : 'ended', ended_at: this.now() });
     }
     for (const it of this.store.items()) if (it.status === 'active') this.startDriver(it.id);
+    this.releaseWaiting();
     this.poller.start();
     this.scheduler.start();
     this.meter.start();
@@ -2030,7 +2073,7 @@ export class Engine extends EventEmitter {
     const curIdx = phases.findIndex((p) => p.stages.some((s) => s.id === item.stage));
     return phases.map((p, i) => ({
       phase: p.phase,
-      state: final && item.status === 'done' ? 'done' : i < curIdx ? 'done' : i === curIdx ? 'current' : 'todo',
+      state: final && item.status === 'done' ? 'done' : i < curIdx ? 'done' : i === curIdx && !isWaiting(item) ? 'current' : 'todo',
       gate: p.stages.some((s) => s.gate.some((g) => g.kind === 'approval') || s.steps.some((st) => st.kind === 'human') || this.asksBefore(item, s.id)),
     }));
   }

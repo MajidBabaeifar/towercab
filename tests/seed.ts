@@ -38,7 +38,7 @@ function item(store: Store, title: string, stage: string, status: ItemStatus, at
   return store.insertItem({
     key: null, source: 'manual', source_ref: null, title, name: title, status, autonomy: 'a2', route: 'default', stage, step_idx: 0, gate_idx: 0, entry: 0,
     version_id: 1, repo: '/repos/shop.git', base_branch: 'main', branch: null, workspace: null, stage_base: null, fields: { description: `About ${title}` }, labels: ['x'], carried: {},
-    blocked_reason: status === 'blocked' ? 'no such file' : null, standing_orders: {}, ask: null, escalate: 0, held: null, commands: {}, created_at: at - 5 * HOUR, updated_at: at,
+    blocked_reason: status === 'blocked' ? 'no such file' : null, standing_orders: {}, ask: null, escalate: 0, held: null, commands: {}, run_after: [], waits: 0, created_at: at - 5 * HOUR, updated_at: at,
   });
 }
 

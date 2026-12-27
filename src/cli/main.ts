@@ -70,8 +70,8 @@ const HELP = `tcb [--home dir] [--json] <command>
   reload | status
   items [--section s] [--stage s] [--status s] [--all]    (--all: also items cancelled over a day ago)
   show <item>
-  create --title T [--key K] [--autonomy a2] [--label l] [--repo p] [--workflow w] [--source s]
-  create --line "a3 KEY title"
+  create --title T [--key K] [--autonomy a2] [--label l] [--repo p] [--workflow w] [--source s] [--after item ...]
+  create --line "a3 KEY title" [--after item ...]         (--after: starts when that item is finished; may be repeated)
   load <source> [--repo p]                                (a version 3 schedule: starts its task now)
   attach <item|session> [--child step] [--ro]             (Ctrl-] detaches)
   answer <item> "text" [--decision n]                     (to the agent that asked, or the one working)
@@ -79,6 +79,8 @@ const HELP = `tcb [--home dir] [--json] <command>
   send <target> "text" [--child step] [--no-submit]
   approve <item> [--comment c] | reject <item> --comment c | decide <item> <choice> [--comment c] | done <item>
   op <item> <action> [args...] --reason r [--carry n=ref] [--to stage] [--if verdict_pass|always] [--rev n]
+  op <item> run_after [item ...] --reason r               (what a waiting item runs after; none: it starts)
+  op <item> start_now --reason r                          (start a waiting item without waiting any longer)
   op --all upgrade --reason r                             (every active item to the latest flow)
   stats [--flow f] [--since 30d] [--change]               (how each flow is doing, and what Towercab itself uses; --change: before and after the flow's last change)
   log <item> [-f] | diff <item> [--attempt] [--stat] | purge <item> --yes
@@ -155,6 +157,10 @@ type ItemDetail = {
   steps: { stage: string; visit: number; step: string; attempt: number; status: string; outcome: string | null; error: string | null }[];
   open: { id: number; kind: string; ref: string; prompt: string | null; choices: string[] }[];
   sessions: { id: string; role: string; name: string; state: string }[];
+  /** only on items with an order (UI-31) */
+  waits_for?: unknown[];
+  runs_after?: { label: string; finished: boolean }[];
+  waited_by?: { id: string; title: string }[];
 };
 
 export function bar(p: { state: string; gate: boolean }[]): string {
@@ -366,7 +372,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'status': {
       const s = (await api(home, 'GET', '/api/status')) as Record<string, unknown>;
-      print(a, s, () => Object.entries(s).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`).join('\n'));
+      print(a, s, () => Object.entries(s).filter(([k]) => k !== 'waiting').map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`).concat(((s.waiting ?? []) as { item: string; reason: string }[]).map((w) => `${w.item} ${w.reason}`)).join('\n'));
       await warnIfStale(home, s as { commit?: string | null });
       return 0;
     }
@@ -398,6 +404,8 @@ export async function main(argv: string[]): Promise<number> {
           `status ${d.status} · autonomy ${d.autonomy} · route ${d.route} · stage ${d.stage} · rev ${d.rev}`,
           `${bar(d.progress)}  ${d.progress.map((p) => p.phase).join(' › ')}`,
           `section: ${d.section} — ${d.reason}`,
+          ...(d.runs_after ? ['runs after:', ...d.runs_after.map((x) => `  ${x.label}${x.finished ? ' (finished)' : ''}`)] : []),
+          ...(d.waited_by ? ['waits for this:', ...d.waited_by.map((x) => `  ${x.id}: ${x.title}`)] : []),
           'steps:',
           ...d.steps.slice(-10).map((s) => `  ${s.stage}#${s.visit} ${s.step} try ${s.attempt}: ${s.status}${s.outcome ? ` (${s.outcome})` : ''}${s.error ? ` — ${s.error}` : ''}`),
           ...(d.open.length ? ['open decisions:', ...d.open.map((o) => `  [${o.id}] ${o.kind} ${o.ref}: ${o.choices.join(' | ')}`)] : []),
@@ -414,8 +422,10 @@ export async function main(argv: string[]): Promise<number> {
         if (!a.flags.title) throw new Usage('create needs --title T or --line "a3 KEY title"');
         body = { title: a.flags.title, key: a.flags.key, autonomy: a.flags.autonomy, labels: a.multi.label, repo: a.flags.repo, workflow: a.flags.workflow, source: a.flags.source };
       }
+      // CLI-16
+      if (a.multi.after) body.after = a.multi.after;
       const d = (await api(home, 'POST', '/api/items', body)) as ItemDetail;
-      print(a, d, () => `${d.id} ${d.name} → ${d.route}/${d.stage}`);
+      print(a, d, () => (d.waits_for ? `${d.id} ${d.name} — ${d.reason}` : `${d.id} ${d.name} → ${d.route}/${d.stage}`));
       return 0;
     }
     case 'load': {

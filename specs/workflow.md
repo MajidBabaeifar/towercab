@@ -461,6 +461,24 @@ restart of the server.
   used in its place.
 - Verified by: `sources: a changed plugin and its helper are loaded again, after a reload too`
 
+### WF-34 · Tickets can bring their order
+
+A source may say which of its other tickets a ticket runs after, and Towercab makes the item waiting
+(ENG-32).
+
+- A plugin or mock ticket may have `after`, a list of ticket ids of the same source: the `ref` it
+  gives a ticket, or its `key` when it has no `ref`. The list also stays readable as `item.after`,
+  for example in `accept`. A value that is not a list is a field like any other.
+- An id counts as finished when its item is finished, or when it has no item and the source no
+  longer lists it. A listed ticket without an item (parked, or refused by `accept`) keeps the item
+  waiting. What a source listed is kept from its last reading that worked (`meta`), so a failed
+  check or a restart starts nothing early.
+- A ticket whose order goes in a circle is refused with the reason (CLI-5). A ticket that already has
+  an item is not read again, so a later change of its `after` does not reach the item; the person
+  can change it there (ENG-34).
+- Verified by: `sources: a ticket brings its order`, `sources: a listed ticket without an item keeps the other waiting`,
+  `sources: tickets in a circle are refused`
+
 ## Out of scope
 
 - Migrating items between workflow versions.

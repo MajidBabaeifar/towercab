@@ -13,6 +13,7 @@ import { saidOf, usageOf, type Said, type Usage } from '../usage.ts';
 import { cleanTyped, menuPick, newTyping, readTyped, type Typing } from '../util/typed.ts';
 import { coordinatorId, type Engine } from './engine.ts';
 import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, relayedText, runMeaning, stageTitle, summaryOf } from './explain.ts';
+import { afterOf, isWaiting, pendingOf, waitedBy } from './order.ts';
 import { atPrompt, bottomRows, OpError, runOp, sectionOf, stepsNoLongerAsked, type OpAction, type Section } from './ops.ts';
 
 const IMPORTANT = ['blocked', 'gate_opened', 'child_question', 'talk_required', 'done', 'asks_you'];
@@ -291,7 +292,7 @@ export class Hub {
       if (!this.e.stopping) this.e.event(item.id, 'coordinator_failed', { error: (err as Error).message });
     };
     const always = host?.start === 'always';
-    if (ev.type === 'op' && always && item.status === 'active' && !this.e.store.session(sid)) void this.startCoordinator(item.id).catch(fail);
+    if (ev.type === 'op' && always && item.status === 'active' && !isWaiting(item) && !this.e.store.session(sid)) void this.startCoordinator(item.id).catch(fail);
     const text = informText(this.e, item, ev.type, ev.data);
     const informAs = ev.type === 'child_prompt' ? 'child_question' : ev.type;
     if (ev.type === 'interview_waiting' && host) {
@@ -560,6 +561,10 @@ export class Hub {
       acceptance: typeof item.fields.acceptance === 'string' ? item.fields.acceptance : null,
       // UI-29: an item a schedule started says so
       started_by: wf.sources[item.source]?.kind === 'schedule' ? item.source : null,
+      // UI-31: only on items with an order
+      waits_for: isWaiting(item) ? pendingOf(this.e.store, item) : undefined,
+      runs_after: item.run_after.length ? afterOf(this.e.store, item) : undefined,
+      waited_by: some(waitedBy(this.e.store, item.id)),
       coordinator: { configured: !!this.e.global().coordinator, started: !!this.e.store.session(this.coordId(item.id)) },
       usage: this.usage(sessions),
       created_at: item.created_at,
@@ -985,6 +990,8 @@ export class Hub {
     }
   }
 }
+
+const some = <T>(list: T[]): T[] | undefined => (list.length ? list : undefined);
 
 export function parseItemId(s: string): number {
   const m = /^(?:WI-|wi)?(\d+)$/i.exec(s.trim());
