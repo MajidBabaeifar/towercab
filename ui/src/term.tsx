@@ -4,10 +4,10 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, listeners, wsSend, type Msg, type SessionView } from './api.ts';
-import { Dot } from './parts.tsx';
+import { api, listeners, tokens, wsSend, type Msg, type SessionView } from './api.ts';
+import { Dot, Hint, words } from './parts.tsx';
 
-export const PERMISSION_NAMES: Record<string, string> = { read_only: 'reads only', edit: 'edits files', auto: 'runs on its own, risky commands stop', review: 'runs checks, never edits' };
+const PERMISSION_NAMES: Record<string, string> = { read_only: 'Only reads', edit: 'Edits files', auto: 'Runs on its own, risky commands stop', review: 'Runs checks, never edits' };
 
 export function Term({ session, view }: { session: string; view?: SessionView }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -65,26 +65,28 @@ export function Term({ session, view }: { session: string; view?: SessionView })
   const v = info.view ?? view;
   const host = v?.role === 'coordinator';
   const wake = () => api('POST', `/api/sessions/${session}/send`, { text: '', submit: true }).catch(() => {});
-  const state = !info.live ? (v?.glyph === 'asleep' ? 'asleep' : v?.glyph === 'crashed' ? 'stopped unexpectedly' : 'ended, this is its recording') : info.ro ? 'watching' : 'you can type here';
+  const state = !info.live ? (v?.glyph === 'asleep' ? 'Asleep' : v?.glyph === 'crashed' ? 'Stopped unexpectedly' : 'Ended, this is its recording') : info.ro ? 'You can only watch' : 'You can type here';
   return (
     <div class="term-pane">
-      <div class="term-bar">
+      <div class="term-bar facts">
         {v && <Dot s={v.glyph} />}
         <span class="term-name">{v?.name ?? session}</span>
-        <span class="muted">
-          {v?.actor && v.actor !== v.name ? `${v.actor} · ` : ''}
-          {v?.permissions ? `${PERMISSION_NAMES[v.permissions] ?? v.permissions} · ` : ''}
-          {state}
-        </span>
+        {v?.actor && v.actor !== v.name && <span>{v.actor}</span>}
+        {v?.permissions && <span>{PERMISSION_NAMES[v.permissions] ?? words(v.permissions)}</span>}
+        <span>{state}</span>
+        {v?.sandboxed && <Hint text="It can write only its workspace, and cannot read your keys and sign-ins.">Sandboxed</Hint>}
+        {v?.usage && v.usage.turns > 0 && (
+          <Hint text={`${v.usage.turns} turns with ${v.usage.model ?? 'a model that is not known'}. It read ${(v.usage.input + v.usage.cached).toLocaleString()} tokens.`}>{`Wrote ${tokens(v.usage.output)} tokens`}</Hint>
+        )}
         <span class="spacer" />
         {!info.live && v?.glyph === 'asleep' && (
           <button class="small" onClick={wake}>
-            Wake
+            Wake agent
           </button>
         )}
         {!info.live && v?.glyph === 'crashed' && host && (
           <button class="small" onClick={wake}>
-            Restart
+            Restart agent
           </button>
         )}
       </div>

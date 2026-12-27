@@ -36,12 +36,21 @@ export function alike(a: Set<string>, b: Set<string>): number {
   return both / (a.size + b.size - both);
 }
 
+/** MET-68: a reason in one line, without the marks of Markdown. */
+export const oneLine = (text: string): string =>
+  text
+    .replace(/^\s*(?:#{1,6}|[-*+]|>)\s+/gm, '')
+    .replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1')
+    .replace(/\*\*|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 export function reasons(runs: Run[]): Reason[] {
   const out: (Reason & { words: Set<string> | null })[] = [];
   const by = new Map<string, (typeof out)[number][]>();
   for (const r of runs.filter((x) => x.result === 'back').sort((a, b) => (a.end as number) - (b.end as number))) {
     const place = `${r.item.flow}\0${r.step}`;
-    const said = (r.why ?? '').replace(/\s+/g, ' ').trim();
+    const said = oneLine(r.why ?? '');
     const rule = r.failed.length ? `Failed: ${[...r.failed].sort().join(', ')}` : /\b(merge )?conflicts?\b/i.test(said) && said.length < 300 ? 'Conflict with the main branch' : null;
     const w = rule ? null : words(said);
     const list = by.get(place) ?? [];

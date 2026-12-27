@@ -332,7 +332,7 @@ async function isAncestor(env: StepEnv, a: string, b: string): Promise<boolean> 
  * (`pushed`, a rebased branch); a commit someone else pushed is never overwritten. */
 export async function openPullRequest(env: StepEnv, text: { title: string; body: string }, pushed: string | null): Promise<GitHubResult> {
   const existing = await env.api.pullRequest(env.repo, env.branch, env.signal);
-  if (existing?.state === 'CLOSED') throw new Error(`${existing.url} was closed on GitHub. Reopen it there and try again, or drop the task.`);
+  if (existing?.state === 'CLOSED') throw new Error(`${existing.url} was closed on GitHub. Reopen it there and try again, or drop the item.`);
   const head = (await env.git(['rev-parse', 'HEAD'])).trim();
   const remote = (await env.git(['ls-remote', 'origin', `refs/heads/${env.branch}`])).trim().split(/\s+/)[0] ?? '';
   const ref = `${head}:refs/heads/${env.branch}`;
@@ -389,7 +389,7 @@ function headCheck(env: StepEnv, pr: PullRequest, expected: string, since: { at:
   since.at ??= env.now();
   if (env.now() - since.at >= env.ms('PT1M'))
     throw new Error(
-      `GitHub shows ${short(pr.headRefOid)} as the head of ${pr.url}, not ${short(expected)}, which Towercab pushed: someone else pushed to the branch. Look at it on GitHub; try again once the branch is as it should be, or drop the task.`,
+      `GitHub shows ${short(pr.headRefOid)} as the head of ${pr.url}, not ${short(expected)}, which Towercab pushed: someone else pushed to the branch. Look at it on GitHub; try again once the branch is as it should be, or drop the item.`,
     );
   env.note('waiting for GitHub to show the pushed commit');
   return false;
@@ -405,7 +405,7 @@ export async function waitForChecks(env: StepEnv, giveUpAfter: string, expected:
   for (;;) {
     const pr = await env.api.pullRequest(env.repo, env.branch, env.signal);
     if (!pr) throw new Error(`there is no pull request for ${env.branch}; open one first`);
-    if (pr.state === 'CLOSED') throw new Error(`${pr.url} was closed on GitHub. Reopen it there and try again, or drop the task.`);
+    if (pr.state === 'CLOSED') throw new Error(`${pr.url} was closed on GitHub. Reopen it there and try again, or drop the item.`);
     if (headCheck(env, pr, expected, stale)) {
       if (pr.state === 'MERGED') return { outcome: 'pass', outputs: { report: { summary: `${pr.url} is already merged` }, checked: expected } };
       if (pr.mergeable === 'CONFLICTING') {
@@ -515,7 +515,7 @@ async function conflicted(env: StepEnv, pr: PullRequest): Promise<GitHubResult> 
   return { outcome: 'fail', why: conflict(pr, env.folder), outputs: { conflict: true } };
 }
 
-const closed = (pr: PullRequest) => new Error(`${pr.url} was closed on GitHub. Reopen it there and try again, or drop the task.`);
+const closed = (pr: PullRequest) => new Error(`${pr.url} was closed on GitHub. Reopen it there and try again, or drop the item.`);
 
 /** REPO-10: whether GitHub would take the merge of `expected` now, asked for every pull request of an
  * item before the first one merges: a pass, or a conflict as a "no". Anything else throws. */

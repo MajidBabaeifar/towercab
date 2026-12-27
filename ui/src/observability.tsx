@@ -7,9 +7,10 @@ import type { SelfReport } from '../../src/footprint.ts';
 import type { Figure, Panel, Report, Row, StuckFlow } from '../../src/observe.ts';
 import { span } from '../../src/util/span.ts';
 import { type View, viewHash, viewQuery } from './address.ts';
-import { ago, api, clock, go } from './api.ts';
+import { ago, api, clock, go, plain } from './api.ts';
 import { Chart, Legend, Numbers, type Pick, type Picked, RowBars, SelfChart, SplitBars, Spread, TimeChart, useWidth } from './charts.tsx';
-import { Empty, Modal } from './parts.tsx';
+import { Md } from './md.tsx';
+import { Empty, Hint, Modal, useMore } from './parts.tsx';
 import { boxes, lanes, type Series, stepSeries } from './plot.ts';
 
 type Data = Report & { self: SelfReport };
@@ -101,7 +102,7 @@ function Flow({ f, title, onPick }: { f: StuckFlow; title: boolean; onPick: Pick
               {s.bottleneck && <span class="worst-tag">Bottleneck</span>}
               <b class="name">{s.title}</b>
               <span class={`now ${s.now.length ? '' : 'none'}`}>
-                {s.now.length ? `${s.now.length} ${s.now.length === 1 ? 'task' : 'tasks'} now` : 'no task now'}
+                {s.now.length ? `${s.now.length} ${s.now.length === 1 ? 'item' : 'items'} now` : 'no item now'}
               </span>
               <span class="muted">{s.usual ? `usually ${s.usual.text}` : 'usual time not known'}</span>
             </button>
@@ -144,7 +145,7 @@ function Flow({ f, title, onPick }: { f: StuckFlow; title: boolean; onPick: Pick
             const b = f.backs[i];
             const x = (at[a.from].x + at[a.from].w * 0.62 + at[a.to].x + at[a.to].w * 0.38) / 2;
             return (
-              <button class="back-n" style={{ left: `${x}px`, top: `${14 + a.lane * LANE}px` }} title={`${name(b.from)} back to ${name(b.to)}: ${times(b.n)}`} aria-label={`${name(b.from)} back to ${name(b.to)}: ${times(b.n)}`} onClick={() => onPick({ title: `${name(b.from)} back to ${name(b.to)}`, items: b.items })}>
+              <button class="back-n" style={{ left: `${x}px`, top: `${14 + a.lane * LANE}px` }} aria-label={`${name(b.from)} back to ${name(b.to)}: ${times(b.n)}`} onClick={() => onPick({ title: `${name(b.from)} back to ${name(b.to)}`, items: b.items })}>
                 ↩ {b.n}
               </button>
             );
@@ -157,14 +158,25 @@ function Flow({ f, title, onPick }: { f: StuckFlow; title: boolean; onPick: Pick
 
 // ------------------------------------------------------------ figures without a chart of their own
 
+/** what a figure means, and its name in the playbook */
+const about = (f: Figure, book: string[]) => [f.text, ...(book.length ? [`In the playbook: ${book.join('; ')}.`] : [])].join(' ');
+
 /** One figure as a tile: its value, what it was, and a small line when enough is behind it. */
 function Tile({ f, book, onPick }: { f: Figure; book: string[]; onPick: Pick }) {
   const max = Math.max(...f.points.map((p) => p.v ?? 0));
   const line = f.few || !(max > 0) ? '' : f.points.map((p, i) => (p.v === null ? '' : `${f.points[i - 1]?.v == null ? 'M' : 'L'}${((100 * i) / Math.max(1, f.points.length - 1)).toFixed(1)} ${(26 - (24 * p.v) / max).toFixed(1)}`)).join('');
   return (
-    <button class="tile" title={[f.text, ...f.notes, ...(book.length ? [`In the playbook: ${book.join('; ')}.`] : [])].join('\n')} disabled={!f.items.length} onClick={() => onPick({ title: `${f.title}: ${f.said}`, items: f.items, yes: f.yes })}>
-      <span class="t">{f.title}</span>
-      <span class="v">{f.said}</span>
+    <div class="tile">
+      <span class="t">
+        <Hint text={about(f, book)}>{f.title}</Hint>
+      </span>
+      {f.items.length > 0 ? (
+        <button class="v" aria-label={`${f.title}: ${f.said}. Show the items`} onClick={() => onPick({ title: `${f.title}: ${f.said}`, items: f.items, yes: f.yes })}>
+          {f.said}
+        </button>
+      ) : (
+        <span class="v">{f.said}</span>
+      )}
       {f.before && <span class="stat-was">{f.before}</span>}
       {line && (
         <svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
@@ -174,23 +186,21 @@ function Tile({ f, book, onPick }: { f: Figure; book: string[]; onPick: Pick }) 
       {f.notes.map((n) => (
         <span class="stat-was">{n}</span>
       ))}
-    </button>
+    </div>
   );
 }
 
 /** `names` in a sentence as code */
 const coded = (text: string) => text.split('`').map((t, i) => (i % 2 ? <code>{t}</code> : t));
 
-function Shell({ letter, p, data, own, children, onPick }: { letter: string; p: Panel; data: Data; own: string[]; children?: ComponentChildren; onPick: Pick }) {
+function Shell({ p, data, own, children, onPick }: { p: Panel; data: Data; own: string[]; children?: ComponentChildren; onPick: Pick }) {
   const book = (f: Figure) => f.playbook.map((n) => data.playbook[n - 1].name);
   const rest = p.figures.filter((f) => !f.missing && !own.includes(f.name));
   const gaps = p.figures.filter((f) => f.missing);
   const never = data.playbook.filter((x) => x.panel === p.id && !x.metrics.length);
   return (
     <section class="obs-panel" id={`panel-${p.id}`} aria-label={p.question}>
-      <h2>
-        <span class="letter">{letter}</span> {p.question}
-      </h2>
+      <h2>{p.question}</h2>
       {p.id !== 'stuck' && p.says.length > 0 && <p class="says">{p.says.join(' ')}</p>}
       {p.notes.map((n) => (
         <p class="stat-scope">{n}</p>
@@ -226,10 +236,10 @@ function Shell({ letter, p, data, own, children, onPick }: { letter: string; p: 
               <div>
                 <dt>
                   {fs.map((f, i) => (
-                    <span title={[f.text, ...book(f)].join('\n')}>
+                    <>
                       {i > 0 && ', '}
-                      {f.title}
-                    </span>
+                      <Hint text={about(f, book(f))}>{f.title}</Hint>
+                    </>
                   ))}
                 </dt>
                 <dd>{coded(text)}</dd>
@@ -267,19 +277,19 @@ function Time({ p, data, onPick }: { p: Panel; data: Data; onPick: Pick }) {
     const r = whole?.rows.find((x) => x.keys[0] === part);
     return r ? [{ title: r.title, color, points: r.points }] : [];
   });
-  const names = PARTS.map(([part, color]) => ({ color, title: (whole?.rows.find((r) => r.keys[0] === part) ?? step?.rows.find((r) => r.keys[1] === part))?.title.split(' · ').at(-1) ?? part }));
+  const names = PARTS.map(([part, color]) => ({ color, title: (whole?.rows.find((r) => r.keys[0] === part) ?? step?.rows.find((r) => r.keys[1] === part))?.title.split(': ').at(-1) ?? part }));
   const steps = Map.groupBy(step?.rows ?? [], (r) => r.keys[0]);
   return (
     <>
       {(has(whole) || has(step)) && <Legend series={names} />}
       <div class="charts">
         {has(whole) && (
-          <Chart title="An average finished task, start to finish" text={whole.text}>
+          <Chart title="An average finished item, start to finish" text={whole.text}>
             {whole.few ? (
-              <SplitBars rows={[{ title: 'All finished tasks', items: whole.items, ...summed(whole.rows) }]} onPick={onPick} />
+              <SplitBars rows={[{ title: 'All finished items', items: whole.items, ...summed(whole.rows) }]} onPick={onPick} />
             ) : (
               <>
-                <TimeChart title="Finished tasks" kind="bars" unit="ms" series={series} {...over(data)} onPick={onPick} />
+                <TimeChart title="Finished items" kind="bars" unit="ms" series={series} {...over(data)} onPick={onPick} />
                 {asTable(series)}
               </>
             )}
@@ -287,8 +297,8 @@ function Time({ p, data, onPick }: { p: Panel; data: Data; onPick: Pick }) {
         )}
         {has(step) && (
           <Chart title="An average run of each step" text={step.text}>
-            <SplitBars rows={[...steps.values()].map((rows) => ({ title: rows[0].title.replace(/ · [^·]*$/, ''), items: rows[0].items, ...summed(rows) }))} onPick={onPick} />
-            <Numbers head={['Step', ...names.map((n) => n.title)]} rows={[...steps.values()].map((rows) => [rows[0].title.replace(/ · [^·]*$/, ''), ...PARTS.map(([part]) => rows.find((r) => r.keys[1] === part)?.text ?? '–')])} />
+            <SplitBars rows={[...steps.values()].map((rows) => ({ title: rows[0].title.replace(/: [^:]*$/, ''), items: rows[0].items, ...summed(rows) }))} onPick={onPick} />
+            <Numbers head={['Step', ...names.map((n) => n.title)]} rows={[...steps.values()].map((rows) => [rows[0].title.replace(/: [^:]*$/, ''), ...PARTS.map(([part]) => rows.find((r) => r.keys[1] === part)?.text ?? '–')])} />
           </Chart>
         )}
       </div>
@@ -300,7 +310,7 @@ function Time({ p, data, onPick }: { p: Panel; data: Data; onPick: Pick }) {
 function summed(rows: Row[]) {
   const parts = PARTS.flatMap(([part, color]) => {
     const r = rows.find((x) => x.keys.at(-1) === part);
-    return r?.value?.kind === 'average' ? [{ title: r.title.split(' · ').at(-1) as string, color, ms: r.value.mean, text: r.text }] : [];
+    return r?.value?.kind === 'average' ? [{ title: r.title.split(': ').at(-1) as string, color, ms: r.value.mean, text: r.text }] : [];
   });
   return { parts, total: span(parts.reduce((n, p) => n + p.ms, 0)) };
 }
@@ -318,8 +328,8 @@ function Piling({ p, data, onPick }: { p: Panel; data: Data; onPick: Pick }) {
           const title = data.options.flows.find((f) => f.id === flow)?.title ?? flow;
           const series = stepSeries(rows, order).map((s) => (flows.length > 1 ? { ...s, title: s.title.replaceAll(` (${title})`, '') } : s));
           return (
-            <Chart title={flows.length > 1 ? `Tasks in each step of ${title}` : 'Tasks in each step'} text={inStep.text}>
-              <TimeChart title="Tasks in each step" kind="area" unit="tasks" series={series} {...over(data)} onPick={onPick} say={plain} />
+            <Chart title={flows.length > 1 ? `Items in each step of ${title}` : 'Items in each step'} text={inStep.text}>
+              <TimeChart title="Items in each step" kind="area" unit={inStep.unit} series={series} {...over(data)} onPick={onPick} say={plain} />
               <Legend series={series} />
               {asTable(series, plain)}
             </Chart>
@@ -342,7 +352,7 @@ function Back({ p, data, onPick }: { p: Panel; data: Data; onPick: Pick }) {
   return (
     <>
       {has(sent) && some.length > 0 && (
-        <Chart title="Share of tasks each step sent back" text={sent.text}>
+        <Chart title="Share of items each step sent back" text={sent.text}>
           {sent.few ? (
             <RowBars rows={some} title="Sent back" onPick={onPick} />
           ) : (
@@ -367,34 +377,54 @@ function Back({ p, data, onPick }: { p: Panel; data: Data; onPick: Pick }) {
       )}
       {data.reasons.length > 0 && (
         <Chart title="Why, alike reasons counted together">
-          <ul class="reasons">
-            {data.reasons.map((r) => (
-              <li key={r.key}>
-                <button class="count" title="The tasks behind it" onClick={() => onPick({ title: `Sent back ${r.n === 1 ? 'once' : `${r.n} times`}: ${r.text.slice(0, 120)}`, items: r.items })}>
-                  {r.n}×
-                </button>
-                <details>
-                  <summary>
-                    <span class="why">{r.text}</span> <span class="muted">{r.step}</span>
-                  </summary>
-                  <ul>
-                    {r.said.map((x) => (
-                      <li>
-                        <a href={`#/${data.tasks[x.item]?.key}`}>{data.tasks[x.item]?.key}</a>{' '}
-                        <span class="muted">
-                          {x.to ? `to ${x.to} · ` : ''}
-                          {ago(x.ts, data.now)}
-                        </span>
-                        <div>{x.text}</div>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              </li>
-            ))}
-          </ul>
+          <Reasons data={data} onPick={onPick} />
         </Chart>
       )}
+    </>
+  );
+}
+
+function Reasons({ data, onPick }: { data: Data; onPick: Pick }) {
+  const { shown, more } = useMore(data.reasons, 8);
+  return (
+    <>
+      <ul class="reasons">
+        {shown.map((r) => (
+          <li key={r.key}>
+            <button class="count" aria-label={`Show the items sent back for this reason, ${r.n === 1 ? 'once' : `${r.n} times`}`} onClick={() => onPick({ title: `Sent back ${r.n === 1 ? 'once' : `${r.n} times`}: ${plain(r.text).slice(0, 120)}`, items: r.items })}>
+              {r.n}×
+            </button>
+            <details>
+              <summary>
+                <span class="why">{plain(r.text)}</span> <span class="muted">{r.step}</span>
+              </summary>
+              <Said said={r.said} data={data} />
+            </details>
+          </li>
+        ))}
+      </ul>
+      {more}
+    </>
+  );
+}
+
+/** the originals of one reason */
+function Said({ said, data }: { said: Report['reasons'][number]['said']; data: Data }) {
+  const { shown, more } = useMore(said, 8);
+  return (
+    <>
+      <ul>
+        {shown.map((x) => (
+          <li class="go">
+            <div class="facts">
+              <a href={`#/${data.tasks[x.item]?.key}`}>{data.tasks[x.item]?.key}</a>
+              <span class="muted">{x.to ? `to ${x.to}, ${ago(x.ts, data.now)}` : ago(x.ts, data.now)}</span>
+            </div>
+            <Md text={x.text} />
+          </li>
+        ))}
+      </ul>
+      {more}
     </>
   );
 }
@@ -446,7 +476,7 @@ function Self({ s, filtered }: { s: SelfReport; filtered: boolean }) {
   return (
     <section class="obs-panel self" aria-label="Towercab itself">
       <h2>
-        <span class="letter">G</span> Towercab itself <span class="muted">{s.period}</span>
+        Towercab itself <span class="muted">{s.period}</span>
       </h2>
       {s.headline.map((x) => (
         <p>{x}</p>
@@ -474,9 +504,7 @@ function Self({ s, filtered }: { s: SelfReport; filtered: boolean }) {
                 <tbody>
                   {s.rows.map((r) => (
                     <tr>
-                      <th scope="row" title={r.text}>
-                        {r.item ? <a href={`#/${r.item}`}>{r.title}</a> : r.title}
-                      </th>
+                      <th scope="row">{r.item ? <a href={`#/${r.item}`}>{r.title}</a> : <Hint text={r.text}>{r.title}</Hint>}</th>
                       {[r.cpu.text, r.memory.text].flatMap((t) => [t.now, t.usual, t.highest]).map((t) => (
                         <td class="stat-v">{t}</td>
                       ))}
@@ -488,34 +516,41 @@ function Self({ s, filtered }: { s: SelfReport; filtered: boolean }) {
           </details>
         </>
       )}
-      <p class="self-notes">
-        {s.read && `Last read ${s.read}. `}
-        {s.notes.join(' ')}
-      </p>
+      {s.read && (
+        <p class="self-notes">
+          <Hint text={s.notes.join(' ')}>Last read {s.read}</Hint>
+        </p>
+      )}
     </section>
   );
 }
 
 // ------------------------------------------------------------ the tasks behind a figure (UI-44)
 
-function Tasks({ p, data, onClose }: { p: Picked; data: Data; onClose: () => void }) {
-  const list = (ids: number[]) => (
-    <ul class="behind">
-      {ids
-        .toSorted((a, b) => b - a)
-        .map((id) => {
+function Behind({ ids, notes, data }: { ids: number[]; notes?: Picked['notes']; data: Data }) {
+  const { shown, more } = useMore(ids.filter((id) => data.tasks[id]).toSorted((a, b) => b - a), 20);
+  return (
+    <>
+      <ul class="behind">
+        {shown.map((id) => {
           const t = data.tasks[id];
-          return t ? (
-            <li>
+          return (
+            <li class="go">
               <a href={`#/${t.key}`}>
                 <span class="key">{t.key}</span> {t.title}
               </a>
-              <span class="muted">{p.notes?.[id] ?? { done: 'finished', dropped: 'dropped', cancelled: 'cancelled', blocked: 'blocked' }[t.status] ?? 'in progress'}</span>
+              <span class="muted">{notes?.[id] ?? { done: 'finished', dropped: 'dropped', cancelled: 'cancelled', blocked: 'blocked' }[t.status] ?? 'in progress'}</span>
             </li>
-          ) : null;
+          );
         })}
-    </ul>
+      </ul>
+      {more}
+    </>
   );
+}
+
+function Items({ p, data, onClose }: { p: Picked; data: Data; onClose: () => void }) {
+  const list = (ids: number[]) => <Behind ids={ids} notes={p.notes} data={data} />;
   const others = p.yes ? p.items.filter((x) => !p.yes?.includes(x)) : [];
   return (
     <Modal title={p.title} onClose={onClose}>
@@ -529,7 +564,7 @@ function Tasks({ p, data, onClose }: { p: Picked; data: Data; onClose: () => voi
       ) : p.items.length ? (
         list(p.items)
       ) : (
-        <p class="muted">No task is known behind this figure.</p>
+        <p class="muted">No item is known behind this figure.</p>
       )}
     </Modal>
   );
@@ -590,7 +625,7 @@ export function Observability({ view }: { view: View }) {
       <header class="page-h">
         <h1>Observability</h1>
         <p class="lede">
-          {!data ? error || 'Loading…' : none ? 'No tasks yet, so there is nothing to measure. Every flow and step is measured from its first run.' : `${data.count} ${data.count === 1 ? 'task' : 'tasks'} ${data.period}.`}
+          {!data ? error || 'Loading…' : none ? '' : `${data.count} ${data.count === 1 ? 'item' : 'items'} ${data.period}.`}
         </p>
         {data && (
           <p class="muted small">
@@ -616,16 +651,16 @@ export function Observability({ view }: { view: View }) {
           </ul>
         </details>
       )}
-      {none && <Empty title="Nothing to measure yet">Once tasks run, this tab shows where they get stuck and why. Nothing needs setting up.</Empty>}
+      {none && <Empty title="Nothing to measure yet">Once items run, this page shows where they get stuck and why.</Empty>}
       {data &&
         !none &&
-        data.panels.map((p, i) => (
-          <Shell letter={String.fromCharCode(65 + i)} p={p} data={data} own={OWN[p.id]} onPick={setPicked}>
+        data.panels.map((p) => (
+          <Shell p={p} data={data} own={OWN[p.id]} onPick={setPicked}>
             {panel(p)}
           </Shell>
         ))}
       {data && <Self s={data.self} filtered={!!(view.flow || view.level || view.repo || view.agent)} />}
-      {picked && data && <Tasks p={picked} data={data} onClose={() => setPicked(null)} />}
+      {picked && data && <Items key={picked.title} p={picked} data={data} onClose={() => setPicked(null)} />}
     </div>
   );
 }

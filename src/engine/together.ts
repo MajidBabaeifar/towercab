@@ -72,7 +72,7 @@ export async function openAll(parts: Part[], text: (name: string) => { title: st
     }
     save(p, { unchanged: true });
   }
-  if (!todo.length && !parts.some(isMerged)) throw new Error('No repository of this task has a commit, so there is no pull request to open.');
+  if (!todo.length && !parts.some(isMerged)) throw new Error('No repository of this item has a commit, so there is no pull request to open.');
   for (const p of todo) {
     const r = await openPullRequest(p.env, text(p.name), p.state.pushed ?? null);
     save(p, { unchanged: false, pull_request: r.outputs.pull_request as string, pushed: r.outputs.pushed as string, merged: null });
@@ -92,7 +92,7 @@ export async function openAll(parts: Part[], text: (name: string) => { title: st
 export function notPushed(parts: Part[]): string | null {
   const p = parts.find((x) => (x.commits || x.state.pushed) && !isMerged(x) && x.state.pushed !== x.head);
   if (p) return `The newest commit in ${p.name} (${p.head.slice(0, 7)}) was never pushed, so Towercab does not check or merge without it.`;
-  return parts.some((x) => x.state.pushed) ? null : 'Towercab has not pushed any repository of this task yet, so there is nothing to check or merge.';
+  return parts.some((x) => x.state.pushed) ? null : 'Towercab has not pushed any repository of this item yet, so there is nothing to check or merge.';
 }
 
 /** Waits for the checks of every open pull request; one trip back carries what failed in each of them. */

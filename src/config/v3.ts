@@ -230,7 +230,7 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
   let settings: Obj = {};
   let s = w;
   const settingsFile = join(home, 'settings.yaml');
-  if (!existsSync(settingsFile)) w.say([], 'E001', 'settings.yaml is missing next to workflow.yaml. Create it: it says where tasks come from (sources).');
+  if (!existsSync(settingsFile)) w.say([], 'E001', 'settings.yaml is missing next to workflow.yaml. Create it: it says where items come from (sources).');
   else {
     const t = readFileSync(settingsFile, 'utf8');
     files.push(`# settings.yaml\n${t}`);
@@ -272,7 +272,7 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
   const routes: RouteDef[] = [];
   const startsFrom = new Map<string, { flow: string; path: Path }>();
   const flows = raw.flows;
-  if (!isObj(flows) || !Object.keys(flows).length) w.say(['flows'], 'E102', 'workflow.yaml needs flows: at least one flow, with the steps a task goes through.');
+  if (!isObj(flows) || !Object.keys(flows).length) w.say(['flows'], 'E102', 'workflow.yaml needs flows: at least one flow, with the steps an item goes through.');
   for (const [fname, f] of Object.entries(isObj(flows) ? flows : {})) {
     const p = ['flows', fname];
     if (!w.name(p, fname, 'The flow name')) continue;
@@ -282,7 +282,7 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
     }
     w.keys(p, f, ['starts_from', 'needs', 'steps', 'on_fail', 'max_tries'], `The flow '${fname}'`);
     const starts = w.list([...p, 'starts_from'], f.starts_from, `starts_from of the flow '${fname}'`);
-    if (!starts.length) w.say([...p, 'starts_from'], 'E102', `The flow '${fname}' needs starts_from: the sources in settings.yaml its tasks come from.`);
+    if (!starts.length) w.say([...p, 'starts_from'], 'E102', `The flow '${fname}' needs starts_from: the sources in settings.yaml its items come from.`);
     starts.forEach((src, i) => {
       const had = startsFrom.get(src);
       if (had) w.say([...p, 'starts_from', i], 'E103', `The source '${src}' starts both '${had.flow}' and '${fname}'. A source starts one flow; remove it from one of them.`);
@@ -343,7 +343,7 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
   // sources (WF-27)
   const sources: Record<string, SourceDef> = {};
   if (!isObj(settings.sources) || !Object.keys(settings.sources).length)
-    s.say(['sources'], 'E102', 'settings.yaml needs sources: where tasks come from, for example a source with a title that New item offers.');
+    s.say(['sources'], 'E102', 'settings.yaml needs sources: where items come from, for example a source with a title that New item offers.');
   for (const [sid, src0] of Object.entries(isObj(settings.sources) ? settings.sources : {})) {
     const p = ['sources', sid];
     const src = src0 === null || src0 === undefined ? {} : src0;
@@ -543,11 +543,11 @@ function readSchedule(s: Reader, p: Path, sid: string, src: Obj, flow: string | 
     else plain.push(t);
   });
   const task = s.text([...p, 'task'], src.task, `${who}: task`);
-  if (!task?.trim()) s.say([...p, 'task'], 'E102', `${who} needs task: the title of the task it starts, like "Write this week's post about {date}".`);
+  if (!task?.trim()) s.say([...p, 'task'], 'E102', `${who} needs task: the title of the item it starts, like "Write this week's post about {date}".`);
   const repo = s.text([...p, 'repo'], src.repo, `${who}: repo`);
   const autonomy = s.text([...p, 'autonomy'], src.autonomy, `${who}: autonomy`);
   if (autonomy !== undefined && !levels.includes(autonomy))
-    s.say([...p, 'autonomy'], 'E104', `${who} starts tasks at the level '${autonomy}', which workflow.yaml does not have. Levels: ${levels.join(', ') || 'none yet'}.`);
+    s.say([...p, 'autonomy'], 'E104', `${who} starts items at the level '${autonomy}', which workflow.yaml does not have. Levels: ${levels.join(', ') || 'none yet'}.`);
   const fields: Record<string, unknown> = {};
   for (const k of needs) {
     if (k === 'repo' || k === 'autonomy' || src[k] === undefined || src[k] === null) continue;

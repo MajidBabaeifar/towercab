@@ -288,7 +288,7 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
       // REPO-7: several repositories, as separate arguments or with commas between them
       const chosen = e.repoList(wf, args.length > 1 ? args : args[0].trim());
       const repo = args.join(', ').trim();
-      if (item.workspace) throw new OpError(409, `WI-${id} already works in its repository, so it cannot change now; cancel it and create a new task instead`);
+      if (item.workspace) throw new OpError(409, `WI-${id} already works in its repository, so it cannot change now; cancel it and create a new item instead`);
       await e.restartItem(id, () => {
         e.store.patchItem(id, { ...chosen, ...(wf.version === 3 || chosen.repos.length ? {} : { base_branch: item.base_branch }), ...(item.status === 'blocked' ? { status: 'active' as const, blocked_reason: null } : {}) }, now());
         log({ repo });
@@ -432,17 +432,17 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false): { sec
     if (step?.session?.talk === 'required' && r.status === 'running' && (!s?.last_input_at || (live && Date.now() - live.lastOutputAt > TALK_QUIET_MS)))
       return { section: 'your_move', reason: `talk to ${r.step}: ${s?.last_input_at ? 'it waits for your reply in its terminal' : 'it wants to go through this with you'}` };
     const idle = e.clock.ms(step?.idle_timeout ?? e.global().defaults.idle_timeout);
-    if (live && r.status === 'running' && step?.kind === 'agent' && e.now() - live.lastOutputAt > idle) return { section: 'your_move', reason: `${r.step} seems idle` };
+    if (live && r.status === 'running' && step?.kind === 'agent' && e.now() - live.lastOutputAt > idle) return { section: 'your_move', reason: `${r.step} has gone quiet` };
   }
-  if (coordinatorDown) return { section: 'your_move', reason: 'coordinator is down' };
+  if (coordinatorDown) return { section: 'your_move', reason: 'the coordinator stopped' };
   const coord = e.store.sessions(item.id).find((s) => s.role === 'coordinator');
   const coordLive = coord ? e.sessions.get(coord.id) : undefined;
   const coordPatterns = (coord?.flags.prompt_patterns as string[] | undefined) ?? [];
   if (coordLive && atPrompt(coordLive, coordPatterns)) return { section: 'your_move', reason: withAsk('coordinator waits for a permission', coordLive.screen()) };
   const wait = pick('wait');
-  if (wait) return wait.data.on === 'person' ? { section: 'waiting', reason: `waits for ${wait.ref}` } : { section: 'agent_working', reason: `polling ${wait.ref}${wait.data.last ? ` · last said: ${wait.data.last}` : ''}` };
+  if (wait) return wait.data.on === 'person' ? { section: 'waiting', reason: `waits for ${wait.ref}` } : { section: 'agent_working', reason: `polling ${wait.ref}${wait.data.last ? `, last said: ${wait.data.last}` : ''}` };
   const queued = runs.find((r) => r.status === 'queued');
-  if (queued) return { section: 'waiting', reason: `${queued.step} queued for a session slot` };
+  if (queued) return { section: 'waiting', reason: `${queued.step} waits for a free slot` };
   const running = runs.find((r) => r.status === 'running');
   if (running) return { section: 'agent_working', reason: `${running.step} running` };
   return { section: 'agent_working', reason: 'starting' };

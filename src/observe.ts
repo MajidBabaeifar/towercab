@@ -236,11 +236,11 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
       period = `since the flow changed on ${date(change.ts)}`;
       slice = { from: change.ts, to: now, weeks: (now - change.ts) / WEEK, has: (i, ts) => (i ? i.version >= change.version : ts >= change.ts) };
       before = { from: first, to: change.ts, weeks: Math.max(HOUR, change.ts - first) / WEEK, has: (i, ts) => (i ? i.version < change.version : ts < change.ts) };
-      notes.push(`Compared with the tasks before that change: ${change.text}.`);
+      notes.push(`Compared with the items before that change: ${change.text}.`);
     } else {
-      period = 'since the first task';
+      period = 'since the first item';
       slice = { from: first, to: now, weeks: (now - first) / WEEK, has: () => true };
-      notes.push('The flow has not changed since its first task, so there is nothing before to compare with.');
+      notes.push('The flow has not changed since its first item, so there is nothing before to compare with.');
     }
   } else {
     const words = periodWords(since);
@@ -338,7 +338,7 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
     return fine.map((b) => {
       const open = xs.filter((x) => (peak ? x.from < b.to : x.from <= b.to) && (x.to === null || (peak ? x.to > b.from : x.to > b.to)));
       const n = peak ? most(open, b.from) : open.length;
-      return { ...b, v: n, text: `${date(b.to)} ${clock(b.to)}: ${plural(n, m.unit === 'agents' ? 'agent' : 'task')}`, items: ids(open) };
+      return { ...b, v: n, text: `${date(b.to)} ${clock(b.to)}: ${plural(n, m.unit === 'agents' ? 'agent' : 'item')}`, items: ids(open) };
     });
   };
 
@@ -363,7 +363,7 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
     const lacks = m.from === 'github' ? (githubLacks(all, o.github ?? []) ?? m.lacks?.(all) ?? null) : (m.lacks?.(all) ?? null);
     const none = (): Figure => ({ ...base, value: null, said: '–', before: null, items: [], missing: { lacks: lacks !== null, text: lacks ?? m.none }, few: true, notes, points: [], rows: [] });
     if (lacks !== null) return none();
-    const split = (keys: string[]) => m.by.map((l, i) => titleOf(l, keys[i])).join(m.by.includes('to') ? ' → ' : ' · ');
+    const split = (keys: string[]) => m.by.map((l, i) => titleOf(l, keys[i])).join(m.by.includes('to') ? ' → ' : ': ');
 
     if (m.stretches) {
       const xs = m.stretches(f, all).filter((x) => (since === 'change' ? slice.has(x.item, x.from) : true) && (x.to === null || x.to > slice.from) && x.from <= slice.to);
@@ -440,7 +440,7 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
     if (filters.agent !== undefined) {
       const follows = figures.some((x) => x.m.panel === p.id && x.m.agent) && p.id !== 'stuck';
       if (!follows) {
-        notes.push('This panel does not follow the agent filter: it is about tasks, whoever worked on them.');
+        notes.push('This panel does not follow the agent filter: it is about items, whoever worked on them.');
         for (const x of figs) x.notes = x.notes.filter((n) => !n.startsWith('For every agent'));
       }
     }
@@ -512,7 +512,7 @@ function marks(f: Facts, from: number, to: number): Report['marks'] {
   for (const c of f.changes) {
     if (c.ts < from || c.ts > to) continue;
     const last = out.at(-1);
-    const text = `${date(c.ts)} ${clock(c.ts)} · ${c.text}`;
+    const text = `${date(c.ts)} ${clock(c.ts)}, ${c.text}`;
     if (last && c.ts - last.ts < close) last.text += `\n${text}`;
     else out.push({ ts: c.ts, text });
   }
@@ -521,7 +521,7 @@ function marks(f: Facts, from: number, to: number): Report['marks'] {
 
 function githubLacks(f: Facts, github: ({ name: string } & Freshness)[]): string | null {
   if (f.prs.length) return null;
-  if (!f.opened.length) return 'Towercab has opened no pull request for these tasks. A flow whose step opens it (`github: open_pull_request`) fills this.';
+  if (!f.opened.length) return 'Towercab has opened no pull request for these items. A flow whose step opens it (`github: open_pull_request`) fills this.';
   const error = github.find((g) => g.error)?.error;
   return error ? `GitHub has not answered yet: ${error}` : 'GitHub has not been asked yet. Towercab asks a minute after it starts, and then about every 15 minutes.';
 }
@@ -586,7 +586,7 @@ function stuckFlows(f: Facts, x: StuckInput): StuckFlow[] {
     const doing = DOING[open.find((i) => i.id === unknown[0]?.item)?.at?.state ?? 'work'];
     const uncompared = !unknown.length
       ? ''
-      : `${lone ? 'One task has' : `${unknown.length} tasks are in a step that no task has finished yet. The longest has`} been in ${quote(unknown[0].node.title)} for ${span(x.now - unknown[0].since)}, ${doing}. There is nothing to compare ${lone ? 'that' : 'them'} with yet${lone ? ', because no task has finished this step' : ''}.`;
+      : `${lone ? 'One item has' : `${unknown.length} items are in a step that no item has finished yet. The longest has`} been in ${quote(unknown[0].node.title)} for ${span(x.now - unknown[0].since)}, ${doing}. There is nothing to compare ${lone ? 'that' : 'them'} with yet${lone ? ', because no item has finished this step' : ''}.`;
     const worst = [...nodes].sort((a, b) => (over.get(b.step) ?? 0) - (over.get(a.step) ?? 0))[0];
     let sentence: string;
     if (worst && (over.get(worst.step) ?? 0) > 0) {
@@ -602,16 +602,16 @@ function stuckFlows(f: Facts, x: StuckInput): StuckFlow[] {
       const all = late.length === 1 ? 'It is' : n === late.length ? 'They are' : `${n} of them ${n === 1 ? 'is' : 'are'}`;
       sentence =
         late.length === 1
-          ? `${quote(worst.title)} is the bottleneck: a task has been there for ${longest}, and ${worst.usual?.text} is usual. ${all} ${DOING[state]}.`
-          : `${quote(worst.title)} is the bottleneck: ${late.length} tasks are there longer than usual, the longest for ${longest}, and ${worst.usual?.text} is usual. ${all} ${DOING[state]}.`;
+          ? `${quote(worst.title)} is the bottleneck: an item has been there for ${longest}, and ${worst.usual?.text} is usual. ${all} ${DOING[state]}.`
+          : `${quote(worst.title)} is the bottleneck: ${late.length} items are there longer than usual, the longest for ${longest}, and ${worst.usual?.text} is usual. ${all} ${DOING[state]}.`;
       if (uncompared) sentence += ` ${uncompared}`;
     } else {
       // nothing is late: where the time went says where to look
       const calm = uncompared
-        ? `${uncompared}${known ? ` The other ${known === 1 ? 'open task is' : `${known} open tasks are`} within the usual time of ${known === 1 ? 'its' : 'their'} step.` : ''}`
+        ? `${uncompared}${known ? ` The other ${known === 1 ? 'open item is' : `${known} open items are`} within the usual time of ${known === 1 ? 'its' : 'their'} step.` : ''}`
         : known
-          ? `Nothing is stuck: ${known === 1 ? 'the open task is' : `all ${known} open tasks are`} within the usual time of ${known === 1 ? 'its' : 'their'} step.`
-          : 'No task is in the flow now.';
+          ? `Nothing is stuck: ${known === 1 ? 'the open item is' : `all ${known} open items are`} within the usual time of ${known === 1 ? 'its' : 'their'} step.`
+          : 'No item is in the flow now.';
       const total = new Map<string, { sum: number; by: [Part, number][] }>();
       for (const r of x.split.rows) {
         const [fl, s] = r.keys[0].split('\0');
@@ -663,13 +663,13 @@ function saysTime(split: Figure): string[] {
   if (!sum) return [];
   const top = parts.reduce((a, b) => (b.ms > a.ms ? b : a));
   const what = { work: 'agents working', you: 'waiting for you', system: 'waiting for checks or other systems', queue: 'waiting for a free agent slot' }[top.part];
-  return [`A finished task took ${span(sum)} on average; ${span(top.ms)} of it went to ${what}.`];
+  return [`A finished item took ${span(sum)} on average; ${span(top.ms)} of it went to ${what}.`];
 }
 
 function saysBack(sent: Figure, reasons: ReasonRow[]): string[] {
   const said: string[] = [];
   const top = sent.rows.flatMap((r) => (r.value?.kind === 'share' && r.value.n ? [{ r, v: r.value }] : [])).sort((a, b) => b.v.n - a.v.n || b.v.n / b.v.of - a.v.n / a.v.of)[0];
-  if (top) said.push(`${quote(top.r.title)} sends work back most: ${top.v.n} of ${plural(top.v.of, 'task')}.`);
+  if (top) said.push(`${quote(top.r.title)} sends work back most: ${top.v.n} of ${plural(top.v.of, 'item')}.`);
   else if (!sent.missing) said.push('No step sent work back in this time.');
   if (reasons[0]?.n > 1) said.push(`The most frequent reason, ${reasons[0].n} times: ${quote(reasons[0].text.length > 140 ? `${reasons[0].text.slice(0, 139)}…` : reasons[0].text.replace(/\.$/, ''))}.`);
   return said;
@@ -679,7 +679,7 @@ function saysYou(wait: Figure, as: Figure): string[] {
   const said: string[] = [];
   const place = (t: string) => (t.startsWith('Before ') ? `before ${quote(t.slice(7))}` : `at ${quote(t)}`);
   const slow = wait.rows.flatMap((r) => (r.value?.kind === 'time' ? [{ r, v: r.value }] : [])).sort((a, b) => b.v.median - a.v.median)[0];
-  if (slow) said.push(`Tasks wait longest for you ${place(slow.r.title)}: ${span(slow.v.median)} in the middle case.`);
+  if (slow) said.push(`Items wait longest for you ${place(slow.r.title)}: ${span(slow.v.median)} in the middle case.`);
   const always = as.rows.find((r) => r.value?.kind === 'share' && r.value.tasks >= FEW && r.value.n === r.value.of);
   if (always?.value?.kind === 'share') said.push(`You approved all ${always.value.of} approvals ${place(always.title)} as they were, so a level could stop asking there.`);
   return said;
@@ -689,7 +689,7 @@ function saysMerge(reverted: Figure, failed: Figure): string[] {
   if (reverted.value?.kind !== 'share') return [];
   const { n, of } = reverted.value;
   const more = failed.value?.kind === 'share' ? failed.value.n - n : 0;
-  return [`${n ? `${n} of ${plural(of, 'merged pull request')} ${n === 1 ? 'was' : 'were'} reverted` : `None of ${plural(of, 'merged pull request')} was reverted`}${more > 0 ? `, and ${plural(more, 'more merged task')} had an incident` : ''}.`];
+  return [`${n ? `${n} of ${plural(of, 'merged pull request')} ${n === 1 ? 'was' : 'were'} reverted` : `None of ${plural(of, 'merged pull request')} was reverted`}${more > 0 ? `, and ${plural(more, 'more merged item')} had an incident` : ''}.`];
 }
 
 // ------------------------------------------------------------ as text (CLI-18)
@@ -698,9 +698,9 @@ function saysMerge(reverted: Figure, failed: Figure): string[] {
 export function formatReport(r: Report): string {
   const out: string[] = [];
   const on = [r.filters.flow && `flow ${r.options.flows.find((x) => x.id === r.filters.flow)?.title ?? r.filters.flow}`, r.filters.level && `level ${r.filters.level}`, r.filters.repo && `repository ${r.filters.repo}`, r.filters.agent && `agent ${r.filters.agent}`].filter(Boolean);
-  if (!r.ever) return 'No tasks yet, so there is nothing to measure.';
-  if (!r.count && on.length) return `No task matches ${on.join(', ')} ${r.period}.`;
-  out.push(`${plural(r.count, 'task')} ${r.period}${on.length ? ` (${on.join(', ')})` : ''}`, ...r.notes, '');
+  if (!r.ever) return 'No items yet, so there is nothing to measure.';
+  if (!r.count && on.length) return `No item matches ${on.join(', ')} ${r.period}.`;
+  out.push(`${plural(r.count, 'item')} ${r.period}${on.length ? ` (${on.join(', ')})` : ''}`, ...r.notes, '');
   if (r.marks.length) out.push('Changes in this time:', ...r.marks.flatMap((m) => m.text.split('\n').map((t) => `  ${t}`)), '');
   const table = (head: string[], body: string[][]) => {
     const width = head.map((h, i) => Math.max(h.length, ...body.map((b) => b[i].length)));
@@ -719,7 +719,7 @@ export function formatReport(r: Report): string {
     if (split) {
       const steps = [...new Set(split.rows.map((x) => x.keys[0]))];
       const cell = (step: string, part: string) => split.rows.find((x) => x.keys[0] === step && x.keys[1] === part)?.text ?? '–';
-      out.push(...table([split.title, ...Object.values(PART_TITLES)], steps.map((s) => [split.rows.find((x) => x.keys[0] === s)?.title.split(' · ')[0] ?? s, ...Object.keys(PART_TITLES).map((q) => cell(s, q))])));
+      out.push(...table([split.title, ...Object.values(PART_TITLES)], steps.map((s) => [split.rows.find((x) => x.keys[0] === s)?.title.replace(/: [^:]*$/, '') ?? s, ...Object.keys(PART_TITLES).map((q) => cell(s, q))])));
     }
     if (p.id === 'back' && r.reasons.length) out.push(...table(['Why', 'Times', 'Step'], r.reasons.slice(0, 8).map((x) => [x.text.length > 100 ? `${x.text.slice(0, 99)}…` : x.text, String(x.n), x.step])));
     const gaps = p.figures.filter((f) => f.missing);

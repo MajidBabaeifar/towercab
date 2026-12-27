@@ -1051,7 +1051,7 @@ test('v3: a pull request closed on GitHub is not replaced by a new one', async (
     // the owner closes the pull request to stop this change
     h.set({ prs: h.state().prs.map((p: Record<string, unknown>) => ({ ...p, state: 'CLOSED' })) });
     const asked = await until(() => b.store.openDecisions(it.id).find((d) => d.ref === 'your call'), 20_000, 'asks the person');
-    assert.match(asked.prompt ?? '', /^"open pull request" ran into a problem 4 times: https:\/\/github\.com\/me\/shop\/pull\/1 was closed on GitHub\. Reopen it there and try again, or drop the task\./);
+    assert.match(asked.prompt ?? '', /^"open pull request" ran into a problem 4 times: https:\/\/github\.com\/me\/shop\/pull\/1 was closed on GitHub\. Reopen it there and try again, or drop the item\./);
     assert.equal(h.state().prs.length, 1);
   } finally {
     await b.close();
@@ -1128,14 +1128,14 @@ test('v3: a repository name that matches nothing is asked for again', async () =
     const stuck = b.e.mustItem(it3.id);
     assert.equal(stuck.status, 'blocked');
     assert.equal(stuck.workspace, null);
-    assert.equal(stuck.blocked_reason, `The form was asked 3 times and the task still has no repository Towercab can find ('shpo' matched none). Give it one with \`tcb op WI-${it3.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`);
+    assert.equal(stuck.blocked_reason, `The form was asked 3 times and the item still has no repository Towercab can find ('shpo' matched none). Give it one with \`tcb op WI-${it3.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`);
     await runOp(b.e, it3.id, { action: 'set_repo', args: ['shop'], reason: 'typo' });
     const fixed3 = await drive(b, it3.id);
     assert.equal(fixed3.item.status, 'done', fixed3.item.blocked_reason ?? '');
     // a flow that does not ask for the repository stops with a way to set it
     const it2 = b.e.create({ title: 'An idea', source: 'brainstorm', repo: 'intnets' });
     const blocked = await until(() => (b.e.mustItem(it2.id).status === 'blocked' ? b.e.mustItem(it2.id) : null), 20_000, 'blocked');
-    assert.equal(blocked.blocked_reason, `No repository called 'intnets' is among those your GitHub sign-in can reach. Give the task its repository (github:<owner>/<name>) with \`tcb op WI-${it2.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`);
+    assert.equal(blocked.blocked_reason, `No repository called 'intnets' is among those your GitHub sign-in can reach. Give the item its repository (github:<owner>/<name>) with \`tcb op WI-${it2.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`);
     await runOp(b.e, it2.id, { action: 'set_repo', args: ['intents'], reason: 'typo' });
     const fixed = await until(() => (b.e.mustItem(it2.id).workspace ? b.e.mustItem(it2.id) : null), 20_000, 'works in its repository');
     assert.equal(fixed.status, 'active');
@@ -1189,7 +1189,7 @@ test('v3: the coordinator hears of work sent back, a stop at Your call and the e
     await b.hub.startCoordinator(it.id);
     await until(() => b.store.openDecisions(it.id).find((x) => x.ref === 'your call'), 20_000, 'asks the person');
     const log = () => readFileSync(b.store.session(b.hub.coordId(it.id))?.log as string, 'utf8');
-    await until(() => /stopped at review and asks the owner to try again, skip the step or drop the task: "review" said no: Wrong file\./.test(log()), 10_000, 'the coordinator hears why');
+    await until(() => /stopped at review and asks the owner to try again, skip the step or drop the item: "review" said no: Wrong file\./.test(log()), 10_000, 'the coordinator hears why');
     const { informText } = await import('../src/engine/explain.ts');
     assert.equal(informText(b.e, b.e.mustItem(it.id), 'sent_back', { from: 'review', to: 'build', why: 'No tests.', by: 'review' }), 'review said no and sent the work back to build: No tests.');
   } finally {
