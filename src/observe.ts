@@ -145,7 +145,7 @@ export interface ReportOptions extends Filters {
   /** milliseconds, or `change`: since the flow last changed (30 days) */
   since?: number | 'change';
   /** when GitHub and the plugins last answered (MET-77) */
-  github?: ({ name: string } & Freshness)[];
+  github?: ({ name: string; unread?: boolean } & Freshness)[];
   plugins?: ({ name: string } & Freshness)[];
 }
 
@@ -188,6 +188,8 @@ interface Slice {
   from: number;
   to: number;
   weeks: number;
+  /** the time before: as long as the time shown, with records from its start */
+  equal?: boolean;
   has(item: ItemFact | null, ts: number): boolean;
 }
 
@@ -246,7 +248,7 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
     const from = Math.max(now - since, Math.min(first, now - Math.min(since, DAY)));
     slice = { from, to: now, weeks: (now - from) / WEEK, has: inside(now - since, now) };
     const was0 = Math.max(now - 2 * since, first);
-    if (was0 < now - since) before = { from: was0, to: now - since, weeks: (now - since - was0) / WEEK, has: (_, ts) => ts >= now - 2 * since && ts < now - since };
+    if (was0 < now - since) before = { from: was0, to: now - since, weeks: (now - since - was0) / WEEK, equal: first <= now - 2 * since, has: (_, ts) => ts >= now - 2 * since && ts < now - since };
     if (from > now - since + (since / 10) && all.items.length) notes.push(`There are records since ${date(first)}.`);
   }
   if (slice.to - slice.from < HOUR) slice.from = slice.to - HOUR;
@@ -373,14 +375,16 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
     const every = samplesOf(m);
     const mine = every.filter((s) => slice.has(s.item, s.ts));
     if (!mine.length) return none();
-    const earlier = before ? every.filter((s) => (before as Slice).has(s.item, s.ts)) : [];
+    // what was not recorded yet cannot be compared with
+    const prior = m.recorded && before && all.waits_since !== null && before.from < all.waits_since ? null : before;
+    const earlier = prior ? every.filter((s) => prior.has(s.item, s.ts)) : [];
     const value = valueOf(m, mine, slice.weeks) as Value;
     const past = rowsOf(m, earlier);
     return {
       ...base,
       value,
       said: say(value, m.unit),
-      before: was(value, before ? valueOf(m, earlier, before.weeks) : null, m),
+      before: was(value, prior ? valueOf(m, earlier, prior.weeks) : null, m, !!prior?.equal),
       items: ids(mine),
       ...yesOf(m, mine),
       missing: null,
@@ -391,7 +395,7 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
         ? rowsOf(m, mine).map((g) => {
             const v = valueOf(m, g.xs, slice.weeks) as Value;
             const p = past.find((x) => x.keys.join('\u0001') === g.keys.join('\u0001'));
-            return { keys: g.keys, title: split(g.keys), value: v, text: say(v, m.unit), before: was(v, p && before ? valueOf(m, p.xs, before.weeks) : null, m), items: ids(g.xs), ...yesOf(m, g.xs), points: series(m, g.xs) };
+            return { keys: g.keys, title: split(g.keys), value: v, text: say(v, m.unit), before: was(v, p && prior ? valueOf(m, p.xs, prior.weeks) : null, m, !!prior?.equal), items: ids(g.xs), ...yesOf(m, g.xs), points: series(m, g.xs) };
           })
         : [],
     };
@@ -515,10 +519,11 @@ function githubLacks(f: Facts, github: ({ name: string } & Freshness)[]): string
 
 /** MET-77: how old the figures from elsewhere are. */
 function freshness(o: ReportOptions, now: number): string[] {
-  return [...(o.github ?? []).map((x) => ({ ...x, who: `GitHub (${x.name})` })), ...(o.plugins ?? []).map((x) => ({ ...x, who: quote(x.name) }))].flatMap((x) => {
+  return [...(o.github ?? []).map((x) => ({ ...x, who: `GitHub (${x.name})`, unread: x.unread })), ...(o.plugins ?? []).map((x) => ({ ...x, who: quote(x.name), unread: false }))].flatMap((x) => {
     const why = x.error?.replace(/\.$/, '');
     if (x.at === null) return why ? [`${x.who} has not answered yet: ${why}.`] : [];
-    return [why && !why.includes(' left out: ') ? `${x.who} last answered ${ago(x.at, now)}, so its figures are that old. The last try failed: ${why}.` : `${x.who} last answered ${ago(x.at, now)}${why ? `, with ${why}` : ''}.`];
+    const more = x.unread ? [`${x.who}: older commits of the main branch are still being read, so a revert among them can be missing.`] : [];
+    return [why && !why.includes(' left out: ') ? `${x.who} last answered ${ago(x.at, now)}, so its figures are that old. The last try failed: ${why}.` : `${x.who} last answered ${ago(x.at, now)}${why ? `, with ${why}` : ''}.`, ...more];
   });
 }
 
@@ -565,6 +570,14 @@ function stuckFlows(f: Facts, x: StuckInput): StuckFlow[] {
         bottleneck: false,
       };
     });
+    // MET-64: no run of the step ever ended, so nobody can say whether a task is late there
+    const unknown = nodes.filter((n) => !n.usual).flatMap((n) => n.now.map((t) => ({ ...t, node: n }))).sort((a, b) => a.since - b.since);
+    const known = nodes.reduce((n, s) => n + s.now.length, 0) - unknown.length;
+    const lone = unknown.length === 1;
+    const doing = DOING[open.find((i) => i.id === unknown[0]?.item)?.at?.state ?? 'work'];
+    const uncompared = !unknown.length
+      ? ''
+      : `${lone ? 'One task has' : `${unknown.length} tasks are in a step that no task has finished yet. The longest has`} been in ${quote(unknown[0].node.title)} for ${span(x.now - unknown[0].since)}, ${doing}. There is nothing to compare ${lone ? 'that' : 'them'} with yet${lone ? ', because no task has finished this step' : ''}.`;
     const worst = [...nodes].sort((a, b) => (over.get(b.step) ?? 0) - (over.get(a.step) ?? 0))[0];
     let sentence: string;
     if (worst && (over.get(worst.step) ?? 0) > 0) {
@@ -582,9 +595,14 @@ function stuckFlows(f: Facts, x: StuckInput): StuckFlow[] {
         late.length === 1
           ? `${quote(worst.title)} is the bottleneck: a task has been there for ${longest}, and ${worst.usual?.text} is usual. ${all} ${DOING[state]}.`
           : `${quote(worst.title)} is the bottleneck: ${late.length} tasks are there longer than usual, the longest for ${longest}, and ${worst.usual?.text} is usual. ${all} ${DOING[state]}.`;
+      if (uncompared) sentence += ` ${uncompared}`;
     } else {
       // nothing is late: where the time went says where to look
-      const calm = open.length ? `Nothing is stuck: ${open.length === 1 ? 'the open task is' : `all ${open.length} open tasks are`} within the usual time of ${open.length === 1 ? 'its' : 'their'} step.` : 'No task is in the flow now.';
+      const calm = uncompared
+        ? `${uncompared}${known ? ` The other ${known === 1 ? 'open task is' : `${known} open tasks are`} within the usual time of ${known === 1 ? 'its' : 'their'} step.` : ''}`
+        : known
+          ? `Nothing is stuck: ${known === 1 ? 'the open task is' : `all ${known} open tasks are`} within the usual time of ${known === 1 ? 'its' : 'their'} step.`
+          : 'No task is in the flow now.';
       const total = new Map<string, { sum: number; by: [Part, number][] }>();
       for (const r of x.split.rows) {
         const [fl, s] = r.keys[0].split('\0');
@@ -596,7 +614,11 @@ function stuckFlows(f: Facts, x: StuckInput): StuckFlow[] {
       }
       const [step, t] = [...total].sort((a, b) => b[1].sum - a[1].sum)[0] ?? [];
       const node = nodes.find((n) => n.step === step);
-      if (node && t && t.sum > 0) {
+      if (unknown.length && x.now - unknown[0].since > Math.max(DAY, ...nodes.map((n) => n.usual?.ms ?? 0))) {
+        // over a day, and longer than any step usually takes: the sentence is about this one
+        unknown[0].node.bottleneck = true;
+        sentence = calm;
+      } else if (node && t && t.sum > 0) {
         node.bottleneck = true;
         const top = t.by.sort((a, b) => b[1] - a[1])[0][0];
         sentence = `${calm} Most time ${x.period} went to ${quote(node.title)}, mainly ${{ work: 'agents working', you: 'waiting for you', system: 'waiting for checks or another system', queue: 'waiting for a free agent slot' }[top]}.`;

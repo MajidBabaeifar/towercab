@@ -1120,9 +1120,13 @@ export function say(v: Value, unit: Unit): string {
 /** One number of a chart in words. */
 const sayCore = (v: number, m: { kind: Kind; unit: Unit }): string => (m.kind === 'share' ? `${Math.round(v * 100)}%` : inUnit(v, m.unit));
 
-/** MET-44, MET-45: what it was before, only when both sides have enough behind them and it differs. */
-export function was(v: Value | null, b: Value | null, m: Metric): string | null {
+/** MET-44, MET-45: what it was before, only when both sides have enough behind them and it differs.
+ * `equal`: both windows are equally long and recorded throughout. */
+export function was(v: Value | null, b: Value | null, m: Metric, equal: boolean): string | null {
   if (!v || !b || v.kind === 'level' || behind(v) < FEW || behind(b) < FEW) return null;
+  // a total says nothing beside one of a longer or shorter time, nor a rate worked out from days
+  if (v.kind === 'count' && !equal) return null;
+  if (v.kind === 'per_week' && (v.weeks < 1 || b.kind !== 'per_week' || b.weeks < 1)) return null;
   const [x, y] = [sayCore(core(v), m), sayCore(core(b), m)];
   return x === y ? null : `was ${y}`;
 }

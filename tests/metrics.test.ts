@@ -326,6 +326,42 @@ test('metrics: compare by period and by change of the flow', () => {
   assert.match(see(never, { since: 'change' }).notes[0], /has not changed since its first task/);
 });
 
+test('metrics: totals and rates are compared only over times of the same kind', () => {
+  // records from `oldest` days ago: `n` tasks right after it, each sent back once, and as many now
+  const made = (oldest: number, n = 5) => {
+    const b = new TestStore();
+    const v1 = b.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] }), NOW - 90 * DAY);
+    for (let i = 0; i < n; i++) crop(b, v1, NOW - oldest * DAY + i * 60_000, true);
+    const v2 = b.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] }, { prompt: 'do it carefully' }), NOW - 20 * DAY);
+    for (let i = 0; i < n + 2; i++) crop(b, v2, NOW - (2 + i) * DAY, true);
+    return b;
+  };
+  const befores = (r: Report) => [fig(r, 'finished_per_week').before, fig(r, 'your_actions').before, row(r, 'sent_back_to', 'pick → sow').before];
+  // the records start a day before the time shown
+  assert.deepEqual(befores(see(made(31))), [null, null, null]);
+  // the time before is cut short, but long enough for a rate
+  assert.deepEqual(befores(see(made(50))), ['was 1.8', null, null]);
+  // the same length on both sides
+  const b = made(59);
+  b.task({ flow: 'harvest', version: 1, at: NOW - 61 * DAY, steps: [{ step: 'sow' }] });
+  assert.deepEqual(befores(see(b)), ['was 1.2', 'was 5', 'was 5']);
+  // before and after a change the lengths differ: rates only, and a share as always
+  const c = see(b, { since: 'change' });
+  assert.deepEqual(befores(c).slice(1), [null, null]);
+  assert.match(befores(c)[0] ?? '', /^was /);
+  // a time shown of under a week is a count, not a rate
+  assert.equal(fig(see(made(4.5), { since: 3 * DAY }), 'finished_per_week').before, null);
+
+  // commands refused also need records of the whole time before
+  const it = b.store.items()[0];
+  for (let i = 0; i < 6; i++) b.store.addEvent(it.id, 'refused', { by: 'sow' }, NOW - (3 + i) * DAY);
+  for (let i = 0; i < 5; i++) b.store.addEvent(it.id, 'refused', { by: 'sow' }, NOW - (33 + i) * DAY);
+  b.store.setMeta('waits_since', String(NOW - 40 * DAY));
+  assert.equal(fig(see(b), 'commands_refused').before, null);
+  b.store.setMeta('waits_since', String(NOW - 61 * DAY));
+  assert.equal(fig(see(b), 'commands_refused').before, 'was 5');
+});
+
 test('metrics: under five shows counts and no trend', () => {
   const b = new TestStore();
   const v = b.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] }));
@@ -419,7 +455,7 @@ test('metrics: a change of the flow or of the instructions of an agent is a mark
   assert.match(marks[0].text, /harvest: new instructions for sow-agent, pick-agent\n.*harvest: its steps changed/);
 });
 
-// ------------------------------------------------------------ MET-63..MET-70
+// ------------------------------------------------------------ MET-63..MET-68
 
 test('metrics: every moment of a task counts once: you, a queue, another system, or work', () => {
   const b = new TestStore();
@@ -472,6 +508,33 @@ test('metrics: the bottleneck is the step whose tasks wait longest beyond its us
   assert.deepEqual(s.steps.map((x) => [x.title, x.now.length, x.bottleneck]), [['sow', 1, false], ['pick', 2, true], ['weigh', 0, false]]);
   assert.equal(s.sentence, '"pick" is the bottleneck: 2 tasks are there longer than usual, the longest for 2 d 23 h, and 1 h is usual. 1 of them is being worked on.');
   assert.deepEqual(s.steps[1].now.map((x) => x.text), ['being worked on, here for 2 d 23 h', 'waiting for you, here for 1 d']);
+});
+
+test('metrics: a task in a step that nobody finished yet is never called within the usual time', () => {
+  const b = new TestStore();
+  const v = b.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] }));
+  const first = b.task({ flow: 'harvest', version: v, at: NOW - 3 * DAY, steps: [{ step: 'sow' }] });
+  let s = see(b).stuck[0];
+  assert.equal(s.sentence, 'One task has been in "sow" for 3 d, being worked on. There is nothing to compare that with yet, because no task has finished this step.');
+  assert.deepEqual(s.steps.map((x) => [x.usual, x.bottleneck]), [[null, true], [null, false], [null, false]]);
+
+  // it says what the task waits for
+  b.store.addDecision({ item_id: first.id, kind: 'approval', stage: 'sow', visit: 1, entry: first.entry, ref: 'sow', prompt: null, choices: ['approve'], data: {}, created_at: NOW - 3 * DAY, due_at: null });
+  assert.match(see(b).stuck[0].sentence, /^One task has been in "sow" for 3 d, waiting for you\. /);
+
+  // only the ones with a usual time count as within it
+  const c = new TestStore();
+  const w = c.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] }));
+  for (const d of [3, 2]) c.task({ flow: 'harvest', version: w, at: NOW - d * DAY, steps: [{ step: 'sow', to: 'pick' }, { step: 'pick' }] });
+  c.task({ flow: 'harvest', version: w, at: NOW - 30 * 60_000, steps: [{ step: 'sow' }] });
+  s = see(c).stuck[0];
+  assert.equal(s.sentence, '2 tasks are in a step that no task has finished yet. The longest has been in "pick" for 2 d 23 h, being worked on. There is nothing to compare them with yet. The other open task is within the usual time of its step.');
+  assert.deepEqual(s.steps.map((x) => x.bottleneck), [false, true, false]);
+
+  // beside a late task the others are still named
+  c.task({ flow: 'harvest', version: w, at: NOW - 5 * DAY, steps: [{ step: 'sow' }] });
+  s = see(c).stuck[0];
+  assert.match(s.sentence, /^"sow" is the bottleneck: a task has been there for 5 d, and 1 h is usual\. It is being worked on\. 2 tasks are in a step that no task has finished yet\. /);
 });
 
 test('metrics: tasks in each step and agents at once, moment by moment', () => {

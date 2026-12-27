@@ -148,7 +148,12 @@ last change, so the owner can see whether a change helped.
   those on earlier versions, whenever they ran. A flow changed when a new version changed its steps, their agents or their instructions
   (ENG-12); a change elsewhere (another flow, the sources) is not a change of this flow. A flow that
   never changed says so and shows no comparison.
-- Verified by: `metrics: compare by period and by change of the flow`
+- Shares, medians and averages compare whatever the length of the two times. A total compares only with
+  the full length before, never by change; a rate per week only when both times are at least a week;
+  and a figure Towercab records since a known day (MET-79) only when that day is before both. Otherwise
+  no "was" is shown.
+- Verified by: `metrics: compare by period and by change of the flow`,
+  `metrics: totals and rates are compared only over times of the same kind`
 
 ### MET-45 · Few tasks: counts, not percentages
 
@@ -330,10 +335,15 @@ Panel A marks one step of each flow as the bottleneck and says why in one senten
   and at least five minutes more. The bottleneck is the step whose late tasks are over the usual
   time by most in all. The sentence names how many, the longest, the usual time and what they wait
   for. A task at "Your call" counts at the step it got stuck in.
-- With no late task the sentence says that nothing is stuck, or that no task is in the flow, and the
+- A step that no run ever ended in has no usual time, so nothing there is called late or within it. The
+  sentence says how long the longest such task has been there, what it waits for, and that there is
+  nothing to compare with yet; only the other open tasks can be within the usual time. With no late
+  task that step is marked once the task is there for over a day and longer than any step usually takes.
+- Otherwise, with no late task, the sentence says that nothing is stuck, or that no task is in the flow, and the
   step where most time went in the range is marked.
 - The usual time is the median in the range, or of all time when no run of the step ended in it.
-- Verified by: `metrics: the bottleneck is the step whose tasks wait longest beyond its usual time, with one sentence why`
+- Verified by: `metrics: the bottleneck is the step whose tasks wait longest beyond its usual time, with one sentence why`,
+  `metrics: a task in a step that nobody finished yet is never called within the usual time`
 
 ### MET-65 · Is work piling up
 
@@ -433,6 +443,7 @@ A flow can say that a number a step reports (MET-43) is one of the playbook's.
 
 Panel F says when GitHub and each plugin last answered, and when a try failed since, why.
 
+- While older commits of a main branch are still to be read (ENG-41), it says that a revert can be missing.
 - Verified by: `metrics: the panel says how old the figures from GitHub and the plugins are`,
   `engine: when GitHub does not answer, the figures stay and the panel says how old they are`
 

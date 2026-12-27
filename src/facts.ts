@@ -412,7 +412,7 @@ export function loadFacts(store: Store, now: number): Facts {
   const decisionsOf = byKey(decisions, (d) => d.item);
   const approves = (d: { choices: string[]; choice: string | null }) => d.choice === (d.choices.includes('approve') ? 'approve' : d.choices[0]);
 
-  // MET-40: who helped; MET-70: what the person did
+  // MET-40: who helped; MET-78: what the person did
   const acts: Facts['acts'] = [];
   for (const d of decisions) {
     const it = items.get(d.item);
