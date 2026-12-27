@@ -5,12 +5,12 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import { render } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { age, api, conn, connect, go, listeners, parseHash, repoNames, type Detail, type Msg, type Row, type State } from './api.ts';
+import { age, api, besideStage, conn, connect, go, listeners, parseHash, readFilter, repoNames, writeFilter, type Detail, type Msg, type Row, type State } from './api.ts';
 import { SeveralRepos } from './needs.tsx';
 import { Home, Schedules } from './home.tsx';
 import { Observability } from './observability.tsx';
 import { ITEM_TABS, ItemView } from './item.tsx';
-import { Act, AfterPicker, Dot, Kbd, Modal, Reason, sectionDot, Stepper, Toasts, toast } from './parts.tsx';
+import { Act, AfterPicker, Dot, Kbd, Modal, Reason, sectionDot, Stepper, Toasts, toast, useMore, words } from './parts.tsx';
 import './style.css';
 
 const SEEN = 'tcb.seen';
@@ -26,7 +26,7 @@ const readSeen = (): Record<string, number> => {
 
 function RailRow({ r, sel, now, unread }: { r: Row; sel: boolean; now: number; unread: boolean }) {
   return (
-    <a class={`row ${sel ? 'sel' : ''} ${r.section}`} href={`#/${r.key}`} title={`${r.title}\n${r.waits_for ? '' : `${r.stage_title ?? r.status}: `}${r.reason}`}>
+    <a class={`row ${sel ? 'sel' : ''} ${r.section}`} href={`#/${r.key}`} title={`${r.title}\n${r.waits_for ? '' : `${r.stage_title ?? r.status}: `}${besideStage(r.stage_title, r.reason)}`}>
       <Dot s={sectionDot(r.section, r.status)} />
       <div class="row-main">
         <div class="row-t">
@@ -37,17 +37,43 @@ function RailRow({ r, sel, now, unread }: { r: Row; sel: boolean; now: number; u
         <div class="row-s">
           <span class="key">{r.ext_key ?? r.key}</span>
           {r.section === 'done' ? (
-            <span>{r.status}{r.repo ? ` · ${repoNames(r).join(', ')}` : ''}</span>
+            <>
+              <span>{words(r.status)}</span>
+              {r.repo && <span>{repoNames(r).join(', ')}</span>}
+            </>
           ) : (
-            <span>
-              {!r.waits_for && `${r.stage_title}${r.visit > 1 ? ` ×${r.visit}` : ''} · `}
-              <Reason reason={r.reason} waits={r.waits_for} />
-            </span>
+            <>
+              {!r.waits_for && (
+                <span class="row-stage">
+                  {r.stage_title}
+                  {r.visit > 1 && ` ×${r.visit}`}
+                </span>
+              )}
+              <span><Reason reason={besideStage(r.stage_title, r.reason)} waits={r.waits_for} /></span>
+            </>
           )}
         </div>
         {r.section !== 'done' && <Stepper progress={r.progress} compact />}
       </div>
     </a>
+  );
+}
+
+/** One section's rows. A long one starts short (UI-35), then offers the finished ones left out at first (CLI-13). */
+function RailRows({ list, older, showOlder, onOlder, item, now, seen }: { list: Row[]; older: number; showOlder: boolean; onOlder: () => void; item?: string; now: number; seen: Record<string, number> }) {
+  const { shown, more } = useMore(list, 20, list.findIndex((r) => r.key === item));
+  return (
+    <>
+      {shown.map((r) => (
+        <RailRow key={r.key} r={r} sel={item === r.key} now={now} unread={r.section !== 'done' && item !== r.key && r.updated_at > (seen[r.key] ?? r.created_at)} />
+      ))}
+      {more ||
+        (older > 0 && (
+          <button class="link more" onClick={onOlder}>
+            {showOlder ? 'Hide older' : `Show ${older} older`}
+          </button>
+        ))}
+    </>
   );
 }
 
@@ -77,7 +103,7 @@ function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
         <textarea
           rows={3}
           value={title}
-          placeholder="One line is enough. If something is missing, you are asked before work starts."
+          placeholder="One line is enough"
           onInput={(e) => setTitle((e.target as HTMLTextAreaElement).value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && title.trim()) void create().catch(() => {});
@@ -91,7 +117,7 @@ function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
               <input type="radio" name="new-source" checked={source === s.id} onChange={() => setSource(s.id)} />
               <span>
                 <b>{s.title}</b>
-                {s.description && <span class="muted"> · {s.description}</span>}
+                {s.description && <span class="muted">{s.description}</span>}
               </span>
             </label>
           ))}
@@ -110,7 +136,7 @@ function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
           <SeveralRepos />
         </label>}
         {asks('autonomy') && <label class="field">
-          <span>Autonomy</span>
+          <span>Level</span>
           <select value={level} onChange={(e) => setLevel((e.target as HTMLSelectElement).value)}>
             <option value="">{state.workflow?.default_level ? `Default (${state.workflow.default_level})` : 'None: asks you before every step'}</option>
             {(state.workflow?.levels ?? []).map((l) => (
@@ -119,11 +145,11 @@ function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
           </select>
         </label>}
       </div>
-      {asks('autonomy') && level && notes[level] && <p class="muted">{level}: {notes[level]}</p>}
+      {asks('autonomy') && level && notes[level] && <p class="muted">{notes[level]}</p>}
       <AfterPicker state={state} value={after} onChange={setAfter} />
       {state.system.schedules.length > 0 && (
         <div class="field">
-          <span>Or start a schedule's task now</span>
+          <span>Or start a schedule now</span>
           <Schedules list={state.system.schedules} onStart={onClose} />
         </div>
       )}
@@ -131,7 +157,7 @@ function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
         <span class="muted hint">Ctrl+Enter</span>
         <button onClick={onClose}>Cancel</button>
         <Act class="primary" disabled={!title.trim()} onAct={create}>
-          Create
+          Create item
         </Act>
       </div>
     </Modal>
@@ -140,18 +166,24 @@ function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
 
 // ------------------------------------------------------------ command palette (UI-22)
 
-type Cmd = { id: string; title: string; hint?: string; group: string; run: () => void; dot?: string };
+type Cmd = { id: string; title: string; hint?: string; key?: string; group: string; run: () => void; dot?: string };
 
 function Palette({ cmds, onClose }: { cmds: Cmd[]; onClose: () => void }) {
   const [q, setQ] = useState('');
   const [at, setAt] = useState(0);
   const list = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return cmds.filter((c) => words.every((w) => `${c.title} ${c.hint ?? ''} ${c.group}`.toLowerCase().includes(w))).slice(0, 40);
+    return cmds.filter((c) => words.every((w) => `${c.title} ${c.key ?? ''} ${c.hint ?? ''} ${c.group}`.toLowerCase().includes(w)));
   }, [q, cmds]);
   useEffect(() => setAt(0), [q]);
+  const { shown, more } = useMore(list, 40, at);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => ref.current?.querySelector('.sel')?.scrollIntoView({ block: 'nearest' }), [at]);
+  // only the keys scroll the list: under the mouse nothing moves (UI-35)
+  const keyed = useRef(false);
+  useEffect(() => {
+    if (keyed.current) ref.current?.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
+    keyed.current = false;
+  }, [at]);
   const run = (c?: Cmd) => {
     if (!c) return;
     onClose();
@@ -164,27 +196,29 @@ function Palette({ cmds, onClose }: { cmds: Cmd[]; onClose: () => void }) {
           autofocus
           ref={(el) => el?.focus()}
           value={q}
-          placeholder="Jump to an item or run a command…"
+          placeholder="Search items and commands"
           onInput={(e) => setQ((e.target as HTMLInputElement).value)}
           onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') { e.preventDefault(); setAt(Math.min(list.length - 1, at + 1)); }
-            else if (e.key === 'ArrowUp') { e.preventDefault(); setAt(Math.max(0, at - 1)); }
+            if (e.key === 'ArrowDown') { e.preventDefault(); keyed.current = true; setAt(Math.min(list.length - 1, at + 1)); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); keyed.current = true; setAt(Math.max(0, at - 1)); }
             else if (e.key === 'Enter') run(list[at]);
             else if (e.key === 'Escape') onClose();
           }}
         />
         <div class="palette-list" ref={ref}>
-          {list.length === 0 && <div class="muted pad">Nothing matches.</div>}
-          {list.map((c, i) => (
+          {list.length === 0 && <div class="muted pad">No item or command matches.</div>}
+          {shown.map((c, i) => (
             <>
               {(i === 0 || list[i - 1].group !== c.group) && <div class="palette-g">{c.group}</div>}
               <button class={i === at ? 'sel' : ''} onMouseEnter={() => setAt(i)} onClick={() => run(c)}>
                 {c.dot && <Dot s={c.dot} />}
                 <span class="title">{c.title}</span>
+                {c.key && <span class="key">{c.key}</span>}
                 {c.hint && <span class="muted">{c.hint}</span>}
               </button>
             </>
           ))}
+          {more}
         </div>
       </div>
     </div>
@@ -203,7 +237,7 @@ function Help({ onClose }: { onClose: () => void }) {
     ['?', 'This list (when not typing)'],
   ];
   return (
-    <Modal title="Keyboard" onClose={onClose}>
+    <Modal title="Keyboard shortcuts" onClose={onClose}>
       <table class="keys">
         {keys.map(([k, t]) => (
           <tr>
@@ -212,7 +246,7 @@ function Help({ onClose }: { onClose: () => void }) {
           </tr>
         ))}
       </table>
-      <p class="muted">Shortcuts with Ctrl+Shift and Alt also work while you type in a terminal.</p>
+      <p class="muted">Those with Ctrl+Shift or Alt also work in a terminal.</p>
     </Modal>
   );
 }
@@ -231,11 +265,13 @@ function App() {
   const [up, setUp] = useState(true);
   const [dialog, setDialog] = useState<'new' | 'palette' | 'help' | null>(null);
   const [theme, setTheme] = useState(localStorage.getItem('tcb.theme') ?? 'auto');
-  const [filter, setFilter] = useState('');
+  const [filter, setFilter] = useState(readFilter);
   const [railOpen, setRailOpen] = useState(false);
   // when you last looked at each item and at the home page, kept in this browser (UI-21)
   const [seen, setSeen] = useState(readSeen);
   const since = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
+
+  useEffect(() => writeFilter(filter), [filter]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -372,9 +408,9 @@ function App() {
 
   const cmds = useMemo<Cmd[]>(() => {
     const out: Cmd[] = [
-      { id: 'home', group: 'Go to', title: 'Today', hint: 'what needs you, what is moving', run: () => go('/') },
+      { id: 'home', group: 'Go to', title: 'Today', hint: 'Ctrl Shift H', run: () => go('/') },
       { id: 'next', group: 'Go to', title: 'Next item that needs you', hint: 'Ctrl Shift Y', run: nextNeed },
-      { id: 'observability', group: 'Go to', title: 'Observability', hint: 'where your flow is stuck and why', run: () => go('/observability') },
+      { id: 'observability', group: 'Go to', title: 'Observability', run: () => go('/observability') },
       { id: 'new', group: 'Do', title: 'New item', hint: 'N', run: () => setDialog('new') },
       { id: 'theme', group: 'Do', title: `Switch to the ${theme === 'light' ? 'dark' : 'light'} theme`, run: () => setTheme(theme === 'light' ? 'dark' : 'light') },
       { id: 'notify', group: 'Do', title: 'Turn on desktop notifications', hint: typeof Notification !== 'undefined' ? Notification.permission : 'not available', run: () => void Notification?.requestPermission() },
@@ -387,12 +423,12 @@ function App() {
         op('run_after', 'Change what it runs after');
         op('start_now', 'Start now');
       } else op('rerun', 'Run a step again');
-      op('set_autonomy', 'Change how much it does alone');
+      op('set_autonomy', 'Change its level');
       op('note', 'Add a note');
       op('cancel', 'Cancel this item');
     }
     for (const s of state?.sections ?? [])
-      for (const r of s.items) out.push({ id: r.key, group: s.title, title: r.title, hint: `${r.ext_key ?? r.key} · ${r.stage_title ?? r.status}`, dot: sectionDot(r.section, r.status), run: () => go(`/${r.key}`) });
+      for (const r of s.items) out.push({ id: r.key, group: s.title, title: r.title, key: r.ext_key ?? r.key, hint: r.stage_title ?? words(r.status), dot: sectionDot(r.section, r.status), run: () => go(`/${r.key}`) });
     return out;
   }, [state, detail, theme, nextNeed]);
 
@@ -426,8 +462,8 @@ function App() {
         <a class={`nav ${!route.item && !route.page ? 'sel' : ''}`} href="#/">
           <span>Today</span>
           <span class="spacer" />
-          {(state?.your_move ?? 0) > 0 && <span class="count you" title="Need you">{state?.your_move}</span>}
-          {(state?.running.length ?? 0) > 0 && <span class="count" title="In progress">{state?.running.length}</span>}
+          {(state?.your_move ?? 0) > 0 && <span class="count you" title={`${state?.your_move} ${state?.your_move === 1 ? 'needs' : 'need'} you`}>{state?.your_move}</span>}
+          {(state?.running.length ?? 0) > 0 && <span class="count" title={`${state?.running.length} in progress`}>{state?.running.length}</span>}
         </a>
         <a class={`nav ${route.page === 'observability' ? 'sel' : ''}`} href="#/observability">
           <span>Observability</span>
@@ -438,31 +474,27 @@ function App() {
             <pre>{state.invalid.slice(0, 4).join('\n')}</pre>
           </div>
         )}
-        {state?.stale && <div class="banner">{state.stale}</div>}
-        {!up && <div class="banner bad" role="alert">Lost the connection to tcb. Trying again… If it stays, run <code>tcb start</code>.</div>}
+        {state?.stale && <div class="banner">{words(state.stale)}</div>}
+        {!up && <div class="banner bad" role="alert">Lost the connection to Towercab. Trying again… If this stays, run <code>tcb start</code>.</div>}
         <div class="rail-filter">
           <input value={filter} placeholder="Filter items" aria-label="Filter items" onInput={(e) => setFilter((e.target as HTMLInputElement).value)} />
         </div>
         <div class="queue">
+          {filter && state && !rows.length && <div class="queue-empty">No item matches.</div>}
           {state?.sections.map((s) => {
             const older = s.items.filter((r) => r.old).length;
             const list = shown(s);
             const closed = collapsed[s.id] && !filter;
             if (filter && !list.length) return null;
             return (
-              <section>
+              <section key={s.id}>
                 <button class="queue-h" onClick={() => setCollapsed({ ...collapsed, [s.id]: !collapsed[s.id] })} aria-expanded={!closed}>
                   <span class="caret">{closed ? '▸' : '▾'}</span>
                   <span>{s.title}</span>
                   <span class={`count ${s.id === 'your_move' && list.length ? 'you' : ''}`}>{list.length}</span>
                 </button>
-                {!closed && list.length === 0 && <div class="queue-empty">{s.id === 'your_move' ? 'Nothing waits for you' : 'None'}</div>}
-                {!closed && list.map((r) => <RailRow r={r} sel={route.item === r.key} now={now} unread={r.section !== 'done' && route.item !== r.key && r.updated_at > (seen[r.key] ?? r.created_at)} />)}
-                {!closed && !filter && older > 0 && (
-                  <button class="link older" onClick={() => setShowOlder(!showOlder)}>
-                    {showOlder ? 'Hide older' : `Show ${older} older`}
-                  </button>
-                )}
+                {!closed && list.length === 0 && <div class="queue-empty">None</div>}
+                {!closed && <RailRows key={filter} list={list} older={filter ? 0 : older} showOlder={showOlder} onOlder={() => setShowOlder(!showOlder)} item={route.item} now={now} seen={seen} />}
               </section>
             );
           })}
@@ -472,7 +504,7 @@ function App() {
             Notify me when something needs me
           </button>
         )}
-        <button class="primary new" onClick={() => setDialog('new')}>
+        <button class="new" onClick={() => setDialog('new')}>
           New item <Kbd k="N" />
         </button>
       </aside>
@@ -489,7 +521,7 @@ function App() {
                   <a class="next-up" href={`#/${others[0].key}`}>
                     <span class="count you">{others.length}</span>
                     <span>
-                      {others.length === 1 ? 'One other item needs you' : `${others.length} other items need you`}. Next: <b>{others[0].title}</b>
+                      {others.length === 1 ? 'other item needs you' : 'other items need you'}. Next: <b>{others[0].title}</b>
                     </span>
                     <span class="spacer" />
                     <Kbd k="Ctrl Shift Y" />
@@ -499,14 +531,14 @@ function App() {
               <ItemView d={detail} state={state} tab={route.tab ?? 'overview'} session={route.session} now={now} since={since.current.ts} reload={() => void load()} />
             </>
           ) : (
-            <div class="page">{missing ? <div class="empty"><div class="empty-t">Can't open {route.item}</div><div class="empty-s">{missing}</div><a class="btn" href="#/">Back to Today</a></div> : <div class="muted">Loading…</div>}</div>
+            <div class="page">{missing ? <div class="empty"><div class="empty-t">{/^no item\b/.test(missing) ? `There is no item ${route.item}` : `Can't open ${route.item}`}</div>{!/^no item\b/.test(missing) && <div>{missing}</div>}<a class="btn" href="#/">Open Today</a></div> : <div class="muted">Loading…</div>}</div>
           )
         ) : route.page === 'observability' ? (
           <Observability view={route.view ?? {}} />
         ) : state ? (
           <Home state={state} now={now} reload={() => void load()} seenAt={since.current.ts} />
         ) : (
-          <div class="page"><div class="muted">{up ? 'Loading…' : 'Waiting for tcb…'}</div></div>
+          <div class="page"><div class="muted">{up ? 'Loading…' : 'Waiting for Towercab…'}</div></div>
         )}
       </main>
       {dialog === 'new' && state && <NewItem state={state} onClose={() => setDialog(null)} />}

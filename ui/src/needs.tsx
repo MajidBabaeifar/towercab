@@ -4,28 +4,16 @@
 import { useState } from 'preact/hooks';
 import { ago, api, go, type Attention, type Detail } from './api.ts';
 import { Md, optionsIn } from './md.tsx';
-import { Act, Fold, toast } from './parts.tsx';
+import { Act, Fold, toast, words } from './parts.tsx';
 
-const KIND_LABEL: Record<Attention['kind'], string> = {
-  blocked: 'Blocked',
-  prompt: 'Permission',
-  approval: 'Approval',
-  person: 'Decision',
-  proposal: 'Proposal',
-  held: 'Check',
-  question: 'Question',
-  ask: 'Question',
-  interview: 'Interview',
-  talk: 'Wants to talk',
-  idle: 'Gone quiet',
-  other: 'Needs you',
-};
+/** UI-34: the names the rest of the page uses for these two fields. */
+const NAMES: Record<string, string> = { autonomy: 'Level', repo: 'Repository' };
 
 /** ENG-16: what the flow needs before work starts, as a form; the coordinator can ask instead. */
 /** REPO-7: how to name several repositories where one is asked for. */
 export const SeveralRepos = () => <span class="muted several">Several? Put commas between them, the main one first.</span>;
 
-function Interview({ d, a, onDone }: { d: Detail; a: Attention; onDone: () => void }) {
+function Interview({ d, a, main, onDone }: { d: Detail; a: Attention; main: boolean; onDone: () => void }) {
   const [v, setV] = useState<Record<string, string>>({});
   const set = (k: string, x: string) => setV({ ...v, [k]: x });
   const ready = a.fields.every((f) => (v[f.id] ?? '').trim());
@@ -38,17 +26,16 @@ function Interview({ d, a, onDone }: { d: Detail; a: Attention; onDone: () => vo
     <div class="needs-reply">
       {a.fields.map((f) => (
         <label class="field">
-          <span>
-            <b>{f.id.replace(/_/g, ' ')}</b> · {f.what}
-          </span>
+          <b>{NAMES[f.id] ?? words(f.id)}</b>
+          <span>{f.what}</span>
           {f.options.length > 0 && !f.free ? (
             <div class="choices">
               {f.options.map((o) => (
                 <label class={`choice ${v[f.id] === o.id ? 'sel' : ''}`}>
                   <input type="radio" name={`${d.id}-${f.id}`} checked={v[f.id] === o.id} onChange={() => set(f.id, o.id)} />
                   <span>
-                    <b>{o.id.replace(/_/g, ' ')}</b>
-                    {o.label !== o.id ? ` · ${o.label}` : ''}
+                    <b>{words(o.id)}</b>
+                    {o.label !== o.id && <span class="muted">{o.label}</span>}
                   </span>
                 </label>
               ))}
@@ -69,8 +56,8 @@ function Interview({ d, a, onDone }: { d: Detail; a: Attention; onDone: () => vo
         </label>
       ))}
       <div class="needs-actions">
-        <Act class="primary" disabled={!ready} onAct={send}>
-          Start the work
+        <Act class={main ? 'primary' : ''} disabled={!ready} onAct={send}>
+          Start work
         </Act>
         {d.coordinator.configured && (
           <Act
@@ -81,7 +68,7 @@ function Interview({ d, a, onDone }: { d: Detail; a: Attention; onDone: () => vo
               })
             }
           >
-            Talk it through with the coordinator instead
+            Talk to the coordinator instead
           </Act>
         )}
       </div>
@@ -116,7 +103,7 @@ function Evidence({ d, home }: { d: Detail; home?: boolean }) {
       {verdict?.v && (
         <div class="ev">
           <span class="ev-k">
-            {verdict.r.stage_title} <span class={`badge ${verdict.v.verdict === 'pass' ? 'good' : 'bad'}`}>{String(verdict.v.verdict)}</span>
+            {verdict.r.stage_title} {verdict.v.verdict === 'pass' ? <span>Pass</span> : <span class="badge bad">{words(String(verdict.v.verdict))}</span>}
           </span>
           {typeof verdict.v.notes === 'string' && verdict.v.notes && (
             <Fold lines={lines}>
@@ -127,24 +114,18 @@ function Evidence({ d, home }: { d: Detail; home?: boolean }) {
       )}
       <div class="ev-links">
         {d.links.map((l) => (
-          <a class="pill link-pill" href={l.url} target="_blank" rel="noreferrer">
+          <a href={l.url} target="_blank" rel="noreferrer">
             {l.label} ↗
           </a>
         ))}
-        <a class="link" href={`#/${d.id}/changes`}>
-          See the changes
-        </a>
-        {home && (
-          <a class="link" href={`#/${d.id}`}>
-            Open item
-          </a>
-        )}
+        <a href={`#/${d.id}/changes`}>See the changes</a>
       </div>
     </div>
   );
 }
 
-export function NeedsCard({ d, now, home, onDone }: { d: Detail; now: number; home?: boolean; onDone?: () => void }) {
+/** `main`: this card holds the one filled button of the view (UI-33). */
+export function NeedsCard({ d, now, home, main = true, onDone }: { d: Detail; now: number; home?: boolean; main?: boolean; onDone?: () => void }) {
   const a = d.attention;
   const [text, setText] = useState('');
   const [pending, setPending] = useState<string | null>(null);
@@ -152,6 +133,8 @@ export function NeedsCard({ d, now, home, onDone }: { d: Detail; now: number; ho
   if (!a) return null;
   const options = a.reply ? optionsIn(a.why) : [];
   const deciding = ['approval', 'person', 'held', 'proposal'].includes(a.kind);
+  const primary = main ? 'primary' : '';
+  const yes = a.choices.find((c) => c.primary)?.id;
   const done = () => {
     setText('');
     setPending(null);
@@ -184,19 +167,14 @@ export function NeedsCard({ d, now, home, onDone }: { d: Detail; now: number; ho
   return (
     <section class={`needs ${a.kind}`} aria-label={`${d.id} needs you`}>
       <header>
-        <span class="tag">{KIND_LABEL[a.kind]}</span>
-        {home ? (
-          <a class="needs-item" href={`#/${d.id}`}>
-            <span class="key">{d.key ?? d.id}</span> {d.title}
-          </a>
-        ) : (
-          !deciding && <span class="muted">from {a.who}</span>
-        )}
-        <span class="spacer" />
-        <span class="muted">{ago(d.section_since, now)}</span>
+        <h3>{a.what}</h3>
+        <span class="muted nowrap">{ago(d.section_since, now)}</span>
       </header>
-      <h3>{a.what}</h3>
-      {home && !deciding && a.kind !== 'other' && a.kind !== 'blocked' && <div class="muted needs-from">from {a.who} · {d.stage_title}</div>}
+      {home && (
+        <a class="needs-item" href={`#/${d.id}`}>
+          <span class="title">{d.title}</span> <span class="key">{d.key ?? d.id}</span>
+        </a>
+      )}
       {a.why && (
         <Fold lines={home ? 12 : 18}>
           <Md text={a.why} />
@@ -204,15 +182,15 @@ export function NeedsCard({ d, now, home, onDone }: { d: Detail; now: number; ho
       )}
       {deciding && <Evidence d={d} home={home} />}
 
-      {a.choices.length > 0 && !pending && (
+      {a.choices.length > 0 && pending === null && (
         <div class="needs-actions">
           {a.choices.map((c) => (
-            <Act class={c.primary ? 'primary' : ''} onAct={() => (a.comment_for.includes(c.id) ? setPending(c.id) : decide(c.id))}>
+            <Act class={c.id === yes ? primary : ''} onAct={() => (a.comment_for.includes(c.id) ? setPending(c.id) : decide(c.id))}>
               {c.label}
             </Act>
           ))}
           <button class="link" onClick={() => setPending('')}>
-            Add a note…
+            Add a note
           </button>
         </div>
       )}
@@ -222,18 +200,18 @@ export function NeedsCard({ d, now, home, onDone }: { d: Detail; now: number; ho
             ref={focusOnce}
             rows={3}
             value={text}
-            placeholder={pending ? `What should change? This goes to the agent with "${a.choices.find((c) => c.id === pending)?.label ?? pending}".` : 'A note to go with your decision'}
+            placeholder={pending ? 'What should change?' : 'A note to go with your decision'}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
             onKeyDown={(e) => pending && text.trim() && onKey(e, () => void decide(pending, text))}
           />
           <div class="needs-actions">
             {(pending ? a.choices.filter((c) => c.id === pending) : a.choices).map((c) => (
-              <Act class={c.primary || pending ? 'primary' : ''} disabled={a.comment_for.includes(c.id) && !text.trim()} onAct={() => decide(c.id, text)}>
+              <Act class={pending || c.id === yes ? primary : ''} disabled={a.comment_for.includes(c.id) && !text.trim()} onAct={() => decide(c.id, text)}>
                 {c.label}
               </Act>
             ))}
             <button class="link" onClick={() => setPending(null)}>
-              Back
+              Cancel note
             </button>
           </div>
         </div>
@@ -241,7 +219,7 @@ export function NeedsCard({ d, now, home, onDone }: { d: Detail; now: number; ho
 
       {a.kind === 'talk' && (
         <div class="needs-actions">
-          <a class="btn primary" href={`#${terminal}`}>
+          <a class={`btn ${primary}`} href={`#${terminal}`}>
             Talk in its terminal
           </a>
         </div>
@@ -251,15 +229,15 @@ export function NeedsCard({ d, now, home, onDone }: { d: Detail; now: number; ho
           {options.length > 0 && (
             <div class="chips">
               {options.map((o) => (
-                <button class="chip" onClick={() => setText(text ? `${text.trimEnd()}\n${o.key}. ${o.label}` : `${o.key}. ${o.label}`)} title="Put this option in your reply">
+                <button class="chip" onClick={() => setText(text ? `${text.trimEnd()}\n${o.key}. ${o.label}` : `${o.key}. ${o.label}`)} aria-label={`Put option ${o.key} in your reply: ${o.label}`}>
                   <b>{o.key}</b> {o.label}
                 </button>
               ))}
             </div>
           )}
-          <textarea rows={options.length ? 2 : 3} value={text} placeholder={`Reply to ${a.who}…`} onInput={(e) => setText((e.target as HTMLTextAreaElement).value)} onKeyDown={(e) => text.trim() && onKey(e, () => void reply())} />
+          <textarea rows={options.length ? 2 : 3} value={text} placeholder={`Reply to ${a.who}`} onInput={(e) => setText((e.target as HTMLTextAreaElement).value)} onKeyDown={(e) => text.trim() && onKey(e, () => void reply())} />
           <div class="needs-actions">
-            <button class="primary" disabled={!text.trim()} onClick={() => void reply()}>
+            <button class={primary} disabled={!text.trim()} onClick={() => void reply()}>
               Send reply
             </button>
             <span class="muted hint">Ctrl+Enter</span>
@@ -277,16 +255,15 @@ export function NeedsCard({ d, now, home, onDone }: { d: Detail; now: number; ho
 
       {a.kind === 'prompt' && (
         <div class="needs-actions">
-          <a class="btn primary" href={`#${terminal}`}>
+          <a class={`btn ${primary}`} href={`#${terminal}`}>
             Answer in its terminal
           </a>
-          <span class="muted hint">Permission prompts are only ever answered by you.</span>
         </div>
       )}
-      {a.kind === 'interview' && <Interview d={d} a={a} onDone={done} />}
+      {a.kind === 'interview' && <Interview d={d} a={a} main={main} onDone={done} />}
       {a.kind === 'blocked' && (
         <div class="needs-actions">
-          <Act class="primary" onAct={() => api('POST', `/api/items/${d.id}/op`, { action: 'resume', args: [], reason: 'try again from the app', rev: d.rev }).then(() => { toast(`Trying again: ${d.title}`); done(); })}>
+          <Act class={primary} onAct={() => api('POST', `/api/items/${d.id}/op`, { action: 'resume', args: [], reason: 'try again from the app', rev: d.rev }).then(() => { toast(`Trying again: ${d.title}`); done(); })}>
             Try again
           </Act>
           <a class="link" href={`#/${d.id}/history`}>
@@ -296,7 +273,9 @@ export function NeedsCard({ d, now, home, onDone }: { d: Detail; now: number; ho
       )}
       {a.kind === 'other' && home && (
         <div class="needs-actions">
-          <button onClick={() => go(`/${d.id}`)}>Open item</button>
+          <button class={primary} onClick={() => go(`/${d.id}`)}>
+            Open item
+          </button>
         </div>
       )}
     </section>

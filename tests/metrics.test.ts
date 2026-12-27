@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { numbersLine } from '../src/engine/engine.ts';
 import { METRICS, type PanelId } from '../src/metrics.ts';
 import { type Figure, formatReport, observe, type Report, type ReportOptions } from '../src/observe.ts';
+import { oneLine } from '../src/reasons.ts';
 import { alike, reasons } from '../src/reasons.ts';
 import { FINAL, type Item, Store } from '../src/store.ts';
 import { boot, tmpHome, until, wf } from './helpers.ts';
@@ -176,9 +177,9 @@ stages:
     assert.equal(row(r, 'approval_wait', 'oven door (in tasting)').items.length, 2);
     assert.equal(row(r, 'approved_as_is', 'oven door (in tasting)').text, '2 of 2');
     assert.equal(fig(r, 'finished_without_help').said, '2 of 2');
-    assert.equal(row(r, 'reported_number', 'tasting · salt').text, '5 · latest 3');
+    assert.equal(row(r, 'reported_number', 'tasting: salt').text, '5, latest 3');
     assert.equal(row(r, 'agent_problems', 'agent').text, '0 of 6');
-    assert.equal(panel(r, 'back').says[0], '"tasting" sends work back most: 1 of 2 tasks.');
+    assert.equal(panel(r, 'back').says[0], '"tasting" sends work back most: 1 of 2 items.');
   } finally {
     await b.close();
   }
@@ -214,7 +215,7 @@ stages:
     assert.equal(row(r, 'step_sent_back', 'checks').text, '0 of 1');
     assert.equal(row(r, 'approved_as_is', 'Before checks').text, '1 of 2');
     assert.equal(fig(r, 'finished_without_help').said, '0 of 1');
-    assert.equal(row(r, 'reported_number', 'build · files').text, '4 · latest 4');
+    assert.equal(row(r, 'reported_number', 'build: files').text, '4, latest 4');
     assert.equal(r.reasons[0].said[0].text, 'there is no test');
   } finally {
     await b3.close();
@@ -263,7 +264,7 @@ test('metrics: without your help counts only finished tasks nobody helped', () =
   assert.equal(fig(see(b, { level: 'careful' }), 'finished_without_help').said, '1 of 1');
   assert.equal(fig(see(b, { level: 'normal' }), 'finished_without_help').said, '33% (2 of 6)');
   // a question or a block is time waiting for the person
-  assert.equal(fig(r, 'waited_for_you').said, '<1 min · slowest 20 min (WI-6)');
+  assert.equal(fig(r, 'waited_for_you').said, '<1 min, slowest 20 min (WI-6)');
 });
 
 test('metrics: tokens count a continued conversation once', () => {
@@ -275,8 +276,8 @@ test('metrics: tokens count a continued conversation once', () => {
     steps: [{ step: 'sow', to: 'pick', agent: 'farmer', tokens: { written: 1000, conversation: 'c' } }, { step: 'pick', to: 'done', agent: 'farmer', tokens: { written: 1500, conversation: 'c' } }],
   });
   const r = see(b);
-  assert.equal(row(r, 'agent_tokens', 'farmer').text, '750 · 1.5k in all');
-  assert.equal(fig(r, 'tokens_per_task').said, '1.5k · 1.5k in all');
+  assert.equal(row(r, 'agent_tokens', 'farmer').text, '750, 1.5k in all');
+  assert.equal(fig(r, 'tokens_per_task').said, '1.5k, 1.5k in all');
 });
 
 test("metrics: a step's own numbers show with median, latest and trend", () => {
@@ -284,8 +285,8 @@ test("metrics: a step's own numbers show with median, latest and trend", () => {
   const v = b.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] }));
   for (let i = 0; i < 5; i++) crop(b, v, NOW - (40 + i) * DAY, false, { numbers: { bruised: 10 } });
   for (let i = 0; i < 5; i++) crop(b, v, NOW - (5 + i) * DAY, false, { numbers: { bruised: i, 'not a number': Number.NaN } });
-  const x = row(see(b), 'reported_number', 'pick · bruised');
-  assert.equal(x.text, '2 · latest 0');
+  const x = row(see(b), 'reported_number', 'pick: bruised');
+  assert.equal(x.text, '2, latest 0');
   assert.equal(x.before, 'was 10');
 });
 
@@ -319,11 +320,11 @@ test('metrics: compare by period and by change of the flow', () => {
   assert.match(c.period, /^since the flow changed on \d+ [A-Z][a-z]+$/);
   assert.equal(row(c, 'step_right_first_time', 'pick').text, '83% (5 of 6)');
   assert.equal(row(c, 'step_right_first_time', 'pick').before, 'was 9%');
-  assert.match(c.notes[0], /Compared with the tasks before that change: harvest: new instructions for /);
+  assert.match(c.notes[0], /Compared with the items before that change: harvest: new instructions for /);
 
   const never = new TestStore();
   crop(never, never.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] })), NOW - DAY, false);
-  assert.match(see(never, { since: 'change' }).notes[0], /has not changed since its first task/);
+  assert.match(see(never, { since: 'change' }).notes[0], /has not changed since its first item/);
 });
 
 test('metrics: totals and rates are compared only over times of the same kind', () => {
@@ -382,14 +383,14 @@ test('metrics: the first sentences say what stands out', () => {
   const v = b.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] }));
   for (let i = 0; i < 14; i++) crop(b, v, NOW - (2 + i) * DAY, i < 6);
   const r = see(b);
-  assert.deepEqual(panel(r, 'back').says, ['"pick" sends work back most: 6 of 14 tasks.', 'The most frequent reason, 6 times: "the rows are crooked".']);
-  assert.deepEqual(panel(r, 'you').says, ['Tasks wait longest for you before "weigh": 20 min in the middle case.', 'You approved all 14 approvals before "weigh" as they were, so a level could stop asking there.']);
+  assert.deepEqual(panel(r, 'back').says, ['"pick" sends work back most: 6 of 14 items.', 'The most frequent reason, 6 times: "the rows are crooked".']);
+  assert.deepEqual(panel(r, 'you').says, ['Items wait longest for you before "weigh": 20 min in the middle case.', 'You approved all 14 approvals before "weigh" as they were, so a level could stop asking there.']);
   const text = formatReport(r);
-  assert.match(text, /^14 tasks in the last 30 days\n/);
+  assert.match(text, /^14 items in the last 30 days\n/);
   assert.match(text, /\nA\. Where is it stuck\?\n/);
   assert.match(text, /\nD\. Why does work come back\?\n"pick" sends work back most/);
-  assert.match(formatReport(see(new TestStore())), /^No tasks yet/);
-  assert.match(formatReport(see(b, { flow: 'nothing like it' })), /^No task matches flow nothing like it in the last 30 days\./);
+  assert.match(formatReport(see(new TestStore())), /^No items yet/);
+  assert.match(formatReport(see(b, { flow: 'nothing like it' })), /^No item matches flow nothing like it in the last 30 days\./);
 });
 
 test('metrics: every metric has one definition with a stable name, a unit and its labels', () => {
@@ -472,8 +473,8 @@ test('metrics: every moment of a task counts once: you, a queue, another system,
   const r = see(b);
   const split = Object.fromEntries(fig(r, 'task_time_split').rows.map((x) => [x.title, x.text]));
   assert.deepEqual(split, { 'Agents working': '40 min', 'Waiting for you': '10 min', 'Waiting for checks or other systems': '30 min', 'Waiting in a queue': '10 min' });
-  assert.equal(row(r, 'step_time_split', 'check · Waiting for checks or other systems').text, '30 min');
-  assert.match(panel(r, 'time').says[0], /^A finished task took 1 h 30 min on average; 40 min of it went to agents working\.$/);
+  assert.equal(row(r, 'step_time_split', 'check: Waiting for checks or other systems').text, '30 min');
+  assert.match(panel(r, 'time').says[0], /^A finished item took 1 h 30 min on average; 40 min of it went to agents working\.$/);
 });
 
 test('metrics: the time a task waited for other tasks is no time in the flow', () => {
@@ -494,7 +495,7 @@ test('metrics: the time a task waited for other tasks is no time in the flow', (
   assert.equal(fig(r, 'finished_without_help').said, '1 of 1');
   assert.equal(fig(r, 'your_actions').said, '1');
   assert.deepEqual([r.count, r.ever], [1, 2]);
-  assert.match(r.stuck[0].sentence, /^No task is in the flow now\./);
+  assert.match(r.stuck[0].sentence, /^No item is in the flow now\./);
 });
 
 test('metrics: queue time from before waits were recorded is rough and says so', () => {
@@ -515,11 +516,11 @@ test('metrics: the bottleneck is the step whose tasks wait longest beyond its us
   const v = b.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] }));
   for (let i = 0; i < 5; i++) crop(b, v, NOW - (10 + i) * DAY, i === 0);
   const calm = see(b).stuck[0];
-  assert.equal(calm.sentence, 'No task is in the flow now. Most time in the last 30 days went to "sow", mainly agents working.');
+  assert.equal(calm.sentence, 'No item is in the flow now. Most time in the last 30 days went to "sow", mainly agents working.');
   assert.deepEqual(calm.backs.map((x) => [x.from, x.to, x.n]), [['pick', 'sow', 1]]);
 
   b.task({ flow: 'harvest', version: v, at: NOW - 30 * 60_000, steps: [{ step: 'sow' }] });
-  assert.match(see(b).stuck[0].sentence, /^Nothing is stuck: the open task is within the usual time of its step\. /);
+  assert.match(see(b).stuck[0].sentence, /^Nothing is stuck: the open item is within the usual time of its step\. /);
 
   // two wait at pick, one of them at "Your call", which is where pick left it
   b.task({ flow: 'harvest', version: v, at: NOW - 3 * DAY, steps: [{ step: 'sow', to: 'pick' }, { step: 'pick' }] });
@@ -527,7 +528,7 @@ test('metrics: the bottleneck is the step whose tasks wait longest beyond its us
   b.store.addTrail(asked.id, '@ask', 1, 'it said no', NOW - DAY);
   const s = see(b).stuck[0];
   assert.deepEqual(s.steps.map((x) => [x.title, x.now.length, x.bottleneck]), [['sow', 1, false], ['pick', 2, true], ['weigh', 0, false]]);
-  assert.equal(s.sentence, '"pick" is the bottleneck: 2 tasks are there longer than usual, the longest for 2 d 23 h, and 1 h is usual. 1 of them is being worked on.');
+  assert.equal(s.sentence, '"pick" is the bottleneck: 2 items are there longer than usual, the longest for 2 d 23 h, and 1 h is usual. 1 of them is being worked on.');
   assert.deepEqual(s.steps[1].now.map((x) => x.text), ['being worked on, here for 2 d 23 h', 'waiting for you, here for 1 d']);
 });
 
@@ -536,12 +537,12 @@ test('metrics: a task in a step that nobody finished yet is never called within 
   const v = b.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] }));
   const first = b.task({ flow: 'harvest', version: v, at: NOW - 3 * DAY, steps: [{ step: 'sow' }] });
   let s = see(b).stuck[0];
-  assert.equal(s.sentence, 'One task has been in "sow" for 3 d, being worked on. There is nothing to compare that with yet, because no task has finished this step.');
+  assert.equal(s.sentence, 'One item has been in "sow" for 3 d, being worked on. There is nothing to compare that with yet, because no item has finished this step.');
   assert.deepEqual(s.steps.map((x) => [x.usual, x.bottleneck]), [[null, true], [null, false], [null, false]]);
 
   // it says what the task waits for
   b.store.addDecision({ item_id: first.id, kind: 'approval', stage: 'sow', visit: 1, entry: first.entry, ref: 'sow', prompt: null, choices: ['approve'], data: {}, created_at: NOW - 3 * DAY, due_at: null });
-  assert.match(see(b).stuck[0].sentence, /^One task has been in "sow" for 3 d, waiting for you\. /);
+  assert.match(see(b).stuck[0].sentence, /^One item has been in "sow" for 3 d, waiting for you\. /);
 
   // only the ones with a usual time count as within it
   const c = new TestStore();
@@ -549,13 +550,13 @@ test('metrics: a task in a step that nobody finished yet is never called within 
   for (const d of [3, 2]) c.task({ flow: 'harvest', version: w, at: NOW - d * DAY, steps: [{ step: 'sow', to: 'pick' }, { step: 'pick' }] });
   c.task({ flow: 'harvest', version: w, at: NOW - 30 * 60_000, steps: [{ step: 'sow' }] });
   s = see(c).stuck[0];
-  assert.equal(s.sentence, '2 tasks are in a step that no task has finished yet. The longest has been in "pick" for 2 d 23 h, being worked on. There is nothing to compare them with yet. The other open task is within the usual time of its step.');
+  assert.equal(s.sentence, '2 items are in a step that no item has finished yet. The longest has been in "pick" for 2 d 23 h, being worked on. There is nothing to compare them with yet. The other open item is within the usual time of its step.');
   assert.deepEqual(s.steps.map((x) => x.bottleneck), [false, true, false]);
 
   // beside a late task the others are still named
   c.task({ flow: 'harvest', version: w, at: NOW - 5 * DAY, steps: [{ step: 'sow' }] });
   s = see(c).stuck[0];
-  assert.match(s.sentence, /^"sow" is the bottleneck: a task has been there for 5 d, and 1 h is usual\. It is being worked on\. 2 tasks are in a step that no task has finished yet\. /);
+  assert.match(s.sentence, /^"sow" is the bottleneck: an item has been there for 5 d, and 1 h is usual\. It is being worked on\. 2 items are in a step that no item has finished yet\. /);
 });
 
 test('metrics: tasks in each step and agents at once, moment by moment', () => {
@@ -569,7 +570,7 @@ test('metrics: tasks in each step and agents at once, moment by moment', () => {
   const pick = row(r, 'tasks_in_step', 'pick');
   assert.deepEqual([pick.text, pick.points.at(-1)?.v], ['3 now', 3]);
   assert.ok(pick.points.every((p, i) => i === 0 || p.to > pick.points[i - 1].to));
-  assert.equal(fig(r, 'agents_at_once').said, '0 now · 2 at most');
+  assert.equal(fig(r, 'agents_at_once').said, '0 now, 2 at most');
   assert.deepEqual(fig(r, 'sent_back_by_agents_at_once').rows.map((x) => x.title), ['1 agent', '2 agents']);
 });
 
@@ -641,7 +642,7 @@ test('metrics: what happened after merge comes from GitHub and the flow’s plug
   assert.equal(said('pull_requests_merged'), '3 of 4');
   assert.equal(said('changes_reverted'), '1 of 3');
   assert.equal(said('change_failures'), '2 of 3');
-  assert.deepEqual(panel(r, 'merge').says, ['1 of 3 merged pull requests was reverted, and 1 more merged task had an incident.']);
+  assert.deepEqual(panel(r, 'merge').says, ['1 of 3 merged pull requests was reverted, and 1 more merged item had an incident.']);
   assert.equal(said('deployments_per_week'), '1 in all');
   assert.equal(said('merge_to_deployment'), '1 h');
   assert.equal(said('recovery_time'), '30 min');
@@ -658,7 +659,7 @@ test('metrics: a task built on the result of another is linked to it', () => {
   const b = new TestStore();
   const v = b.version(flowJson(3, { harvest: ['sow', 'pick'] }));
   const [a, c, d] = [merged(b, v, 9, 1), merged(b, v, 6, 2), merged(b, v, 3, 3)];
-  assert.match(fig(see(b), 'linked_result_time').missing?.text ?? '', /ticket of a later task points to that file/);
+  assert.match(fig(see(b), 'linked_result_time').missing?.text ?? '', /ticket of a later item points to that file/);
   b.store.putLink({ from_item: a.id, to_item: c.id, path: 'specs/a.md', changed_at: null });
   b.store.putLink({ from_item: c.id, to_item: d.id, path: 'specs/b.md', changed_at: NOW - 2 * DAY });
   const r = see(b);
@@ -819,7 +820,7 @@ test('cli: stats shows the panels of the Observability tab from the server', asy
     await until(() => b.e.mustItem(it.id).status === 'done', 30_000, 'done');
     const text = await tcb(home, 'stats', '--since', '7d');
     assert.equal(text.status, 0, text.stderr);
-    assert.match(text.stdout, /^1 task in the last 7 days\n/);
+    assert.match(text.stdout, /^1 item in the last 7 days\n/);
     for (const q of ['A. Where is it stuck?', 'B. Where does the time go?', 'C. Is work piling up?', 'D. Why does work come back?', 'E. Am I the bottleneck?', 'F. What happened after merge?', 'Towercab itself']) assert.ok(text.stdout.includes(q), q);
     assert.match(text.stdout, /\n {2}Right first time\n {2}build +1 of 1\n/);
     const json = await tcb(home, 'stats', '--flow', 'try a change', '--change', '--json');
@@ -834,7 +835,7 @@ test('cli: stats shows the panels of the Observability tab from the server', asy
     assert.equal(bad.status, 400);
     assert.match(((await bad.json()) as { error: string }).error, /'soon' is not a length of time; write it like 30d/);
     const none = await tcb(home, 'stats', '--agent', 'nobody', '--repo', 'no/where');
-    assert.match(none.stdout, /^No task matches repository no\/where, agent nobody in the last 30 days\./);
+    assert.match(none.stdout, /^No item matches repository no\/where, agent nobody in the last 30 days\./);
   } finally {
     await b.close();
   }
@@ -855,3 +856,8 @@ function tcb(home: string, ...args: string[]) {
     p.on('close', (status) => res({ status, stdout, stderr }));
   });
 }
+
+test('metrics: a reason is one line without marks', () => {
+  assert.equal(oneLine('## Not yet\n\n- see `rows.ts`\n- **two** rows, [here](https://example.org/x)\n'), 'Not yet see rows.ts two rows, here');
+  assert.equal(oneLine('2 * 3 is not snake_case'), '2 * 3 is not snake_case');
+});

@@ -24,14 +24,17 @@ The page is a rail of items on the left and, on the right, either the home page 
 The rail lists every item under who has to act, and each row says where the item is and why.
 
 - Top to bottom: the name, a search button (UI-22), a link to the home page with the counts of
-  items that need you and items in progress, a link to Observability (UI-40), a filter field, the sections, and New item.
+  items that need you and items in progress, a link to Observability (UI-40), a filter field, the sections, and New item (a plain button, UI-33).
 - Four sections with counts: Needs you, Working, Waiting, Done (collapsed). Needs you and the
   working sections are sorted oldest first (time in the section), Done newest first. Done leaves
-  out items cancelled or dropped more than a day ago until you click `Show n older` (CLI-13).
+  out items cancelled or dropped more than a day ago until you click `Show n older` (CLI-13). A
+  section with more than 20 rows starts with 20 and has Show more (UI-35).
 - A row: a state dot (UI-9), the title, a dot when it changed since you last opened it (UI-21),
   the time in its section; under it the item's key, the stage title (with `×n` when the stage was
-  entered more than once) and the reason; then a thin strip with one segment per stage.
-- The filter field narrows the rows by title, key, repository or stage.
+  entered more than once) and the reason, which does not name the stage again (`build`, `running`;
+  `merge`, `waits for your approval`) but does name a step or gate called something else. An item
+  that waits for others (UI-31) shows only that reason, without a stage; then a thin strip with one segment per stage.
+- The filter field narrows the rows by title, key, repository or stage; it is in the address (UI-35).
 - A red notice when the flow file is invalid (the last valid version keeps running), an amber one
   when the running server is older than its code (CLI-7), a red one when the page lost the server.
 - Verified by: `api: state lists sections and invalid banner`
@@ -47,8 +50,7 @@ autonomy level.
   `github:<owner>/<name>` or a bare name, WF-27), and an autonomy level with its description (the
   empty choice says which level is the default, or that none is and the item is asked before every
   step, WF-20). A source's `choose` (`ask_for` in version 3) says which of the last two are asked;
-  with `choose: []` the agent asks for everything. The item's level pill says "no level" for an
-  item without one. Ctrl+Enter creates it and opens the item, or its agent's terminal
+  with `choose: []` the agent asks for everything. The item's header says "No level" for an item without one. Ctrl+Enter creates it and opens the item, or its agent's terminal
   when nothing was asked.
 - `tcb create --line "[<level>] [<KEY>] <title>"` still creates one from a single line.
 - Verified by: `cli: create line parses level, key and title`
@@ -58,16 +60,18 @@ autonomy level.
 The header says what the item is and where it stands.
 
 - A link back to Today and the key; the title, of which a long one (a whole paragraph) shows its
-  first two lines with `Show all` to read the rest, its full text also on hover; then one line: a state label (Needs you, Working,
-  Waiting or how it ended), the stage title with the visit count, the reason when nothing is asked
-  of you, the repository, the autonomy level (its description on hover), the command mode
-  (ENG-18), and the links its steps reported (UI-19).
-- Under it, the stages of the item's route in order, each done, current or still to come; a small
-  amber dot marks a stage where you decide.
+  first two lines with `Show all` to read the rest, its full text also on hover; then one line of
+  plain text: the state (Working, Waiting or how it ended; Needs you and Blocked are badges), the
+  visit count from the second visit on, the reason when nothing is asked of you (left out when it
+  only says that the current stage runs), the repository, the
+  level (its description behind a hint, UI-34), the command mode (ENG-18), and the links its steps
+  reported (UI-19). The stage is named only when the row of stages below does not show it.
+- Under it, the stages of the item's route in order, each done, current or still to come; the
+  name of a stage where you decide has a hint that says so.
 - At the end of the line, how long the item's agents worked and how many tokens they wrote
   (AGT-11); each agent's own count is in the Agents view.
-- An Actions menu with: Try again (when blocked), Run a step again, Move to another stage, Change
-  how much it does alone, Use the latest flow, Add a note, Cancel this item. Each opens a small
+- An Actions menu with: Try again (when blocked), Run a step again, Move to another stage, Change its
+  level, Use the latest flow, Add a note, Cancel this item. Each opens a small
   form with the choices to pick from and an optional reason; none uses a browser prompt.
 - Verified by: `explain: a decision says why the item is there and where each choice leads`,
   `manual: a paragraph-long title shows two lines and opens in full, light and dark`
@@ -77,12 +81,12 @@ The header says what the item is and where it stands.
 The Agents view lists the item's agents; choosing one shows its real terminal.
 
 - The list shows the latest session of each agent, running ones first, with its state dot, role
-  and how long it has run or when it ended, and `sandboxed` when it runs in the sandbox (SAF-7). It opens on the agent that waits for you, else a
+  and how long it has run or when it ended, and `Sandboxed` when it runs in the sandbox (SAF-7). It opens on the agent that waits for you, else a
   running one.
 - When the chosen agent has asked a question through tcb, its card (UI-11) is shown in full above
   the terminal, where the question itself is only a folded line.
-- The terminal fills the rest. A line above it names the agent, what it may do, and whether you
-  can type. An asleep or crashed session has a Wake or Restart button there; tcb never prints its
+- The terminal fills the rest. A line above it names the agent, what it may do, whether you
+  can type, and the tokens it wrote (AGT-11). An asleep or crashed session has a Wake agent or Restart agent button there; tcb never prints its
   own text into the terminal. Typing wakes a hibernated agent.
 - A terminal open in several places at once (the app and `tcb attach`, say) takes the smallest
   columns and rows among them, so it reads well in each; when one closes, it grows back.
@@ -107,6 +111,8 @@ Links open an item's view directly, and the tab title counts items waiting on yo
 - `#/` (Today), `#/<item>`, `#/<item>/overview|changes|agents|history`,
   `#/<item>/agents/<session>`. Older links (`#/<item>/outputs`, `#/<item>/<session>`) still open
   the matching view. Title `(n) Towercab`.
+- Before the `#`, `?filter=<text>` is the item filter; after it, `#/stats?flow=<flow>&since=<30d>&compare=<period|change>`
+  is what Statistics shows (UI-35).
 - Verified by: `manual: deep link and title`
 
 ### UI-8 · Overview
@@ -119,9 +125,9 @@ step produced, readable without a terminal.
   (UI-17): what you said and what the agents said, without anything a terminal sent by itself
   (AGT-14); the results.
 - Results are the step runs grouped by stage entry, newest first; the two latest entries are
-  open, older ones fold to one line. A run shows a status (running, done, failed, or its
-  outcome), the step, the actor, the try, when it ran and for how long, a verdict as a pass or
-  fail badge with its notes, a report's summary as formatted text with its other fields under
+  open, older ones fold to one line. A run shows the step (unless the stage has the same name),
+  its status unless it simply finished (running, failed, or its outcome), the actor, the try, when it
+  ran and for how long, a verdict with its notes (a badge only when it is not a pass), a report's summary as formatted text with its other fields under
   it, its error, and a link to its terminal.
 - Text agents write is shown formatted (paragraphs, lists, bold, code, links) and long text is
   folded until asked for. It is built as elements, never as HTML, so nothing in it can run.
@@ -132,8 +138,8 @@ step produced, readable without a terminal.
 
 One set of dots for items and sessions shows who has to act.
 
-- Amber: needs you. Indigo, pulsing: working. Hollow: waiting or quiet. Green: done. Dashed:
-  asleep. Red: stopped unexpectedly. The pulse stops when the system asks for reduced motion.
+- Amber: needs you. Indigo: working. Hollow: waiting or quiet. Green: done. Dashed: asleep. Red:
+  stopped unexpectedly. The dots do not move and have no halo (UI-33); each has its state as a label.
 - A session needs you for as long as its terminal shows one of its adapter's prompt patterns (AGT-2)
   and no longer: once the prompt is answered, its item leaves Needs you and the page hears it within
   a second.
@@ -254,7 +260,7 @@ Each result says which step produced it, when, and what it meant for the item.
 
 - Under each run, one sentence from the server (`runMeaning`): what the step did (`It finished`,
   `It gave the verdict fail`, `It ended with question`, `It failed (…)`) and what followed (`so
-  the item went to Review`, `so tcb tried it again`, `Build ran again`, `the item was done`,
+  the item went to Review`, `so Towercab tried it again`, `Build ran again`, `the item was done`,
   `Build is still open`, or a later operator move with its reason). A running step says `Still
   running; <stage> goes on when it finishes.`
 - Verified by: `explain: an output says what it meant for the item`
@@ -270,7 +276,7 @@ Every decision and question can be answered on its card, without opening a termi
 - A question shows a reply field. When the question lists two to five options (`1. …`, `(a) …`),
   each is offered as a button that puts it into the reply. The reply goes to the agent that asked
   (`POST /api/items/<id>/answer`, also `tcb answer`), which closes the question.
-- An interview shows a form with one field per missing detail and Start the work; the coordinator
+- An interview shows a form with one field per missing detail and Start work; the coordinator
   can ask instead.
 - An agent that has gone quiet offers `Tell it to carry on`; a blocked item offers `Try again`.
 - A permission prompt is never answered from the card: it links to the agent's terminal, where
@@ -312,14 +318,15 @@ You can write to any running agent of an item, and what you tell it is part of t
 
 The home page is what you read when you come back: what needs you, what is moving, what finished.
 
-- A one-line summary (`3 things need you · 2 items in progress · 4 finished since you last
-  looked`), and under it a link to Observability (UI-40). Then Needs you: the card of every such item (UI-11), answerable in place. Then In
+- A summary in short sentences (`3 items need you. 2 items are in progress. 4 finished since you last
+  looked.`), and under it a link to Observability (UI-40). Then Needs you: the card of every such item
+  (UI-11), answerable in place; the main choice of the first card is the page's one filled button. Then In
   progress: each item with its stage, reason, the last thing an agent did and its stage strip.
   Then Recently finished: up to eight, each with its last report and first link.
 - At the bottom: agents running out of the most allowed, steps waiting for a slot, when each
   polled source was last checked (or why it failed), and the flow's name and version.
-- When you come back, While you were away lists up to eight things that happened across items
-  since you last looked at this page: items that finished, failed or were blocked, and verdicts.
+- When you come back, While you were away lists what happened across items since
+  you last looked at this page, the latest eight first (UI-35): items that finished, failed or were blocked, and verdicts.
   What waits for you is left out, since its card is right below.
 - `GET /api/state` carries it: `inbox` (full item views), `running` and `finished` (briefs),
   `feed` and `system`.
@@ -371,7 +378,7 @@ Ctrl+K opens one field that jumps to any item or runs a command.
 The Changes view shows what the item changed, file by file.
 
 - The files that differ from the base branch, each with lines added and removed and its diff,
-  folded when there are more than twelve. An item whose workspace is gone points to its links.
+  folded when there are more than twelve. The first 20 files and 400 lines of a file show at once. An item whose workspace is gone points to its links.
 - Verified by: `manual: open Changes on an item with a workspace`
 
 ### UI-24 · Light and dark
@@ -418,14 +425,14 @@ some of its pull requests are merged.
 
 ### UI-29 · Schedules on the page
 
-Where you start work, each schedule says when it runs next and can start its task at once, and a
-task a schedule started says so.
+Where you start work, each schedule says when it runs next and can start its item at once, and an
+item a schedule started says so.
 
 - The home page has a Schedules block (when the flow has version 3 schedules, WF-30), and New item
-  lists them under "Or start a schedule's task now". Each shows its name, its `every` as written,
+  lists them under "Or start a schedule now". Each shows its name, its `every` as written,
   the next run in words (`Next: Today 14:30`, `Tomorrow 09:00`, `Monday 09:00`, `Monday 4 January
   09:00` beyond a week), or `Paused`, why its last run could not start, and a skipped run
-  (ENG-31). Start now makes the task and opens it.
+  (ENG-31). Start now makes the item and opens it.
 - The item's header says `Started by the schedule <name>`, and its history starts with the same
   sentence instead of `Created`.
 - `GET /api/state` carries them in `system.schedules`; `tcb status` lists them under `schedules`
@@ -433,7 +440,7 @@ task a schedule started says so.
   before.
 - Verified by: `schedule: the page shows the next run in words and who started a task`
 
-### UI-30 · How it's going
+### UI-30 · Statistics
 
 Removed: replaced by the Observability tab (UI-40..UI-49).
 
@@ -454,7 +461,7 @@ The page says what an item waits for, and what waits for it.
 You can say what an item runs after when you make it, and change it while it waits.
 
 - New item has an optional field Run after, with the unfinished items to pick from; several can be
-  picked.
+  picked. Without unfinished items there is no such field.
 - While an item waits, its Actions menu and the palette have Change what it runs after (the same
   field, filled with the list as it is) and Start now. A refusal, such as a circle, shows in the form.
 - Verified by: `order: the page is told what an item runs after and what waits for it`,
@@ -464,7 +471,7 @@ You can say what an item runs after when you make it, and change it while it wai
 
 Removed: replaced by UI-49.
 
-### UI-37 · How it's going, from anywhere
+### UI-37 · Statistics, from anywhere
 
 Removed: replaced by UI-40.
 
@@ -477,8 +484,10 @@ seven panels from "where" to "why".
   rail marks it while it is open. It reads `GET /api/stats` (MET-60) when it opens and when a filter
   changes, and starts no measuring. It says when it was read, and a button reads it again.
 - The panels are A Where is it stuck, B Where does the time go, C Is work piling up, D Why does work
-  come back, E Am I the bottleneck, F What happened after merge, G Towercab itself. Each starts with
-  its sentences (MET-46), then its charts, then its other figures with the playbook's name on hover.
+  come back, E Am I the bottleneck, F What happened after merge, G Towercab itself; the letters are for
+  this spec only. Each starts with
+  its sentences (MET-46), then its charts, then its other figures; a title's hint (UI-34) says what the figure means and
+  its name in the playbook.
   Every text comes from the server, so `tcb stats` (CLI-18) says the same.
 - A figure without data is in a folded list at the end of its panel, "Not measured yet", which says
   what is missing and how to supply it (MET-75).
@@ -501,11 +510,11 @@ whole page, and the address holds what is chosen.
 Panel A draws each flow as its steps, one box each under the owner's names, with arrows back to
 where work returns.
 
-- A box has the tasks there now, the usual time and the share sent back. The bottleneck has a thick
+- A box has the items there now, the usual time and the share sent back. The bottleneck has a thick
   border and the word "Bottleneck", and its sentence (MET-64) stands above. An arrow back has the
   number of times on it; it is thicker the more often.
-- Clicking a box lists the tasks there now and what each waits for; clicking an arrow or the share
-  lists the tasks sent back.
+- Clicking a box lists the items there now and what each waits for; clicking an arrow or the share
+  lists the items sent back.
 - In a narrow window the steps stand below each other and the arrows are a line of words under the
   box.
 - Verified by: `page: the steps stand side by side when they fit, and arrows back do not cross`,
@@ -517,7 +526,7 @@ where work returns.
 The charts are plain lines and bars with their unit, a legend for more than one series, and each
 value on hover, focus or touch.
 
-- B: a bar per stretch of time and a bar per step, split in the four parts. C: tasks in each step on
+- B: a bar per stretch of time and a bar per step, split in the four parts. C: items in each step on
   top of each other, agents at once, and the share sent back by agents at once. D: the share sent
   back per step over time as one small chart per step, from where to where, and the reasons with
   their originals. E: per approval the middle half, the median and the slowest wait, and beside it
@@ -532,10 +541,10 @@ value on hover, focus or touch.
   `page: an axis ends at a round value above the highest`,
   `manual: open Observability in light, dark and at 400 px wide`
 
-### UI-44 · The tasks behind a figure
+### UI-44 · The items behind a figure
 
-Clicking a bar, a point, a box or a figure opens the list of the tasks behind it, each a link to the
-task.
+Clicking a bar, a point, a box or a figure opens the list of the items behind it, each a link to the
+item.
 
 - The list says what was clicked. It closes with Escape. Buttons, so the keyboard reaches them too.
 - Verified by: `manual: open Observability, choose a filter, click a box, a bar and a point`
@@ -556,13 +565,13 @@ The tab is readable in light and dark and as narrow as a phone.
   take the width there is and keep the size of their words; the page never scrolls sideways.
 - Verified by: `manual: open Observability in light, dark and at 400 px wide`
 
-### UI-47 · No tasks, or few
+### UI-47 · No items, or few
 
-With no tasks the tab says that it fills by itself; with fewer than five behind a figure it shows
+With no items the tab says that it fills by itself; with fewer than five behind a figure it shows
 counts in place of percentages and trends (MET-45).
 
-- A chart over time of fewer than five tasks is replaced by its counts. Panel G shows also with no
-  tasks.
+- A chart over time of fewer than five items is replaced by its counts. Panel G shows also with no
+  items.
 - Verified by: `metrics: under five shows counts and no trend`,
   `footprint: the section comes with no tasks and no readings, from the server and in tcb stats`
 
@@ -589,6 +598,52 @@ the flow's figures, and says that no filter but the time range applies to it.
   `footprint: the section comes with no tasks and no readings, from the server and in tcb stats`,
   `manual: open Observability in light, dark and at 400 px wide`
 
+### UI-33 · The page looks calm
+
+Colour and badges mean that something needs you or went wrong; everything else is plain text.
+
+- No text in capitals, nothing that pulses, no halos, gradients or coloured left borders, and no
+  bordered box inside another. A field or button in a card keeps its outline.
+- Amber is for what needs you and red for what went wrong, each with words beside it: colour is never
+  the only sign. The state dots (UI-9) keep their colours and shapes. Links, focus and the filled button
+  use the accent; the added and removed lines of a diff are tinted and the charts (UI-43) and the bottleneck's border (UI-42) keep their
+  colours. What is selected or done is shown in gray.
+- Each view, and each dialog, has at most one filled button. On Today it is the main choice of the
+  first card; on an item, that of its card, else Send message. New item is a plain button.
+- Verified by: `ui: the page has no capitals, movement, gradients or coloured left borders`,
+  `manual: open every view at 375 px and at desktop width, light and dark, with a long list and with nothing to show`
+
+### UI-34 · The page says only what you need
+
+Text you can act without is left out, and each thing has one name.
+
+- A second explanation that is still useful is behind the words it explains (dotted underline). It opens
+  by click, tap or keyboard over the page, inside the window, and closes with Escape or a click elsewhere.
+- Facts side by side are kept apart by spacing or put in a short sentence, never joined by "·". This
+  includes the sentences the server writes for the page and for `tcb stats`.
+- A button names its action (`Create item`, `Change level`, `Send message`).
+- One piece of work is an item everywhere on the page, never a task or a thing. A schedule's `task:`
+  setting and the field names of the API keep their names.
+- Verified by: `ui: facts are not joined by a dot, and an item is called an item`,
+  `metrics: the first sentences say what stands out`, `manual: tap a chart's title in Observability on a phone`
+
+### UI-35 · Long lists and links
+
+A long list starts short, and the address says what you see.
+
+- Lists start with a part and have Show more: a rail section (20), cards, items and schedules on Today
+  (8 each), history (30 entries), stages in the results (6), messages (the latest 10), changed files
+  (20), the lines of a file's diff (400), agents (10), the bars of a chart by row (12), reasons (8), the
+  items behind a figure (20) and search (40).
+  The open item and the chosen agent are always among those shown.
+- The item filter and the filters of Observability (UI-41) are in the address (UI-7), so a reload or a shared
+  link shows the same view. The filter stays while you move between items.
+- A row that opens something opens it wherever you click; a link or button inside the row does its own.
+- Nothing changes its place or size under the mouse; a menu closes by a click elsewhere or Escape.
+- Verified by: `ui: the item filter is read from the address and kept in it`,
+  `page: the time range and the filters are part of the address, and old links still work`,
+  `manual: filter the items, open one, reload; show more of a long history`
+
 ## Out of scope
 
 - Several people on one tcb, sign-in, roles: one person runs it on their own machine (SAF-1).
@@ -596,6 +651,8 @@ the flow's figures, and says that no filter but the time range applies to it.
 
 ## Decisions
 
+- 2026-12-27: decoration and joined-up facts went (UI-33 to UI-35). When every fact had a pill, a colour
+  or a badge, none of them said "look here" any more. The page "How it's going" is called Statistics.
 - 2026-12-22: the page was rebuilt around answering in place. Before, every answer went through
   a per-item coordinator's terminal, which cost a running agent per item, added a slow hop that
   could lose or reword the answer, and made the person read terminals. Now buttons and reply

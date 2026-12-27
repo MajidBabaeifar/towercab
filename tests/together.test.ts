@@ -134,7 +134,9 @@ test('repos: a task names several repositories, the main one first', async () =>
     await until(() => b.e.answerInterview(b.e.mustItem(it.id), { repo: 'shop, wbe' }).ok, 10_000, 'the answer is taken');
     const again = await until(() => (b.e.mustItem(it.id).carried.repo_not_found ? b.e.mustItem(it.id) : null), 20_000, 'asked again');
     assert.deepEqual([again.repo, again.repos], [null, []]);
-    assert.match(b.hub.describe(again).attention?.why ?? '', /'wbe'.*The task named shop, wbe; give all its repositories again\.$/);
+    // the card comes when the form's step has started, a moment after the stage
+    const why = await until(() => b.hub.describe(b.e.mustItem(it.id)).attention?.why, 10_000, 'the form says why');
+    assert.match(why, /'wbe'.*The item named shop, wbe; give all its repositories again\.$/);
     await until(() => b.e.answerInterview(b.e.mustItem(it.id), { repo: ['shop', 'web'] }).ok, 10_000, 'the list is taken');
     const at = await until(() => (b.e.mustItem(it.id).workspace ? b.e.mustItem(it.id) : null), 20_000, 'the workspace');
     assert.deepEqual(at.repos.map((r) => r.name), ['shop', 'web']);
@@ -150,7 +152,7 @@ test('ops: set_repo gives a task several repositories', async () => {
   try {
     const it = create(b, ['shop', 'nowhere']);
     const blocked = await settled(b, it.id);
-    assert.match(blocked.blocked_reason ?? '', /No repository called 'nowhere' .* Give the task all its repositories, with commas between them/);
+    assert.match(blocked.blocked_reason ?? '', /No repository called 'nowhere' .* Give the item all its repositories, with commas between them/);
     await runOp(b.e, it.id, { action: 'set_repo', args: ['shop, web'], reason: 'typo' });
     const at = await until(() => (b.e.mustItem(it.id).workspace ? b.e.mustItem(it.id) : null), 20_000, 'the workspace');
     assert.deepEqual(at.repos.map((r) => r.name), ['shop', 'web']);

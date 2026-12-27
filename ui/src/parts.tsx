@@ -1,19 +1,65 @@
 // Small shared pieces: state dots, the stage stepper, buttons that show they are working, dialogs.
 
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { go, type After, type Glyph, type Progress, type State } from './api.ts';
 
 const DOT_TITLE: Record<string, string> = { needs_you: 'needs you', working: 'working', idle: 'quiet', waiting: 'waiting', done: 'done', asleep: 'asleep', crashed: 'stopped unexpectedly', stopped: 'stopped' };
 export function Dot({ s }: { s: Glyph | 'waiting' | 'stopped' | string }) {
-  return <span class={`dot ${s}`} title={DOT_TITLE[s] ?? s} aria-label={DOT_TITLE[s] ?? s} />;
+  return <span class={`dot ${s}`} role="img" title={DOT_TITLE[s] ?? s} aria-label={DOT_TITLE[s] ?? s} />;
 }
+
+/** "rework_needed" as a person reads it: "Rework needed". */
+export const words = (s: string) => {
+  const t = s.replace(/_/g, ' ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
 
 export function sectionDot(section: string, status: string): string {
   if (section === 'your_move') return 'needs_you';
   if (section === 'agent_working') return 'working';
   if (section === 'waiting') return 'waiting';
   return status === 'done' ? 'done' : 'stopped';
+}
+
+/** UI-34: a second explanation behind the words it explains. It opens by click, tap or keyboard, over
+ * the page, so nothing moves; Escape or a click elsewhere closes it. */
+export function Hint({ text, children }: { text: string; children: ComponentChildren }) {
+  const id = useId();
+  const btn = useRef<HTMLButtonElement>(null);
+  const pop = useRef<HTMLSpanElement>(null);
+  const place = (e: Event) => {
+    const [b, p] = [btn.current, pop.current];
+    if (!b || !p || (e as ToggleEvent).newState !== 'open') return;
+    const at = b.getBoundingClientRect();
+    const [w, h] = [p.offsetWidth, p.offsetHeight];
+    p.style.left = `${Math.max(12, Math.min(at.left, innerWidth - w - 12))}px`;
+    p.style.top = `${at.bottom + 6 + h > innerHeight ? Math.max(12, at.top - h - 6) : at.bottom + 6}px`;
+  };
+  return (
+    <>
+      <button ref={btn} type="button" class="hint-b" popovertarget={id} aria-describedby={id}>
+        {children}
+      </button>
+      <span ref={pop} id={id} popover="auto" class="hint-p" onToggle={place}>
+        {text}
+      </span>
+    </>
+  );
+}
+
+/** UI-35: a long list starts short; Show more adds the next part. `upTo` is always among those shown. */
+export function useMore<T>(list: T[], first: number, upTo = -1): { shown: T[]; more: ComponentChildren } {
+  const [n, setN] = useState(first);
+  const size = Math.max(n, upTo + 1);
+  return {
+    shown: list.slice(0, size),
+    more: list.length > size && (
+      <button class="link more" onClick={() => setN(size + Math.max(first, 20))}>
+        Show more
+      </button>
+    ),
+  };
 }
 
 /** The stages of the item's route in order: done, current, still to come; a gate is where you decide. */
@@ -30,10 +76,9 @@ export function Stepper({ progress, compact }: { progress: Progress[]; compact?:
   return (
     <ol class="stepper">
       {progress.map((p, i) => (
-        <li class={p.state} title={p.gate ? 'You decide here' : undefined}>
+        <li class={p.state} aria-current={p.state === 'current' ? 'step' : undefined}>
           <span class="n">{p.state === 'done' ? '✓' : i + 1}</span>
-          <span class="t">{p.phase}</span>
-          {p.gate && <span class="gate" aria-label="you decide here" />}
+          {p.gate ? <Hint text="You decide at this stage.">{p.phase}</Hint> : <span>{p.phase}</span>}
         </li>
       ))}
     </ol>
@@ -42,11 +87,11 @@ export function Stepper({ progress, compact }: { progress: Progress[]; compact?:
 
 /** UI-31: why a row is where it is; what it waits for links to that item. The row may be a link
  * itself, so these are not `<a>`. */
-export function Reason({ reason, waits }: { reason: string; waits?: After[] }) {
+export function Reason({ reason, waits, start }: { reason: string; waits?: After[]; start?: boolean }) {
   if (!waits?.length) return <>{reason}</>;
   return (
     <>
-      waits for{' '}
+      {start ? 'Waits' : 'waits'} for{' '}
       {waits.map((w, i) => {
         const open = (e: Event) => {
           e.preventDefault();
@@ -74,6 +119,7 @@ export function Reason({ reason, waits }: { reason: string; waits?: After[] }) {
 export function AfterPicker({ state, value, onChange, self }: { state: State | null; value: { id: string; label: string }[]; onChange: (v: { id: string; label: string }[]) => void; self?: string }) {
   const rows = (state?.sections ?? []).filter((s) => s.id !== 'done').flatMap((s) => s.items);
   const left = rows.filter((r) => r.key !== self && !value.some((v) => v.id === r.key)).sort((a, b) => b.id - a.id);
+  if (!left.length && !value.length) return null; // nothing to wait for (UI-34)
   return (
     <div class="field">
       <span>Run after (optional)</span>
@@ -104,7 +150,6 @@ export function AfterPicker({ state, value, onChange, self }: { state: State | n
           ))}
         </select>
       )}
-      {!left.length && !value.length && <span class="muted">No unfinished item to wait for.</span>}
     </div>
   );
 }
@@ -138,7 +183,8 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      // an open hint closes first
+      if (e.key === 'Escape' && !document.querySelector('.hint-p:popover-open')) {
         e.stopPropagation();
         onClose();
       }
@@ -162,7 +208,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   );
 }
 
-/** Long text folded to a few lines until asked for. */
+/** Long text cut to a few lines until asked for. */
 export function Fold({ children, lines = 9 }: { children: ComponentChildren; lines?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -173,11 +219,11 @@ export function Fold({ children, lines = 9 }: { children: ComponentChildren; lin
   });
   return (
     <div class="fold">
-      <div ref={ref} class={open ? '' : long ? 'folded long' : 'folded'} style={open ? undefined : { maxHeight: `${lines * 1.55}em` }}>
+      <div ref={ref} class={open ? '' : 'folded'} style={open ? undefined : { '-webkit-line-clamp': String(lines) }}>
         {children}
       </div>
       {(long || open) && (
-        <button class="link" onClick={() => setOpen(!open)}>
+        <button class="link" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Show less' : 'Show all'}
         </button>
       )}
@@ -199,7 +245,7 @@ export function Empty({ title, children }: { title: string; children?: Component
   return (
     <div class="empty">
       <div class="empty-t">{title}</div>
-      {children && <div class="empty-s">{children}</div>}
+      {children && <div>{children}</div>}
     </div>
   );
 }

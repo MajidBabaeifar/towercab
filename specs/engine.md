@@ -134,7 +134,7 @@ State lives in SQLite, and a restart picks up where it left off without repeatin
 Every item sits in exactly one section that says who has to act.
 
 - Needs you (`your_move`): blocked, approval or person step open, agent asks, agent waits for permission or
-  seems idle, held finished agent, coordinator down, proposal waiting, talk required.
+  an agent gone quiet, held finished agent, coordinator stopped, proposal waiting, talk required.
   Working (`agent_working`): agent, gate check, system wait or coordinator working.
   Waiting: a person-side poll, queued, or an item that waits for others (ENG-33). Done: done, dropped or cancelled.
   Each row has a short reason that does not repeat the stage: `waits for your approval (G1)`,
@@ -511,7 +511,7 @@ its place later.
   It then opens the pull request with the title and body the agent before it wrote (AGT-13), or
   updates the open one's text through the REST API (`gh pr edit` of older gh versions fails on
   GitHub's retired classic projects). A pull request closed on GitHub is a technical problem that
-  asks the person to reopen it or drop the task; no second one is opened.
+  asks the person to reopen it or drop the item; no second one is opened.
 - `wait_for_checks` and `merge` refuse, as a technical problem with a plain sentence, when the
   newest commit in the workspace is not the pushed one (its push failed and the person skipped
   that step): the older pushed commit is never checked or merged in its place.
@@ -558,8 +558,8 @@ the person can start its task at once.
 - A schedule runs as ENG-23 says: one task per due time, and after downtime only the latest missed
   one. New in version 3: when a due time comes while the newest task of that schedule is active or
   blocked, no task is made for it. The due time counts as done (it is not made up later), the
-  unfinished task's history says "The schedule <name> came due again (Today 09:00) and started no
-  second task, because this one is not finished" (event `schedule_skipped` with `source` and
+  unfinished item's history says "The schedule <name> came due again (Today 09:00) and started no
+  second item, because this one is not finished" (event `schedule_skipped` with `source` and
   `due`), and the schedule on the page says `Skipped Today 09:00: WI-<n> was not finished yet` until
   a later due time starts a task.
 - Start now (the page, or `tcb load <schedule>`, `POST /api/load`) makes the task at once, also

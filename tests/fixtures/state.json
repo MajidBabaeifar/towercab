@@ -378,7 +378,7 @@
     "reply": false,
     "fields": [],
     "kind": "approval",
-    "what": "Ship?",
+    "what": "Approve Ship?",
     "who": "build",
     "why": null
    },
