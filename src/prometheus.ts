@@ -151,7 +151,8 @@ export class OfferedMetrics {
    * one goes down and another up at the same reading. Says how much of each rise is such a move. */
   private moves(xs: { id: string; v: number }[], old: State['totals']): Map<string, number> {
     const out = new Map<string, number>();
-    for (const group of Map.groupBy(xs, (x) => x.id.replace(PLACE, '')).values()) {
+    // a thing without a place yet has no labels at all, and so no braces
+    for (const group of Map.groupBy(xs, (x) => x.id.replace(PLACE, '').replace(/\{\}$/, '')).values()) {
       const change = group.map((x) => ({ id: x.id, by: x.v - (old[x.id]?.[0] ?? 0) }));
       let left = change.reduce((n, x) => n + Math.max(0, -x.by), 0);
       for (const x of change.filter((c) => c.by > 0).sort((a, b) => b.by - a.by)) {

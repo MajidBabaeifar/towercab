@@ -244,6 +244,18 @@ test('offered: a task that moves to another level or repository is counted once'
   const s = next();
   assert.deepEqual(sums(s), [5, 2, 500, 15]);
   assert.equal(sum(s, 'towercab_finished_total', 'level="careful"'), 1);
+
+  // a finding has no place, so no labels, until the task that repairs it is made
+  const findings = 'towercab_findings_by_origin_total';
+  b.store.putOutsideFact({ source: 'alerts', ref: 'F-1', kind: 'finding', ts: NOW - 2 * DAY, repo: null, task: null, fixed_by: 'WI-6', title: null, url: null, type: null, found_by: null, resolved_at: null });
+  next();
+  assert.equal(next().get(findings), 1);
+  assert.equal(harvest(b, v, NOW - DAY).id, 6);
+  for (let i = 0; i < 2; i++) {
+    const after = next();
+    assert.ok(after.has(`${findings}{flow="harvest",level="normal"}`), 'it has a place now');
+    assert.equal(sum(after, findings), 1);
+  }
 });
 
 test('offered: worked out only when read, and once for readings close together', async () => {
