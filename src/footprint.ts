@@ -1,12 +1,10 @@
-// MET-51, MET-52, UI-36: what Towercab itself uses, from the readings kept (MET-50). Every figure and
+// MET-51, MET-52, UI-49: what Towercab itself uses, from the readings kept (MET-50). Every figure and
 // sentence is written here; the page and `tcb stats` lay out the same answer.
 
 import { MINUTES_KEPT, type Reading, type Store, weightedMedian } from './store.ts';
-import { periodWords } from './metrics.ts';
+import { DAY, HOUR, periodWords } from './util/span.ts';
 
 const MIN = 60_000;
-const HOUR = 60 * MIN;
-const DAY = 24 * HOUR;
 const MB = 1024 * 1024;
 /** a reading older than this is not "now" */
 const FRESH = 3 * MIN;
@@ -115,7 +113,7 @@ function figures(rows: Reading[], now: Reading | undefined, what: What): Figures
   return { now: at, usual, highest, text: { now: text(at), usual: text(usual), highest: text(highest) } };
 }
 
-// ------------------------------------------------------------ over time (UI-36)
+// ------------------------------------------------------------ over time (UI-49)
 
 const STRETCHES = [5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR, 12 * HOUR];
 
@@ -265,7 +263,7 @@ export function selfReport(store: Store, o: SelfOptions): SelfReport {
   };
 }
 
-// ------------------------------------------------------------ as text (CLI-15)
+// ------------------------------------------------------------ as text (CLI-18)
 
 export function formatSelf(r: SelfReport): string {
   const head = ['Towercab itself', 'CPU now', 'usual', 'highest', 'Memory now', 'usual', 'highest'];

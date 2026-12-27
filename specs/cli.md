@@ -28,7 +28,7 @@ The CLI covers serving, checking, listing, creating, attaching and deciding.
   `interview <item> field=value ...` (what an item needs before work starts, ENG-16),
   `send <target> "text" [--child step] [--no-submit]`, `approve`, `reject --comment`,
   `decide <choice>`, `done`, `op <item> <action> ... --reason r`, `op --all upgrade --reason r` (CLI-12), `log <item> [-f]`,
-  `diff <item> [--attempt] [--stat]`, `purge <item> --yes`, `stats [--flow f] [--since 30d] [--change]` (CLI-15),
+  `diff <item> [--attempt] [--stat]`, `purge <item> --yes`, `stats [--flow f] [--level l] [--repo r] [--agent a] [--since 30d] [--change]` (CLI-18),
   `mcp` (stdio MCP server for agents).
 - `serve` prints `http://127.0.0.1:<port>/?token=<t>`; default port 7420.
 - Verified by: `cli: serve, create, items and approve end to end`
@@ -236,19 +236,21 @@ itself, so nothing is validated twice in two places.
 
 ### CLI-15 · How each flow is doing, in the shell
 
-`tcb stats` shows what the page How it's going shows (UI-30): per flow, the sentences that say
-what stands out, then the tables, as plain text; and at the end the section Towercab itself (UI-36).
+Removed: replaced by CLI-18.
 
-- `tcb stats [--flow f] [--since 30d] [--change] [--json]`. `--flow` takes a flow's name; `--since`
-  a length of time (`7d`, `12h`, or ISO 8601), the length of each period compared; `--change`
-  compares before and after the flow last changed instead of two periods (MET-44). `--json` prints
-  the report the page reads, every figure with its raw numbers.
+### CLI-18 · The Observability tab in the shell
+
+`tcb stats` prints the panels of the Observability tab (UI-40) as text: for each its sentences, every
+figure, and what is not measured yet and why; and at the end Towercab itself (UI-49).
+
+- `tcb stats [--flow f] [--level l] [--repo r] [--agent a] [--since 30d] [--change] [--json]`. The
+  filters are those of MET-61; `--flow` also takes a flow's title. `--since` is a length of time (`7d`,
+  `12h`, or ISO 8601), `--change` the time since the flow last changed. `--json` prints the report
+  the page reads: every metric by its name with its unit, its series and the tasks behind it.
 - It asks the running server (`GET /api/stats`), like the other item commands. A length of time it
-  cannot read is refused with a sentence that shows how to write one. A flow name with no tasks
-  lists the flows that have some.
-- Towercab itself comes last, whatever flow was asked for: the sentences, the table, and for each
-  chart one line with its lowest, highest and latest figure.
-- Verified by: `cli: stats shows each flow from the server`, `metrics: the first sentences say what stands out`,
+  cannot read is refused with a sentence that shows how to write one. Filters no task matches say so.
+- Verified by: `cli: stats shows the panels of the Observability tab from the server`,
+  `metrics: the first sentences say what stands out`,
   `footprint: the section comes with no tasks and no readings, from the server and in tcb stats`
 
 ### CLI-16 · The order, in the shell
