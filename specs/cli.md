@@ -250,3 +250,15 @@ what stands out, then the tables, as plain text; and at the end the section Towe
   chart one line with its lowest, highest and latest figure.
 - Verified by: `cli: stats shows each flow from the server`, `metrics: the first sentences say what stands out`,
   `footprint: the section comes with no tasks and no readings, from the server and in tcb stats`
+
+### CLI-16 · The order, in the shell
+
+The command line sets and shows what an item runs after (ENG-32).
+
+- `tcb create ... --after <item>` may be repeated and works with `--line` too; it prints what the new
+  item waits for.
+- `tcb op <item> run_after [<item> ...] --reason r` sets what a waiting item runs after, and
+  `tcb op <item> start_now --reason r` starts it (ENG-34).
+- `tcb items` shows what an item waits for as its reason, `tcb status` lists every waiting item with
+  it (`waiting` in `--json`), and `tcb show` lists what the item runs after and what waits for it.
+- Verified by: `cli: create --after, op and status show and change the order`

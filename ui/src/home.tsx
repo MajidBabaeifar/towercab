@@ -3,7 +3,7 @@
 
 import { ago, age, api, clock, go, plain, repoName, type Brief, type Schedule, type State } from './api.ts';
 import { NeedsCard } from './needs.tsx';
-import { Act, Dot, Empty, sectionDot, Stepper, toast } from './parts.tsx';
+import { Act, Dot, Empty, Reason, sectionDot, Stepper, toast } from './parts.tsx';
 
 function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
@@ -24,8 +24,9 @@ function BriefRow({ b, now }: { b: Brief; now: number }) {
             (b.summary ? plain(b.summary) : b.status === 'done' ? 'Finished.' : `Ended: ${b.status}.`)
           ) : (
             <>
-              <b>{b.stage_title}</b> · {b.reason}
-              {b.last && b.last.who !== 'tcb' ? ` · last: ${b.last.who} ${b.last.text}` : ''}
+              {!b.waits_for && <><b>{b.stage_title}</b> · </>}
+              <Reason reason={b.reason} waits={b.waits_for} />
+              {!b.waits_for && b.last && b.last.who !== 'tcb' ? ` · last: ${b.last.who} ${b.last.text}` : ''}
             </>
           )}
         </div>

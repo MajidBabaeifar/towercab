@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { runOp } from '../src/engine/ops.ts';
+import { runOp, sectionOf } from '../src/engine/ops.ts';
 import { loadSource } from '../src/engine/sources.ts';
 import { type Booted, boot, tmpHome, until } from './helpers.ts';
 
@@ -269,6 +269,71 @@ appendFileSync(new URL('imports', import.meta.url), 'x');
     writeFileSync(join(home, 'lib/word.mjs'), helper('three'));
     assert.deepEqual(await titles(), ['new three (new-three)']);
     assert.equal(imports(), 4);
+  } finally {
+    await b.close();
+  }
+});
+
+// WF-34: `fx/` tickets with an order; `state: parked` is refused by accept
+const ORDERED = YAML.replace('    require_autonomy: true\n', '');
+const reasons = (b: Booted) => Object.fromEntries(b.store.items().filter((i) => i.waits).map((i) => [i.source_ref, sectionOf(b.e, i).reason]));
+
+test('sources: a ticket brings its order', async () => {
+  const home = tmpHome(ORDERED, {
+    'fx/1.yaml': '- { ref: 7, title: screen, state: ready, after: [T-1, gone] }\n- { ref: T-1, title: feature, state: ready }\n- { ref: T-3, title: free, state: ready, after: [gone] }\n- { ref: T-4, title: a word, state: ready, after: lunch }\n- { ref: T-5, title: odd, state: ready, after: [{ id: T-1 }] }\n- { ref: T-6, title: last, state: ready, after: [7] }\n',
+  });
+  const b = await boot(home, { hub: false });
+  try {
+    const r = await loadSource(b.e, 'fx');
+    // only a list is an order; a ticket that is nowhere any more counts as finished
+    assert.deepEqual(r.refused, [{ ref: 'T-5', reason: "the ticket's `after` must be a list of ticket ids" }]);
+    const id = (ref: string) => b.store.itemForRef('fx', ref)?.id as number;
+    assert.deepEqual(reasons(b), { 7: `waits for WI-${id('T-1')}: feature`, 'T-6': `waits for WI-${id('7')}: screen` });
+    assert.deepEqual(b.e.mustItem(id('7')).fields.after, ['T-1', 'gone']);
+    // no longer listed, but its item is not finished
+    writeFileSync(join(home, 'fx/1.yaml'), '[]');
+    await loadSource(b.e, 'fx');
+    assert.equal(b.e.mustItem(id('7')).waits, 1);
+    b.e.finish(id('T-1'), 'done', 'test');
+    assert.equal(b.e.mustItem(id('7')).waits, 0);
+  } finally {
+    await b.close();
+  }
+});
+
+test('sources: a listed ticket without an item keeps the other waiting', async () => {
+  const waits = '- { ref: T-2, title: second, state: ready, after: [T-1] }\n';
+  const home = tmpHome(ORDERED, { 'fx/1.yaml': `- { ref: T-1, title: first, state: parked }\n${waits}` });
+  let b = await boot(home, { hub: false });
+  try {
+    await loadSource(b.e, 'fx');
+    assert.deepEqual(reasons(b), { 'T-2': 'waits for T-1, which is not in Towercab yet' });
+    // a source that cannot be read, or a restart, starts nothing early
+    writeFileSync(join(home, 'fx/1.yaml'), 'a: [');
+    await assert.rejects(loadSource(b.e, 'fx'));
+    await b.close();
+    b = await boot(home, { hub: false });
+    assert.deepEqual(reasons(b), { 'T-2': 'waits for T-1, which is not in Towercab yet' });
+    // the ticket's own id keeps it in the list when the order is changed by hand
+    await runOp(b.e, 1, { action: 'run_after', args: ['T-1'], reason: 'same' });
+    assert.deepEqual(b.e.mustItem(1).run_after, [{ ref: 'T-1' }]);
+    writeFileSync(join(home, 'fx/1.yaml'), waits);
+    await loadSource(b.e, 'fx');
+    assert.equal(b.e.mustItem(1).waits, 0);
+  } finally {
+    await b.close();
+  }
+});
+
+test('sources: tickets in a circle are refused', async () => {
+  const files = { 'fx/1.yaml': '- { ref: T-1, title: a, state: ready, after: [T-2] }\n- { ref: T-2, title: b, state: ready, after: [T-1] }\n- { ref: T-3, title: c, state: ready, after: [T-3] }\n' };
+  const b = await boot(tmpHome(ORDERED, files), { hub: false });
+  try {
+    const r = await loadSource(b.e, 'fx');
+    assert.deepEqual(r.refused, [
+      { ref: 'T-2', reason: 'this order goes in a circle: T-2 would run after WI-1, which runs after T-2' },
+      { ref: 'T-3', reason: 'T-3 cannot run after itself' },
+    ]);
   } finally {
     await b.close();
   }

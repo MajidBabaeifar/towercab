@@ -436,6 +436,29 @@ first what stands out, in a sentence or two, then the tables.
   its first run and nothing needs setting up.
 - Verified by: `cli: stats shows each flow from the server`, `manual: open How it's going from Today, switch the comparison`
 
+### UI-31 · The order shows
+
+The page says what an item waits for, and what waits for it.
+
+- A waiting item sits under Waiting (ENG-33); in the rail, on Today and in its header, each item in
+  its reason links to that item.
+- Its Overview has a block Order: Runs after (each item with how it stands) and Waits for this (the
+  items that still wait for it). An item without an order has no such block. The server sends
+  `waits_for`, `runs_after` and `waited_by` only when there is something in them.
+- Verified by: `order: the page is told what an item runs after and what waits for it`,
+  `manual: the reason of a waiting item opens the item it waits for`
+
+### UI-32 · Setting the order on the page
+
+You can say what an item runs after when you make it, and change it while it waits.
+
+- New item has an optional field Run after, with the unfinished items to pick from; several can be
+  picked.
+- While an item waits, its Actions menu and the palette have Change what it runs after (the same
+  field, filled with the list as it is) and Start now. A refusal, such as a circle, shows in the form.
+- Verified by: `order: the page is told what an item runs after and what waits for it`,
+  `manual: Run after in New item, and both entries in the Actions menu`
+
 ### UI-36 · Towercab itself
 
 The last section of How it's going shows how much CPU and memory Towercab itself uses, now and over

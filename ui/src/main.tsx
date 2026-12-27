@@ -9,7 +9,7 @@ import { age, api, conn, connect, go, listeners, parseHash, repoName, type Detai
 import { Home, Schedules } from './home.tsx';
 import { StatsPage } from './stats.tsx';
 import { ITEM_TABS, ItemView } from './item.tsx';
-import { Act, Dot, Kbd, Modal, sectionDot, Stepper, Toasts, toast } from './parts.tsx';
+import { Act, AfterPicker, Dot, Kbd, Modal, Reason, sectionDot, Stepper, Toasts, toast } from './parts.tsx';
 import './style.css';
 
 const SEEN = 'tcb.seen';
@@ -25,7 +25,7 @@ const readSeen = (): Record<string, number> => {
 
 function RailRow({ r, sel, now, unread }: { r: Row; sel: boolean; now: number; unread: boolean }) {
   return (
-    <a class={`row ${sel ? 'sel' : ''} ${r.section}`} href={`#/${r.key}`} title={`${r.title}\n${r.stage_title ?? r.status}: ${r.reason}`}>
+    <a class={`row ${sel ? 'sel' : ''} ${r.section}`} href={`#/${r.key}`} title={`${r.title}\n${r.waits_for ? '' : `${r.stage_title ?? r.status}: `}${r.reason}`}>
       <Dot s={sectionDot(r.section, r.status)} />
       <div class="row-main">
         <div class="row-t">
@@ -39,8 +39,8 @@ function RailRow({ r, sel, now, unread }: { r: Row; sel: boolean; now: number; u
             <span>{r.status}{r.repo ? ` · ${repoName(r.repo)}` : ''}</span>
           ) : (
             <span>
-              {r.stage_title}
-              {r.visit > 1 ? ` ×${r.visit}` : ''} · {r.reason}
+              {!r.waits_for && `${r.stage_title}${r.visit > 1 ? ` ×${r.visit}` : ''} · `}
+              <Reason reason={r.reason} waits={r.waits_for} />
             </span>
           )}
         </div>
@@ -58,15 +58,16 @@ function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
   const [source, setSource] = useState(manual[0]?.id ?? '');
   const [repo, setRepo] = useState('');
   const [level, setLevel] = useState('');
+  const [after, setAfter] = useState<{ id: string; label: string }[]>([]);
   const notes = state.workflow?.level_notes ?? {};
   const chosen = manual.find((s) => s.id === source);
   const asks = (k: string) => !chosen || chosen.choose.includes(k);
   const create = async () => {
-    const d = await api<Detail>('POST', '/api/items', { title: title.trim(), source: source || undefined, repo: (asks('repo') && repo.trim()) || undefined, autonomy: (asks('autonomy') && level) || undefined });
+    const d = await api<Detail>('POST', '/api/items', { title: title.trim(), source: source || undefined, repo: (asks('repo') && repo.trim()) || undefined, autonomy: (asks('autonomy') && level) || undefined, after: after.length ? after.map((a) => a.id) : undefined });
     onClose();
     toast(`Created ${d.id}`);
     // an item that asks for nothing here is talked through with its agent: open the terminal
-    go(chosen && !chosen.choose.length ? `/${d.id}/agents` : `/${d.id}`);
+    go(chosen && !chosen.choose.length && !d.waits_for ? `/${d.id}/agents` : `/${d.id}`);
   };
   return (
     <Modal title="New item" onClose={onClose}>
@@ -117,6 +118,7 @@ function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
         </label>}
       </div>
       {asks('autonomy') && level && notes[level] && <p class="muted">{level}: {notes[level]}</p>}
+      <AfterPicker state={state} value={after} onChange={setAfter} />
       {state.system.schedules.length > 0 && (
         <div class="field">
           <span>Or start a schedule's task now</span>
@@ -379,7 +381,10 @@ function App() {
     if (detail && !['done', 'dropped', 'cancelled'].includes(detail.status)) {
       const op = (action: string, title: string) => out.push({ id: `op-${action}`, group: `This item (${detail.key ?? detail.id})`, title, run: () => dispatchEvent(new CustomEvent('tcb:op', { detail: action })) });
       if (detail.status === 'blocked') op('resume', 'Try again');
-      op('rerun', 'Run a step again');
+      if (detail.waits_for) {
+        op('run_after', 'Change what it runs after');
+        op('start_now', 'Start now');
+      } else op('rerun', 'Run a step again');
       op('set_autonomy', 'Change how much it does alone');
       op('note', 'Add a note');
       op('cancel', 'Cancel this item');

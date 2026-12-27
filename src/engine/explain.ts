@@ -260,6 +260,12 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         if (wf.sources[str('source')]?.kind === 'schedule') add('tcb', `Started by the schedule ${str('source')}`);
         else add('tcb', `Created${d.source && d.source !== 'manual' ? ` from ${str('source')}` : ''}`);
         break;
+      case 'waits':
+        add('tcb', `Waits for ${((d.for as string[]) ?? []).join('; ')}`);
+        break;
+      case 'released':
+        add('tcb', 'Everything it runs after is finished, so it starts', 'good');
+        break;
       case 'schedule_skipped':
         // ENG-31: a due time that started nothing while this item was unfinished
         add('tcb', `The schedule ${str('source')} came due again (${plainWhen(Date.parse(str('due')), ev.ts)}) and started no second task, because this one is not finished`);
@@ -354,7 +360,11 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         break;
       case 'op':
         if (['note'].includes(str('action'))) add(d.by === 'owner' ? 'you' : names(str('by')), 'noted', 'you', ((d.args as string[]) ?? []).join(' '));
-        else add(d.by === 'owner' ? 'you' : names(str('by')), `ran ${str('action').replace(/_/g, ' ')}${(d.args as string[] | undefined)?.length ? ` ${(d.args as string[]).join(' ')}` : ''}`, d.by === 'owner' ? 'you' : 'plain', str('reason') || null);
+        else if (d.action === 'start_now') add(d.by === 'owner' ? 'you' : names(str('by')), 'started it without waiting any longer', 'you', str('reason') || null);
+        else if (d.action === 'run_after') {
+          const list = (d.args as string[] | undefined) ?? [];
+          add(d.by === 'owner' ? 'you' : names(str('by')), list.length ? `changed what it runs after to ${list.join(', ')}` : 'removed everything it runs after', 'you', str('reason') || null);
+        } else add(d.by === 'owner' ? 'you' : names(str('by')), `ran ${str('action').replace(/_/g, ' ')}${(d.args as string[] | undefined)?.length ? ` ${(d.args as string[]).join(' ')}` : ''}`, d.by === 'owner' ? 'you' : 'plain', str('reason') || null);
         break;
       case 'proposal_failed':
         add('tcb', 'Could not carry out the confirmed action', 'bad', str('error'));

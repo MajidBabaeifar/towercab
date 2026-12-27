@@ -572,3 +572,31 @@ test('cli: the validate action pins its actions and runs tcb validate', () => {
   assert.ok(job.steps.some((s) => s.uses?.startsWith('MajidBabaeifar/towercab/validate@')));
   assert.match(readFileSync('.github/workflows/ci.yml', 'utf8'), /- uses: \.\/validate\n\s+with:\n\s+path: examples\/delivery\n/);
 });
+
+test('cli: create --after, op and status show and change the order', async () => {
+  const home = tmpHome(wf('actors:\n  agent: { adapter: mock }\n  hold: { run: "sleep 30" }\nstages: [{ id: a, steps: [{ id: x, actor: hold }] }]\n'));
+  const b = await boot(home);
+  const tcb = async (...args: string[]) => {
+    const r = await runAsync(home, ...args);
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  try {
+    await tcb('create', '--title', 'one');
+    await tcb('create', '--title', 'two');
+    assert.match(await tcb('create', '--title', 'three', '--after', 'WI-1', '--after', '2'), /^WI-3 three — waits for WI-1: one; WI-2: two$/m);
+    assert.match(await tcb('create', '--line', 'four', '--after', 'WI-3'), /waits for WI-3: three/);
+    assert.match(await tcb('items'), /WI-3 .*waiting.*waits for WI-1: one; WI-2: two/);
+    assert.match(await tcb('op', 'WI-3', 'run_after', 'WI-2', '--reason', 'r'), /waits for WI-2: two/);
+    assert.match(await tcb('status'), /^WI-3 waits for WI-2: two$/m);
+    assert.deepEqual(JSON.parse(await tcb('status', '--json')).waiting[0], { item: 'WI-3', title: 'three', reason: 'waits for WI-2: two' });
+    const show = await tcb('show', 'WI-3');
+    assert.match(show, /runs after:\n {2}WI-2: two\nwaits for this:\n {2}WI-4: four/);
+    const bad = await runAsync(home, 'op', 'WI-3', 'run_after', 'WI-4', '--reason', 'r');
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /this order goes in a circle: WI-3 would run after WI-4, which runs after WI-3/);
+    assert.doesNotMatch(await tcb('op', 'WI-3', 'start_now', '--reason', 'r'), /waits for/);
+  } finally {
+    await b.close();
+  }
+});

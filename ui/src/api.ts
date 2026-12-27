@@ -2,7 +2,11 @@
 
 export type Progress = { phase: string; state: 'done' | 'current' | 'todo'; gate: boolean };
 export type Glyph = 'working' | 'needs_you' | 'idle' | 'done' | 'asleep' | 'crashed';
+/** UI-31: something an item runs after; `label` starts with `id` */
+export type After = { id: string; item: number | null; title: string | null; status: string | null; finished: boolean; label: string };
 export type Row = {
+  /** only while the item waits for others */
+  waits_for?: After[];
   id: number;
   key: string;
   ext_key: string | null;
@@ -80,6 +84,9 @@ export type StepView = {
   meaning: string;
 };
 export type Detail = {
+  waits_for?: After[];
+  runs_after?: After[];
+  waited_by?: { id: string; title: string }[];
   id: string;
   key: string | null;
   title: string;
@@ -118,6 +125,7 @@ export type Detail = {
   usage: Usage & { agent_ms: number; known: boolean };
 };
 export type Brief = {
+  waits_for?: After[];
   id: string;
   title: string;
   key: string | null;

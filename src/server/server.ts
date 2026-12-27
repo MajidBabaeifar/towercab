@@ -11,6 +11,7 @@ import type { Engine } from '../engine/engine.ts';
 import { ENTER_AFTER_MS } from '../sessions.ts';
 import { formatDiagnostic, INTERVIEW_STAGE } from '../config/load.ts';
 import { activityOf, informText, notable, stageTitle } from '../engine/explain.ts';
+import { isWaiting, pendingOf } from '../engine/order.ts';
 
 /** SAF-1: the token of the last start, so open windows keep working after a restart. */
 function keptToken(runDir: string): string | null {
@@ -225,6 +226,7 @@ export class WfServer {
       // AGT-9: the coordinator starts when the person asks for it
       if (c === 'coordinator' && method === 'POST') {
         if (!e.global().coordinator) throw new OpError(409, 'this flow has no coordinator');
+        if (isWaiting(item)) throw new OpError(409, `WI-${id} has not started yet, so it has no agents. Start it now first, or wait until what it runs after is finished.`);
         await this.hub.startCoordinator(id, !!e.store.session(this.hub.coordId(id)));
         // started during the interview, it is told what to ask
         if (item.stage === INTERVIEW_STAGE) this.hub.queue(this.hub.coordId(id), informText(e, item, 'interview_waiting', { missing: Object.keys(e.interviewMissing(item)) }), true, id);
@@ -303,6 +305,8 @@ export class WfServer {
       queued: e.admission.queue.length,
       polls: e.poller.view(),
       schedules: e.scheduler.view(),
+      // CLI-16
+      waiting: e.store.waitingItems().map((i) => ({ item: `WI-${i.id}`, title: i.title, reason: this.hub.section(i).reason })),
     };
   }
 
@@ -328,6 +332,7 @@ export class WfServer {
       section_since: s.since,
       old: this.old(item.status, s.since),
       reason: s.reason,
+      waits_for: isWaiting(item) ? pendingOf(this.e.store, item) : undefined,
       progress: this.e.progress(item),
       rev: item.rev,
       repo: item.repo ? item.repo.replace(/\.git$/, '') : null,
@@ -414,6 +419,7 @@ export class WfServer {
       section: d.section,
       section_since: d.section_since,
       reason: d.reason,
+      waits_for: d.waits_for,
       stage_title: d.stage_title,
       progress: d.progress,
       repo: d.repo,

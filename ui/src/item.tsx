@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ago, age, api, clock, day, go, repoName, span, tokens, type Activity, type Detail, type Message, type SessionView, type State, type StepView } from './api.ts';
 import { Md } from './md.tsx';
 import { NeedsCard } from './needs.tsx';
-import { Act, Dot, Empty, Fold, Modal, sectionDot, Stepper, toast } from './parts.tsx';
+import { Act, AfterPicker, Dot, Empty, Fold, Modal, Reason, sectionDot, Stepper, toast } from './parts.tsx';
 import { PERMISSION_NAMES, Term } from './term.tsx';
 
 const FINAL = ['done', 'dropped', 'cancelled'];
@@ -37,11 +37,14 @@ function Title({ text }: { text: string }) {
 
 type OpSpec = { action: string; title: string; text: string; arg?: { label: string; options?: { id: string; label: string }[]; placeholder?: string }; confirm: string; danger?: boolean };
 
-function OpDialog({ d, spec, onClose, reload }: { d: Detail; spec: OpSpec; onClose: () => void; reload: () => void }) {
+function OpDialog({ d, state, spec, onClose, reload }: { d: Detail; state: State | null; spec: OpSpec; onClose: () => void; reload: () => void }) {
   const [arg, setArg] = useState(spec.arg?.options?.[0]?.id ?? '');
   const [reason, setReason] = useState('');
+  // UI-32: the whole list, as it should be from now on
+  const ordering = spec.action === 'run_after';
+  const [after, setAfter] = useState((d.runs_after ?? []).map((a) => ({ id: a.id, label: a.label })));
   const run = async () => {
-    await api('POST', `/api/items/${d.id}/op`, { action: spec.action, args: spec.arg ? [arg] : [], reason: reason.trim() || `${spec.title.toLowerCase()} from the app`, rev: d.rev });
+    await api('POST', `/api/items/${d.id}/op`, { action: spec.action, args: ordering ? after.map((a) => a.id) : spec.arg ? [arg] : [], reason: reason.trim() || `${spec.title.toLowerCase()} from the app`, rev: d.rev });
     toast(`${spec.title}: done`);
     reload();
     onClose();
@@ -49,6 +52,7 @@ function OpDialog({ d, spec, onClose, reload }: { d: Detail; spec: OpSpec; onClo
   return (
     <Modal title={spec.title} onClose={onClose}>
       <p class="muted">{spec.text}</p>
+      {ordering && <AfterPicker state={state} value={after} onChange={setAfter} self={d.id} />}
       {spec.arg && (
         <label class="field">
           <span>{spec.arg.label}</span>
@@ -87,6 +91,10 @@ function opSpecs(d: Detail, state: State | null): OpSpec[] {
   const notes = state?.workflow?.level_notes ?? {};
   const out: OpSpec[] = [];
   if (d.status === 'blocked') out.push({ action: 'resume', title: 'Try again', text: 'Runs the blocked step again from where it stopped.', confirm: 'Try again' });
+  if (d.waits_for) {
+    out.push({ action: 'run_after', title: 'Change what it runs after', text: 'It starts by itself when all of these are finished. With none left, it starts at once.', confirm: 'Change' });
+    out.push({ action: 'start_now', title: 'Start now', text: 'Starts this item without waiting any longer. Its order cannot be changed after that.', confirm: 'Start now' });
+  }
   if (steps.length) out.push({ action: 'rerun', title: 'Run a step again', text: 'Stops the step if it is running and starts it fresh.', arg: { label: 'Step', options: steps.map((s) => ({ id: s, label: s })) }, confirm: 'Run again' });
   if (stageIds.length > 1) out.push({ action: 'goto', title: 'Move to another stage', text: `Stages of this route: ${stages.join(' › ')}.`, arg: { label: 'Stage', options: stageIds.map((s) => ({ id: s, label: d.steps.find((x) => x.stage === s)?.stage_title ?? s })) }, confirm: 'Move' });
   if (levels.length) out.push({ action: 'set_autonomy', title: 'Change how much it does alone', text: 'The autonomy level decides which approvals wait for you.', arg: { label: 'Level', options: levels.map((l) => ({ id: l, label: notes[l] ? `${l}: ${notes[l]}` : l })) }, confirm: 'Change' });
@@ -143,7 +151,7 @@ function Header({ d, state, reload, now }: { d: Detail; state: State | null; rel
       <div class="item-meta">
         <span class={`state ${d.section}`}>{final ? d.status : d.section === 'your_move' ? 'Needs you' : d.section === 'waiting' ? 'Waiting' : 'Working'}</span>
         <span>
-          {final ? `ended ${ago(d.section_since, now)}` : `${d.stage_title}${d.visit > 1 ? `, visit ${d.visit}${d.max_visits !== 'unbounded' ? ` of ${d.max_visits}` : ''}` : ''}${d.attention ? '' : ` · ${d.reason}`}`}
+          {d.waits_for ? <Reason reason={d.reason} waits={d.waits_for} /> : final ? `ended ${ago(d.section_since, now)}` : `${d.stage_title}${d.visit > 1 ? `, visit ${d.visit}${d.max_visits !== 'unbounded' ? ` of ${d.max_visits}` : ''}` : ''}${d.attention ? '' : ` · ${d.reason}`}`}
         </span>
         {d.repo && <span class="pill">{repoName(d.repo)}</span>}
         <span class="pill" title={note ? `Level ${d.autonomy}: ${note}` : d.autonomy ? 'Level' : 'No level: asks you before every step'}>
@@ -163,7 +171,7 @@ function Header({ d, state, reload, now }: { d: Detail; state: State | null; rel
         )}
       </div>
       <Stepper progress={d.progress} />
-      {spec && <OpDialog d={d} spec={spec} onClose={() => setSpec(null)} reload={reload} />}
+      {spec && <OpDialog d={d} state={state} spec={spec} onClose={() => setSpec(null)} reload={reload} />}
     </header>
   );
 }
@@ -321,6 +329,39 @@ function Overview({ d, now, since, reload }: { d: Detail; now: number; since: nu
             ))}
           </ul>
           {fresh.length > 6 && <a class="link" href={`#/${d.id}/history`}>and {fresh.length - 6} more in History</a>}
+        </section>
+      )}
+
+      {(d.runs_after || d.waited_by) && (
+        <section class="block">
+          <h2>Order</h2>
+          <div class="brief-card">
+            {d.runs_after && (
+              <div class="kv">
+                <span>Runs after</span>
+                <ul class="order">
+                  {d.runs_after.map((a) => (
+                    <li>
+                      {a.item === null ? a.label : <a href={`#/${a.id}`}>{a.label}</a>}
+                      {a.finished && <span class="muted"> · finished</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {d.waited_by && (
+              <div class="kv">
+                <span>Waits for this</span>
+                <ul class="order">
+                  {d.waited_by.map((w) => (
+                    <li>
+                      <a href={`#/${w.id}`}>{w.id}: {w.title}</a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
         </section>
       )}
 
@@ -501,7 +542,7 @@ function Agents({ d, session, now, reload }: { d: Detail; session?: string; now:
             </div>
           </a>
         ))}
-        {d.coordinator.configured && !coord && !FINAL.includes(d.status) && (
+        {d.coordinator.configured && !coord && !d.waits_for && !FINAL.includes(d.status) && (
           <div class="agent-cta">
             <p class="muted">Want to talk this item through, or have something done for you? Start its coordinator. It knows the item and can act on your word.</p>
             <Act onAct={() => api<{ session: string }>('POST', `/api/items/${d.id}/coordinator`).then((r) => { reload(); go(`/${d.id}/agents/${r.session}`); })}>Start the coordinator</Act>

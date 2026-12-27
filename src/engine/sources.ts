@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { resolveRepo } from '../repos.ts';
 import type { CreateInput, Engine } from './engine.ts';
+import { setListed } from './order.ts';
 
 export interface LoadReport {
   created: { id: number; name: string }[];
@@ -29,7 +30,15 @@ interface Fixture {
 
 function toInput(f: Fixture, source: string): CreateInput {
   const { ref, key, title, labels, repo, base_branch, ...fields } = f;
-  return { title, key: key ?? ref ?? null, source, source_ref: ref ?? key ?? null, labels: labels ?? [], fields, repo, base_branch };
+  const id = ref ?? key ?? null;
+  return { title, key: key ?? ref ?? null, source, source_ref: id === null ? null : String(id), labels: labels ?? [], fields, repo, base_branch, after_tickets: afterTickets(fields.after) };
+}
+
+/** WF-34: the ticket ids in a ticket's `after`. Anything but a list is a field like any other. */
+function afterTickets(after: unknown): string[] {
+  if (!Array.isArray(after)) return [];
+  if (after.some((x) => typeof x !== 'string' && typeof x !== 'number')) throw new Error("the ticket's `after` must be a list of ticket ids");
+  return after.map((x) => String(x).trim()).filter(Boolean);
 }
 
 /** CLI-6: the same repo as written, or both resolve to the same repository. */
@@ -123,6 +132,8 @@ export async function loadSource(e: Engine, sourceId: string, opts: { repo?: str
   }
   const report: LoadReport = { created: [], refused: [], skipped: [], other_repos: 0 };
   const wf = e.global();
+  // WF-34: known before the first item is made, so a ticket can wait for one further down the list
+  setListed(e.store, sourceId, fixtures.map((f) => String(f.ref ?? f.key ?? f.title)));
   for (const f of fixtures) {
     const ref = String(f.ref ?? f.key ?? f.title);
     if (opts.repo) {
@@ -148,6 +159,8 @@ export async function loadSource(e: Engine, sourceId: string, opts: { repo?: str
       report.refused.push({ ref, reason: (err as Error).message.replace(/^refused: /, '') });
     }
   }
+  // a ticket the source no longer lists counts as finished
+  e.releaseWaiting();
   if (!opts.poll) e.event(null, 'loaded', { source: sourceId, created: report.created.length, refused: report.refused.length });
   return report;
 }
