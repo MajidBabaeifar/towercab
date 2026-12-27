@@ -593,7 +593,8 @@ the flow's figures, and says that no filter but the time range applies to it.
 - A line shows averages of about 200 equal stretches of time at most, each of at least five minutes.
   Time without readings is a gap; no agents running is a true zero. The axis covers the chosen
   range, or the time since the first reading when that is shorter.
-- The page shows what was read when it was opened; it asks for no reading.
+- The page shows what was read when it was opened; it asks for no reading. Below the table it says when
+  the last reading was, and the hint there (UI-34) says how the figures are counted.
 - Verified by: `footprint: the charts have hours or days on the axis and one point per stretch`,
   `footprint: the section comes with no tasks and no readings, from the server and in tcb stats`,
   `manual: open Observability in light, dark and at 400 px wide`
@@ -637,12 +638,13 @@ A long list starts short, and the address says what you see.
   items behind a figure (20) and search (40).
   The open item and the chosen agent are always among those shown.
 - The item filter and the filters of Observability (UI-41) are in the address (UI-7), so a reload or a shared
-  link shows the same view. The filter stays while you move between items.
+  link shows the same view. The filter stays while you move between items, also
+  with the browser's Back and Forward.
 - A row that opens something opens it wherever you click; a link or button inside the row does its own.
 - Nothing changes its place or size under the mouse; a menu closes by a click elsewhere or Escape.
 - Verified by: `ui: the item filter is read from the address and kept in it`,
   `page: the time range and the filters are part of the address, and old links still work`,
-  `manual: filter the items, open one, reload; show more of a long history`
+  `manual: filter the items, open one, reload, go back; show more of a long history`
 
 ## Out of scope
 

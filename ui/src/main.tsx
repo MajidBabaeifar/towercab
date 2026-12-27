@@ -271,7 +271,8 @@ function App() {
   const [seen, setSeen] = useState(readSeen);
   const since = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
 
-  useEffect(() => writeFilter(filter), [filter]);
+  // also after Back, which returns to an address with the filter of that time
+  useEffect(() => writeFilter(filter), [filter, route]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -306,12 +307,15 @@ function App() {
     };
     const onNew = () => setDialog('new');
     addEventListener('hashchange', onHash);
+    // Back to an address with another filter fires no hashchange
+    addEventListener('popstate', onHash);
     addEventListener('tcb:new', onNew);
     const tick = setInterval(() => setNow(Date.now()), 15000);
     void load();
     return () => {
       listeners.delete(onMsg);
       removeEventListener('hashchange', onHash);
+      removeEventListener('popstate', onHash);
       removeEventListener('tcb:new', onNew);
       clearInterval(tick);
     };

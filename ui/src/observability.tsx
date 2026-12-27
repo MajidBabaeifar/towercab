@@ -516,10 +516,11 @@ function Self({ s, filtered }: { s: SelfReport; filtered: boolean }) {
           </details>
         </>
       )}
-      <p class="self-notes">
-        {s.read && `Last read ${s.read}. `}
-        {s.notes.join(' ')}
-      </p>
+      {s.read && (
+        <p class="self-notes">
+          <Hint text={s.notes.join(' ')}>Last read {s.read}</Hint>
+        </p>
+      )}
     </section>
   );
 }
@@ -650,7 +651,7 @@ export function Observability({ view }: { view: View }) {
           </ul>
         </details>
       )}
-      {none && <Empty title="Nothing to measure yet">Once items run, this page shows where they get stuck and why. Nothing needs setting up.</Empty>}
+      {none && <Empty title="Nothing to measure yet">Once items run, this page shows where they get stuck and why.</Empty>}
       {data &&
         !none &&
         data.panels.map((p) => (

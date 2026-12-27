@@ -57,6 +57,14 @@ test('ui: the item filter is read from the address and kept in it', () => {
     url = new URL('#/WI-3/outputs', url);
     assert.equal(readFilter(), 'two words');
     assert.deepEqual(parseHash(), { item: 'WI-3', tab: 'overview' });
+    // Back to an address with another filter fires popstate and no hashchange
+    const main = pages.find((p) => p.f === 'main.tsx')?.text ?? '';
+    assert.ok(main.includes("addEventListener('popstate', onHash)") && main.includes('writeFilter(filter), [filter, route]'));
+    // Back returns to an address from before the filter: writing it again keeps the page there
+    url = new URL('http://127.0.0.1:7430/#/');
+    writeFilter('invoice');
+    assert.equal(url.href, 'http://127.0.0.1:7430/?filter=invoice#/');
+    url = new URL('#/WI-3/outputs', url);
     writeFilter('');
     assert.equal(url.href, 'http://127.0.0.1:7430/#/WI-3/outputs');
   } finally {
