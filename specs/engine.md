@@ -401,12 +401,14 @@ halfway says which are merged and which are not.
 - `merge` stops at the first pull request that does not merge. A conflict is a "no" and anything else
   a technical problem; both end with "Merged: … Not merged: …" and the links, or "Nothing is merged."
 - Trying again merges only what is left. After work sent back, a merged repository without new commits is
-  left as it is; one with new commits gets a new pull request.
+  left as it is and stays merged, also when its branch was rebased onto the base that now holds the
+  change; one with new commits gets a new pull request.
 - Each merge is a `merged` event in the item's history, with the repository.
 - When checks were skipped at "Your call", that counts for the commits pushed in each repository then,
   and the approval names the repositories without passing checks.
 - Verified by: `v3: a merge that fails halfway stops, says what is merged, and carries on from there`,
   `v3: a conflict halfway through the merge goes back, and the merged repository stays merged`,
+  `v3: a merged repository rebased onto its base still counts as merged`,
   `v3: skipped checks in several repositories merge only after the person approves`
 
 ### ENG-26 · A script step once per repository

@@ -1688,7 +1688,8 @@ export class Engine extends EventEmitter {
         note: (text) => {
           if (text) notes.set(r.name, text);
           else notes.delete(r.name);
-          this.store.patchStepRun(run.id, { outputs: { ...outputs(), last: [...notes].map(([n, t]) => `${n}: ${t}`).join('; ') } });
+          const { last: _, ...rest } = outputs();
+          this.store.patchStepRun(run.id, { outputs: { ...rest, ...(notes.size ? { last: [...notes].map(([n, t]) => `${n}: ${t}`).join('; ') } : {}) } });
           this.changed(item.id);
         },
         save: (o) => {
@@ -1708,7 +1709,7 @@ export class Engine extends EventEmitter {
     let r;
     if (gh.action === 'open_pull_request') {
       r = await openAll(parts, (name) => this.pullRequestText(item, step, name));
-      if (r.outcome === 'pass') for (const p of parts) if (p.state.pull_request && p.state.merged !== p.head) this.event(item.id, 'pull_request', { url: p.state.pull_request, repo: p.name });
+      if (r.outcome === 'pass') for (const p of parts) if (p.state.pull_request && !p.state.unchanged && p.state.merged !== p.state.pushed) this.event(item.id, 'pull_request', { url: p.state.pull_request, repo: p.name });
     } else {
       const why = notPushed(parts);
       if (why) return { ok: false, error: `${why} Run the step that opens the pull requests again (\`tcb op WI-${item.id} goto <that step> --reason "<why>"\`), or drop the task.` };

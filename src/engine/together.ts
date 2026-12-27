@@ -35,7 +35,9 @@ export interface Part {
   dirty: boolean;
 }
 
-const isMerged = (p: Part) => !!p.state.merged && p.state.merged === p.head;
+/** What Towercab pushed last is merged, and the checkout has nothing newer: it is still at that commit, or
+ * has no commits of its own any more (rebased onto a base that holds the merged change). */
+const isMerged = (p: Part) => !!p.state.merged && p.state.merged === p.state.pushed && (p.state.merged === p.head || !p.commits);
 const isOpen = (p: Part) => !!p.state.pushed && !isMerged(p);
 const names = (ps: Part[]) => joinAnd(ps.map((p) => p.name));
 const save = (p: Part, s: RepoState) => {
@@ -61,7 +63,6 @@ export async function openAll(parts: Part[], text: (name: string) => { title: st
   const todo = parts.filter((p) => p.commits && !isMerged(p));
   const strange = todo.filter((p) => !p.env.repo);
   if (strange.length) throw new Error(`${names(strange)} ${strange.length > 1 ? 'are not GitHub repositories' : 'is not a GitHub repository'}, so Towercab cannot open a pull request there.`);
-  // merged work can count as no commits, once its base was fetched again
   for (const p of parts.filter((x) => !x.commits && !isMerged(x))) {
     if (p.state.pushed) {
       const pr = await p.env.api.pullRequest(p.env.repo, p.env.branch, p.env.signal);

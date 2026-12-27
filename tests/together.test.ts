@@ -191,6 +191,8 @@ test('server: the changes and links of an item are kept apart per repository', a
     const seen = b.hub.describe(b.e.mustItem(it.id));
     assert.deepEqual(seen.links.map((l) => l.label), ['shop #1', 'web #2']);
     assert.deepEqual(seen.repos?.map((r) => [r.name, r.pull_request, r.state]), [['shop', 'https://github.com/me/shop/pull/1', 'open'], ['web', 'https://github.com/me/web/pull/2', 'open']]);
+    const checks = b.store.stepRuns(it.id).find((r) => r.stage === 'checks');
+    assert.ok(checks && !('last' in checks.outputs), 'no empty note is left once the checks passed');
     b.e.decide(d.id, 'approve');
     const end = await settled(b, it.id);
     assert.deepEqual(made(end), [['shop', true], ['web', true]], 'also once the checkouts are gone');
@@ -344,6 +346,31 @@ test('v3: a conflict halfway through the merge goes back, and the merged reposit
     assert.equal(end.status, 'done', end.blocked_reason ?? '');
     assert.deepEqual(h.state().mergeOrder, ['me/shop', 'me/web']);
     assert.equal(h.state().prs.length, 2, 'no second pull request for what is merged');
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: a merged repository rebased onto its base still counts as merged', async () => {
+  const h = several({ state: { mergeFor: { 'me/web': ['conflict', 'refuse', 'refuse', 'refuse', 'refuse'] } } });
+  const b = await h.boot();
+  try {
+    const it = create(b, ['shop', 'web']);
+    const back = await sentBack(b, it.id);
+    h.change(['web']);
+    // what a rebase leaves once the base has the squashed change: no commits of its own, another head
+    git(join(back.workspace as string, 'shop'), 'reset', '-q', '--hard', 'origin/main');
+    const { prs } = h.state();
+    for (const p of prs) p.mergeable = 'MERGEABLE';
+    h.set({ prs });
+    const at = await settled(b, it.id);
+    assert.match(stuck(b, it.id), /Merged: shop \(\S+me\/shop\/pull\/\d+\)\. Not merged: web \(/);
+    assert.deepEqual(shown(b, at), [['shop', 'merged'], ['web', 'open']]);
+    b.e.decide((await asked(b, it.id, 'your call')).id, 'try_again');
+    const end = await until(() => (b.e.mustItem(it.id).status === 'done' ? b.e.mustItem(it.id) : null), 40_000, 'done');
+    assert.deepEqual(h.state().mergeOrder, ['me/shop', 'me/web']);
+    assert.deepEqual(shown(b, end), [['shop', 'merged'], ['web', 'merged']]);
+    assert.equal(b.store.events(it.id).filter((e) => e.type === 'pull_request' && (e.data as { repo: string }).repo === 'shop').length, 1);
   } finally {
     await b.close();
   }
