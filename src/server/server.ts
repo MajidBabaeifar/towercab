@@ -426,7 +426,8 @@ export class WfServer {
       repo: d.repo,
       ...(item.repos.length ? { repos: item.repos.map((r) => r.name || r.repo) } : {}),
       summary: d.summary,
-      links: d.links,
+      // UI-27: with several repositories, only their own pull requests
+      links: d.repos ? d.links.filter((l) => d.repos?.some((r) => r.pull_request === l.url)) : d.links,
       last: d.activity.at(-1) ?? null,
       updated_at: item.updated_at,
       agents: d.sessions.filter((x) => x.live).map((x) => ({ id: x.id, name: x.name, glyph: x.glyph })),

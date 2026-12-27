@@ -12,7 +12,7 @@ function plural(n: number, one: string, many = `${one}s`) {
 function BriefRow({ b, now }: { b: Brief; now: number }) {
   const done = b.section === 'done';
   return (
-    <a class={`brief ${done ? 'is-done' : ''}`} href={`#/${b.id}`}>
+    <a class={`brief ${done ? 'is-done' : ''} ${b.repos ? 'several' : ''}`} href={`#/${b.id}`}>
       <Dot s={sectionDot(b.section, b.status)} />
       <div class="brief-main">
         <div class="brief-t">
@@ -35,7 +35,7 @@ function BriefRow({ b, now }: { b: Brief; now: number }) {
         {!done && <Stepper progress={b.progress} compact />}
       </div>
       <div class="brief-side">
-        {b.links.slice(0, b.repos?.length ?? 1).map((l) => (
+        {(b.repos ? b.links : b.links.slice(0, 1)).map((l) => (
           <span class="pill link-pill" onClick={(e) => { e.preventDefault(); open(l.url, '_blank', 'noreferrer'); }}>
             {l.label} ↗
           </span>

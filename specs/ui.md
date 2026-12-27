@@ -406,7 +406,8 @@ some of its pull requests are merged.
 - The header lists the repositories in merge order, each with its pull request and "Merged" or "No
   changes". Once one is merged, every pull request that is not shows a red "Not merged".
 - Changes has a group per repository with its pull request; an unchanged one says "No changes".
-- Today and the sidebar's search know an item by each of its repositories. The card that needs you
+- Today and the sidebar's search know an item by each of its repositories. Its row on Today links
+  their pull requests only, and in a narrow window puts them under the title and summary. The card that needs you
   names the repository on each link (`shop #12`), and history on each merge.
 - `GET /api/items/<id>/diff` adds `repos: [{name, diff}]`, and the item `repos: [{name, pull_request,
   state}]` (`open`, `merged`, `unchanged`, or null before the pull requests are opened). `tcb diff`
