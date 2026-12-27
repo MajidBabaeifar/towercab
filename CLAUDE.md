@@ -37,7 +37,8 @@ The command is `tcb`. Earlier versions: branch `v3` (pipeline with live deploy c
   item view. `src/engine/explain.ts` writes the plain-language layer (what needs you, history).
 - `src/facts.ts` reads what Towercab recorded; `src/metrics.ts` holds `METRICS`, one definition per metric
   (specs/metrics.md); `src/observe.ts` makes the report that the page (`ui/src/observability.tsx`) and
-  `tcb stats` show. `src/engine/github-watch.ts` and `facts-poller.ts` bring in what happens outside.
+  `tcb stats` show. `src/prometheus.ts` offers the same metrics to a collector (`docs/grafana/`).
+  `src/engine/github-watch.ts` and `facts-poller.ts` bring in what happens outside.
 - `src/server/server.ts` is the local HTTP and WebSocket API. `src/cli/` is the `tcb` command.
 - `ui/src/` is the page (Preact): `main.tsx` the shell, `home.tsx` Today, `item.tsx` one item,
   `needs.tsx` the card that takes answers. `desktop/` is the window of `tcb app`.

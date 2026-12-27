@@ -498,6 +498,21 @@ can say which metric of the playbook a step's number stands for.
 - Verified by: `workflow: facts plugins and what a number stands for are read and checked`,
   `v3: settings.yaml names facts plugins and what a number stands for`
 
+### WF-37 · Offer the figures to your own Grafana
+
+One setting, `offer_metrics: true`, lets a collector on this computer read the flow's figures; without
+it nobody can.
+
+- It is a top-level key of `settings.yaml` in version 3 and of the flow file in version 2: `true` or
+  `false`, `false` when it is not there. It works from the next load of the flow, without a restart.
+- What can be read then: numbers, and the names of flows, steps, approvals, agents, levels,
+  repositories, sources and the numbers that steps report (MET-43). Towercab sends them nowhere, but
+  those names leave the computer if the person's own collector sends them on. No titles of tasks,
+  reasons, prompts or code (MET-84).
+- MET-80..MET-85 say what is offered, SAF-9 who can read it.
+- Verified by: `workflow: offer_metrics is read and checked`,
+  `v3: settings.yaml switches the figures for a collector on`
+
 ## Out of scope
 
 - Migrating items between workflow versions.

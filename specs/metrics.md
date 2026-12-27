@@ -1,13 +1,14 @@
 # Metrics
 
-Status: Live: MET-35..MET-52, MET-60..MET-66, MET-68, MET-71..MET-79
+Status: Live: MET-35..MET-52, MET-60..MET-66, MET-68, MET-71..MET-85
 Prefix: MET
 
 ## Purpose
 
 The owner sees where a flow is stuck and why, whatever steps it has, so they know which agent to
 improve, where they are the bottleneck, and when a level can be loosened. They also see what Towercab
-itself takes from their computer (MET-49..MET-52).
+itself takes from their computer (MET-49..MET-52). Who has a Grafana can see the same figures there
+(MET-80..MET-85).
 
 The page shows it on its Observability tab (UI-40..UI-49), `tcb stats` as text (CLI-18). The six
 panels go from where to why: A where it is stuck, B where the time goes, C whether work piles up,
@@ -478,17 +479,113 @@ A figure that Towercab records only from a certain day on says since when.
 - The commands refused to agents (ENG-40) and the start and end of waits.
 - Verified by: `metrics: a figure recorded only since a day says which`
 
+### MET-80 · Figures for your own Grafana, off by default
+
+Someone who has a Grafana can see Towercab's figures there; until they switch that on, there is
+nothing to read and nothing is worked out for it.
+
+- Off unless the flow says `offer_metrics: true` (WF-37). While it is off, `/metrics` answers 404 with
+  how to switch it on, and there is no key (SAF-9) and no calculation. No new dependency: the text is
+  written by `src/prometheus.ts`.
+- Verified by: `offered: off until the flow switches it on`
+
+### MET-81 · An address a collector reads
+
+Prometheus, Grafana Alloy or any collector that reads the Prometheus text format gets the figures at
+`/metrics` of the local server, as often as it likes.
+
+- `GET http://127.0.0.1:<port>/metrics` answers in the text format, version 0.0.4. Towercab sends
+  nothing by itself.
+- Verified by: `offered: a collector reads the figures of a running flow`
+
+### MET-82 · The same metrics as the tab
+
+What a collector reads comes from the same list as the Observability tab (MET-60), so names,
+definitions, units and labels are the same and a new metric arrives in both.
+
+- A metric `<name>` is offered as `towercab_<name>` with an ending that says how to read it:
+
+  | Kind (MET-60) | Offered as |
+  |---|---|
+  | `count`, `per_week` | `_total`, a running total of all time |
+  | `share` | `_total` (those that count) and `_of_total` (all), two running totals: the share is one divided by the other |
+  | `time` | `_30d_seconds` with `stat` = `median`, `low`, `high` (the middle half) or `slowest` |
+  | `average` | `_30d` (`_30d_seconds` for a time) with `stat="average"` |
+  | `amount` | `_30d` with `stat` = `median` or `latest`; tokens also as `_total` |
+  | `level` | no ending: how many now. Each step of the flow as it is now has a 0 when no task is in it |
+
+  Repositories on a schedule are how it is now, so that pair has no `_total`.
+- Labels: the metric's own (`by`), `flow`, `level` and `repository`. A label without a value is left
+  out. Every thing is in one series only, so series can be added up: a task that changes several
+  repositories counts under its main one, and a pull request, deployment, incident or finding under
+  its own.
+- The figures of 30 days are those of the tab for that flow and period, and have no `level` or
+  `repository`: a median of several cannot be worked out from the median of each, and one for every
+  combination would be many series.
+- A running total never goes down, because Prometheus takes that for a restart and counts everything
+  again. What was offered last is kept in the database (`meta`), and only increases are added. So a
+  task moved to another level keeps its past under the old level and counts under the new one as well.
+- A new series of a known metric starts at 0 and has its count at the next answer, so its first event is
+  seen as an increase.
+- Of Towercab itself (panel G): `towercab_self_cpu_cores` and `towercab_self_memory_bytes`, by `part`
+  = `server`, `helpers` or `agents` (all together), from the latest reading when it is under three
+  minutes old.
+- Verified by: `offered: every metric of the tab, with its figures and labels`,
+  `offered: a running total never goes down, and a new one starts at 0`,
+  `offered: what Towercab itself uses, with all agents together`
+
+### MET-83 · It never disturbs the work
+
+Figures are worked out only when somebody reads them, and readings within 30 seconds of each other
+get the same answer.
+
+- There is no timer. While the computer sleeps the charts have a gap, and the next running total
+  includes what finished in between.
+- Verified by: `offered: worked out only when read, and once for readings close together`
+
+### MET-84 · Few series, without free text
+
+There is never a label for a task, a pull request or a reason, and Towercab offers at most 5,000
+series.
+
+- `towercab_series_limit` is that limit. When it is reached, series already offered stay, new ones are
+  left out, and `towercab_series_left_out` says how many; it is 0 otherwise. The limit is fixed.
+- Who found a finding (`found_by`) is free text of a plugin and may name a person, so findings are
+  offered without it. A name longer than 100 characters is cut.
+- Verified by: `offered: few series, with a limit that says what is left out`,
+  `offered: no task, reason or other free text is in it`
+
+### MET-85 · A ready-made dashboard
+
+`docs/grafana/towercab.json` is a dashboard to import in Grafana, and `docs/grafana/README.md` says how,
+for a self-hosted Grafana and for Grafana Cloud.
+
+- Its rows are the tab's panels A to G. What stays in Towercab: the flow diagram, the bottleneck and its
+  sentence, the reasons for sent back work, the full spread of the waiting time, one line per running
+  agent, the tasks behind a point and the marks for a changed flow.
+- A panel with a figure that cannot be added up ends its title with "last 30 days", because Grafana's
+  time picker cannot recalculate it. Those panels follow the Flow filter only and say so.
+- Verified by: `offered: the dashboard asks only for figures that exist, and says which are of 30 days`,
+  `manual: import it in a self-hosted Grafana with Prometheus, and in Grafana Cloud through Alloy`
+
 ## Out of scope
 
 - Money: Towercab starts agent CLIs and never sees a bill (AGT-11).
-- Sending metrics elsewhere.
+- Sending metrics elsewhere: Towercab is read (MET-81), it never sends, and it holds no sign-in for Grafana.
 - Agents learning from the results.
 - Warnings or limits on CPU and memory, the desktop window's own memory, and the load of the whole computer.
 
-- An address for Grafana or Prometheus to read, alerts, and panels the owner builds.
+- Alerts, logs and traces, and panels the owner builds inside Towercab.
+- Reading the figures from another computer, and bringing past tasks into Grafana: its charts start on
+  the day a collector is connected.
 
 ## Decisions
 
+- 2026-12-27: the limit on series is 5,000, not the 2,000 first thought of. Each running total exists per
+  flow, level and repository, and a made-up installation of 3 flows, 3 levels and 10 repositories in every
+  combination came to about 4,800.
+- 2026-12-27: a collector reads Towercab; Towercab does not send. That is how Prometheus works, and
+  Towercab never handles anybody's Grafana sign-in. The price is a collector on the same computer.
 - 2026-12-27: alike reasons are found by rules on their text, not by an agent: it costs nothing, gives
   the same answer each time, and the originals are one click away.
 - 2026-12-27: figures count at the moment they were known (a run's end, an answer), so a point of a

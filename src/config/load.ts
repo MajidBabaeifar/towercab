@@ -59,6 +59,7 @@ const TOP_KEYS = [
   'commands',
   'facts',
   'numbers',
+  'offer_metrics',
 ];
 /** Keys kept for later versions of tcb; using them now is E900. */
 const RESERVED_KEYS = ['plugins', 'hooks', 'triggers', 'secrets', 'schedules', 'teams', 'remotes'];
@@ -403,6 +404,7 @@ function build(raw0: Obj, ctx: Ctx): Workflow {
     sources,
     facts,
     stands_for,
+    ...(bool(ctx, ['offer_metrics'], raw.offer_metrics) ? { offer_metrics: true as const } : {}),
     actors,
     adapters,
     autonomy,

@@ -59,7 +59,7 @@ export const BUILTIN_SCHEMAS: Record<string, Record<string, unknown>> = {
 export const V3_INFORM = ['gate_opened', 'blocked', 'step_failed', 'verdict', 'child_question', 'talk_required', 'done', 'sent_back', 'asks_you', 'dropped', 'cancelled'];
 
 const TOP_KEYS = ['version', 'name', 'description', 'autonomy', 'flows'];
-const SETTINGS_KEYS = ['sources', 'coordinator', 'limits', 'allowed_commands', 'facts', 'numbers'];
+const SETTINGS_KEYS = ['sources', 'coordinator', 'limits', 'allowed_commands', 'facts', 'numbers', 'offer_metrics'];
 const AGENT_KEYS = ['runs_on', 'model', 'remembers', 'caches', 'read_only', 'talks_to_me', 'network', 'sandbox', 'keep_env', 'allowed_commands', 'may_push'];
 const RUNS_ON = ['claude', 'mock', 'codex', 'opencode'];
 const STEP_KEYS = { agent: ['name', 'agent'], script: ['name', 'script', 'repeat_every', 'give_up_after', 'may_push', 'network', 'each_repository'], github: ['name', 'github', 'give_up_after', 'method'] };
@@ -433,6 +433,7 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
   const allowed = s.list(['allowed_commands'], settings.allowed_commands, 'allowed_commands');
   const facts = readFacts(s, settings.facts, home);
   const stands_for = readNumbers(s, settings.numbers);
+  const offered = s.flag(['offer_metrics'], settings.offer_metrics, false, 'offer_metrics');
 
   const actors = Object.fromEntries(Object.entries(agents).map(([k, a]) => [k, a.actor]));
   const security = buildSecurity(ctx, {});
@@ -464,6 +465,8 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
       sources,
       facts,
       stands_for,
+      // left out when off, so an update alone makes no new version of the flow
+      ...(offered ? { offer_metrics: true as const } : {}),
       actors,
       adapters: {},
       autonomy: { levels, defs, default: defaultLevel, raise_after_start: 'allow' },

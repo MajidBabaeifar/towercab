@@ -1648,6 +1648,14 @@ stages:
   }
 });
 
+test('v3: settings.yaml switches the figures for a collector on', () => {
+  const settings = readFileSync(join(FIXTURE, 'settings.yaml'), 'utf8');
+  const load = (line: string) => loadWorkflowFile(v3Home({ 'settings.yaml': `${settings}\n${line}\n` }).home);
+  assert.equal(load('offer_metrics: true').workflow?.offer_metrics, true);
+  assert.ok(!('offer_metrics' in (load('').workflow ?? { offer_metrics: 1 })));
+  assert.match(load('offer_metrics: grafana').diagnostics.map((d) => d.message).join(), /offer_metrics must be true or false/);
+});
+
 test('v3: settings.yaml names facts plugins and what a number stands for', () => {
   const settings = readFileSync(join(FIXTURE, 'settings.yaml'), 'utf8');
   const good = loadWorkflowFile(v3Home({ 'plugins/alerts.ts': 'export const facts = () => [];\n', 'settings.yaml': `${settings}\nfacts:\n  alerts:\n    plugin: plugins/alerts.ts\n    check_every: 30m\nnumbers:\n  review.score: plan_match\n` }).home);

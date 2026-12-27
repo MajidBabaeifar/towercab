@@ -160,6 +160,21 @@ may run a fixed set of harmless commands and local git work without asking.
 - The sandbox (SAF-7) is on for every version 3 agent unless `sandbox: false`.
 - Verified by: `v3: always allowed commands and allowed_commands`, `v3: an agent sandbox is on unless sandbox: false`
 
+### SAF-9 · The figures are read with a key of their own
+
+The address with the figures (MET-81) answers on this computer only, refuses web pages of other
+addresses, and asks for a key that can read the figures and do nothing else.
+
+- `Host` and `Origin` are checked as in SAF-1. The key is a Bearer token in the `Authorization` header;
+  in the address it is refused, because addresses end up in logs. The page's token does not open the
+  figures, and this key opens nothing but them.
+- The key is `run/metrics.key` (0600), beside `run/server.token`: outside the flow file, in the folder
+  a flow keeps out of git. It is made when the flow switches the figures on (WF-37) and kept
+  across restarts. Permissions that were opened are closed again at the next reading. Delete the file
+  for a new key: the old one stops working at once. Towercab never prints or logs it.
+- Verified by: `offered: only with its own key, which opens nothing else`,
+  `offered: off until the flow switches it on`
+
 ## Out of scope
 
 - A sandbox on macOS or Windows: bubblewrap is Linux only. There a sandboxed agent does not start
