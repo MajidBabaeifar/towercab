@@ -45,6 +45,8 @@ export interface SandboxPlan {
 export interface SandboxInput {
   bwrap: string;
   cwd: string;
+  /** REPO-8: the checkouts inside `cwd` when the item has several repositories; else `cwd` is the checkout */
+  checkouts?: string[];
   adapter: string | null;
   push: boolean;
   secrets: boolean;
@@ -93,7 +95,7 @@ export function planSandbox(i: SandboxInput): SandboxPlan {
   const write = [i.cache, ...i.write.map(ex)];
   const protect: string[] = [];
   // commits need the repository's git folder; its hooks and config would run commands outside later
-  for (const g of gitDirs(i.cwd)) {
+  for (const g of new Set((i.checkouts ?? [i.cwd]).flatMap(gitDirs))) {
     write.push(g);
     protect.push(join(g, 'hooks'), join(g, 'config'));
   }

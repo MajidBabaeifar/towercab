@@ -22,6 +22,9 @@ const KIND_LABEL: Record<Attention['kind'], string> = {
 };
 
 /** ENG-16: what the flow needs before work starts, as a form; the coordinator can ask instead. */
+/** REPO-7: how to name several repositories where one is asked for. */
+export const SeveralRepos = () => <span class="muted several">Several? Put commas between them, the main one first.</span>;
+
 function Interview({ d, a, onDone }: { d: Detail; a: Attention; onDone: () => void }) {
   const [v, setV] = useState<Record<string, string>>({});
   const set = (k: string, x: string) => setV({ ...v, [k]: x });
@@ -62,6 +65,7 @@ function Interview({ d, a, onDone }: { d: Detail; a: Attention; onDone: () => vo
           ) : (
             <textarea rows={2} value={v[f.id] ?? ''} onInput={(e) => set(f.id, (e.target as HTMLTextAreaElement).value)} />
           )}
+          {f.id === 'repo' && <SeveralRepos />}
         </label>
       ))}
       <div class="needs-actions">

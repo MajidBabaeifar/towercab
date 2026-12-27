@@ -71,6 +71,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   items [--section s] [--stage s] [--status s] [--all]    (--all: also items cancelled over a day ago)
   show <item>
   create --title T [--key K] [--autonomy a2] [--label l] [--repo p] [--workflow w] [--source s] [--after item ...]
+                                                          (--repo a,b: several repositories, the main one first)
   create --line "a3 KEY title" [--after item ...]         (--after: starts when that item is finished; may be repeated)
   load <source> [--repo p]                                (a version 3 schedule: starts its task now)
   attach <item|session> [--child step] [--ro]             (Ctrl-] detaches)

@@ -233,7 +233,7 @@ export class WfServer {
         return { ok: true, session: this.hub.coordId(id) };
       }
       if (c === 'log' && method === 'GET') return e.store.events(id, Number(q.get('after') ?? 0));
-      if (c === 'diff' && method === 'GET') return { diff: e.diffOf(item, q.get('attempt') === '1', q.get('stat') === '1') };
+      if (c === 'diff' && method === 'GET') return { diff: e.diffOf(item, q.get('attempt') === '1', q.get('stat') === '1'), ...(item.repos.length ? { repos: e.diffsOf(item, q.get('attempt') === '1', q.get('stat') === '1') } : {}) };
       if (c === 'purge' && method === 'POST') {
         e.purge(id);
         return { ok: true };
@@ -336,6 +336,7 @@ export class WfServer {
       progress: this.e.progress(item),
       rev: item.rev,
       repo: item.repo ? item.repo.replace(/\.git$/, '') : null,
+      ...(item.repos.length ? { repos: item.repos.map((r) => r.name || r.repo) } : {}),
       created_at: item.created_at,
     };
   }
@@ -423,8 +424,10 @@ export class WfServer {
       stage_title: d.stage_title,
       progress: d.progress,
       repo: d.repo,
+      ...(item.repos.length ? { repos: item.repos.map((r) => r.name || r.repo) } : {}),
       summary: d.summary,
-      links: d.links,
+      // UI-27: with several repositories, only their own pull requests
+      links: d.repos ? d.links.filter((l) => d.repos?.some((r) => r.pull_request === l.url)) : d.links,
       last: d.activity.at(-1) ?? null,
       updated_at: item.updated_at,
       agents: d.sessions.filter((x) => x.live).map((x) => ({ id: x.id, name: x.name, glyph: x.glyph })),

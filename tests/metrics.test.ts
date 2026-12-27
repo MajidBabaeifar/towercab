@@ -54,7 +54,7 @@ class TestStore {
     const s = this.store;
     const it = s.insertItem({
       key: null, source: 'manual', source_ref: null, title: `t${++this.n}`, name: `t${this.n}`, status: o.end ?? 'active', autonomy: o.level ?? 'normal', route: o.flow,
-      stage: o.steps[0].step, step_idx: 0, gate_idx: 0, entry: 0, version_id: o.version, repo: null, base_branch: 'main', branch: null, workspace: null, stage_base: null,
+      stage: o.steps[0].step, step_idx: 0, gate_idx: 0, entry: 0, version_id: o.version, repo: null, base_branch: 'main', repos: [], branch: null, workspace: null, stage_base: null,
       fields: {}, labels: [], carried: {}, blocked_reason: null, standing_orders: {}, ask: null, escalate: 0, held: null, commands: {}, run_after: [], waits: 0, created_at: o.at, updated_at: o.at,
     } as Omit<Item, 'id' | 'rev'>);
     let t = o.at;

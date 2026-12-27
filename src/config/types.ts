@@ -148,6 +148,8 @@ export interface CommandStepDef {
   give_up_after: string;
   push: boolean;
   network: boolean;
+  /** ENG-26: runs once in each of the item's repositories */
+  each_repository?: boolean;
 }
 
 /** WF-21, ENG-30 */

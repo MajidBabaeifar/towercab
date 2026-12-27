@@ -27,6 +27,8 @@ export type Row = {
   rev: number;
   old: boolean;
   repo: string | null;
+  /** UI-27: the names of all of them, when the item has several */
+  repos?: string[];
   autonomy: string;
 };
 export type SessionView = {
@@ -63,6 +65,7 @@ export type Attention = {
 };
 export type Activity = { id: number; ts: number; who: string; text: string; detail: string | null; tone: 'good' | 'bad' | 'you' | 'ask' | 'plain'; said?: boolean };
 export type Link = { url: string; label: string };
+export type ItemRepo = { name: string; pull_request: string | null; state: 'unchanged' | 'open' | 'merged' | null };
 export type Message = { ts: number; kind: 'question' | 'relayed' | 'said'; from: string; to: string; text: string; session: string | null; open: boolean; answer: string | null };
 export type StepView = {
   id: number;
@@ -113,6 +116,8 @@ export type Detail = {
   steps: StepView[];
   progress: Progress[];
   repo: string | null;
+  /** UI-27: each repository of an item with several, in the order they merge */
+  repos?: ItemRepo[];
   branch: string | null;
   summary: string | null;
   links: Link[];
@@ -136,6 +141,7 @@ export type Brief = {
   stage_title: string;
   progress: Progress[];
   repo: string | null;
+  repos?: string[];
   summary: string | null;
   links: Link[];
   last: Activity | null;
@@ -267,6 +273,8 @@ export function span(ms: number): string {
 export function plain(text: string): string {
   return text.replace(/https?:\/\/github\.com\/[^/\s]+\/([^/\s]+)\/pull\/(\d+)\S*/g, '$1 #$2').replace(/https?:\/\/(\S+?)[.,;:]?(?=\s|$)/g, '$1');
 }
+/** The repositories of a row, by short name. */
+export const repoNames = (r: { repo: string | null; repos?: string[] }): string[] => (r.repos ?? [r.repo]).flatMap((x) => repoName(x) ?? []);
 export const repoName = (r: string | null) => (r ? (r.split(/[/:]/).at(-1) ?? r) : null);
 
 // MET-44, UI-30: how each flow is doing (GET /api/stats); the server writes every text

@@ -385,7 +385,8 @@ remove the `sandbox: false` line, which is there only because the mock agents ru
 change the flow, the models and the instructions to fit your team, and run `tcb validate` again.
 `TCB_HOME` can stand in for `--home`. Repositories need no list: a task names
 `github:<owner>/<name>`, or just the name, which Towercab finds among the repositories your `gh`
-sign-in reaches.
+sign-in reaches. A change that touches several names them all, with commas between them, and their
+pull requests merge together.
 
 A larger flow in version 2, with spec and plan stages, verifier loops and person gates:
 

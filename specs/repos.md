@@ -81,7 +81,78 @@ dependencies, so agents without network still find what they need.
 - If it fails, the item blocks with the command, its exit code and its last lines.
 - Verified by: `repos: setup runs in each new workspace`, `repos: a failing setup blocks the item`
 
+### REPO-7 · Naming several repositories
+
+An item can name several repositories, the main one first, when one change touches all of them.
+
+- Wherever an item's `repo` is given (a plugin's ticket, New item, `tcb create --repo`, the interview,
+  `set_repo`), it can be a list of names, or text with commas or lines between them. Each is a name
+  as in REPO-1 and WF-27. A folder whose own name has a comma is still one repository.
+- `item.repo` and `item.base_branch` are the main one's. `item.repos` holds all of them in order
+  (`named`, `repo`, `base_branch`, `name`, `workspace`, `stage_base`, `ready`), and is empty for an
+  item with one repository, which works exactly as without this row. Two names for the same
+  repository are one.
+- The base branch an item or source gives is the main one's; the others use `repos.<name>.base_branch`,
+  the flow's default, or in version 3 the main branch GitHub reports.
+- When one of the names matches no repository, the form asks for all of them again and says which
+  were named and which one matched nothing.
+- Verified by: `repos: a task names several repositories, the main one first`,
+  `repos: two names for one repository are one repository`, `ops: set_repo gives a task several repositories`
+
+### REPO-8 · One workspace, a checkout of each
+
+The workspace of an item with several repositories holds a checkout of each, side by side, on the
+same branch.
+
+- The workspace `<run>/ws/<item>` is a plain folder with one worktree per repository in it, named
+  after the repository (`shop`), or `<owner>-<name>` when two share a name. Every repository is
+  cloned or fetched before the first checkout is made. If one cannot be had, the item blocks naming it.
+- Each repository's `setup` (REPO-6) runs in its own checkout. One that fails blocks the item, naming the
+  repository; resuming runs it again, without repeating those that passed.
+- Agents start in the workspace. Their instructions list the folders with their base branches and say to
+  commit in every repository they change and leave the others alone. In a sandbox they can write in
+  every checkout and commit to each repository (SAF-7).
+- Scripts and agents get `TCB_REPOS`, a JSON list of `{name, repo, base_branch, workspace}`; `TCB_REPO`
+  is the main one. `GIT_CEILING_DIRECTORIES` keeps git, run in the workspace itself, from finding a
+  repository around it. Instructions in Markdown can use `{{item.repos}}`.
+- When the item ends, each cached repository's checkout is removed as in REPO-4, and the workspace
+  with the last of them.
+- Verified by: `repos: one workspace holds a checkout of each repository on the same branch`,
+  `repos: each repository runs its own setup, and one that failed runs again`,
+  `sandbox: an agent of a task with several repositories can commit in each of them`
+
+### REPO-9 · One pull request per repository changed
+
+Each repository the item changed gets its own pull request, and the pull requests link to each other.
+
+- Changed means its checkout has commits its base branch does not. An unchanged repository gets no
+  branch on GitHub and no pull request. Files changed without a commit in a repository that would get
+  no pull request are a "no" before anything is pushed, so no work is left out unseen.
+- The title and body are the agent's (AGT-13). It can write `pull_requests: {<folder>: {title, body}}`
+  in its report to give a repository its own.
+- With more than one pull request, each body ends with the list of all of them in merge order.
+- When no repository changed, or a changed one is not on GitHub, the step is a technical problem that
+  says so. So is a repository whose changes were undone while its pull request is still open.
+- Verified by: `v3: each changed repository gets its own pull request, linked to the others, merged in order`,
+  `v3: an unchanged repository gets no pull request, and files without a commit go back first`
+
+### REPO-10 · Merged together, in order
+
+Nothing merges until every pull request of the item can; then they merge in the order the item lists.
+
+- Before the first merge, Towercab looks at every pull request: its checks passed on the pushed commit
+  (or the person skipped them, ENG-30), it is open, has no conflict, and GitHub does not hold it back
+  (`mergeStateStatus` BLOCKED, DRAFT or BEHIND). Otherwise none is merged.
+- GitHub cannot merge several repositories at once, so a later merge can still fail after an earlier
+  one went through; ENG-25 says what happens then.
+- The approval before the merge names the repositories in the order they merge.
+- Verified by: `v3: nothing merges until every pull request is green and GitHub would take it`,
+  `v3: each changed repository gets its own pull request, linked to the others, merged in order`
+
 ## Out of scope
+
+- Adding a repository while the agent works: it asks the owner first, and the item is started again
+  with the full list. Undoing merges that went through when a later one fails.
 
 - GitLab and other hosts: the next host kinds behind REPO-2.
 - Removing repositories from the cache; shallow or partial clones.

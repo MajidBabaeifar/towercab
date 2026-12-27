@@ -18,6 +18,8 @@ export function itemView(item: Item): Record<string, unknown> {
     repo: item.repo,
     base_branch: item.base_branch,
     branch: item.branch,
+    // REPO-7: every repository of an item that has several, the main one first
+    ...(item.repos?.length ? { repos: item.repos.map((r) => ({ name: r.name || r.repo, repo: r.repo, base_branch: r.base_branch, workspace: r.workspace })) } : {}),
   };
 }
 

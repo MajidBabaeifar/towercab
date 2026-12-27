@@ -12,6 +12,8 @@ export interface PullRequest {
   state: 'OPEN' | 'MERGED' | 'CLOSED';
   mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   baseRefName: string;
+  /** GitHub's own word on whether it takes the merge now: CLEAN, BLOCKED (a review or check it requires is missing), DRAFT, BEHIND, … */
+  mergeStateStatus?: string;
   /** the commit GitHub has as the pull request's head; it can lag a moment behind a push */
   headRefOid: string;
   /** check runs (status, conclusion) and commit statuses (state), as GitHub's status rollup lists them */
@@ -85,7 +87,7 @@ export class GhCli implements GitHubApi {
 
   async pullRequest(repo: string, branch: string, signal?: AbortSignal): Promise<PullRequest | null> {
     try {
-      const pr = JSON.parse(await this.run(['pr', 'view', branch, '-R', repo, '--json', 'number,url,state,mergeable,baseRefName,headRefOid,statusCheckRollup'], signal)) as PullRequest & {
+      const pr = JSON.parse(await this.run(['pr', 'view', branch, '-R', repo, '--json', 'number,url,state,mergeable,mergeStateStatus,baseRefName,headRefOid,statusCheckRollup'], signal)) as PullRequest & {
         statusCheckRollup?: RawCheck[];
       };
       return { ...pr, checks: pr.statusCheckRollup ?? [] };
@@ -167,6 +169,8 @@ export interface StepEnv {
   branch: string;
   base: string;
   workspace: string;
+  /** REPO-8: the checkout's folder in the item's workspace, when the item has several repositories */
+  folder?: string;
   /** stops every call when the step is cancelled, the item upgraded or Towercab shut down */
   signal: AbortSignal;
   /** git in the workspace, with the sign-in for https remotes; throws when git fails */
@@ -249,8 +253,8 @@ function checkName(c: RawCheck): string {
   return c.__typename === 'StatusContext' || (c.state && !c.status) ? (c.context ?? 'status') : [c.workflowName, c.name].filter(Boolean).join(' / ') || 'check';
 }
 
-function conflict(pr: PullRequest): string {
-  return `${pr.url} conflicts with ${pr.baseRefName}. Rebase this branch onto origin/${pr.baseRefName} (already fetched), resolve the conflicts keeping what both sides meant, and run the checks.`;
+function conflict(pr: PullRequest, folder?: string): string {
+  return `${pr.url} conflicts with ${pr.baseRefName}. ${folder ? `In the folder ${folder}, rebase` : 'Rebase'} this branch onto origin/${pr.baseRefName} (already fetched), resolve the conflicts keeping what both sides meant, and run the checks.`;
 }
 
 /** Whether GitHub shows `expected` as the pull request's head. Right after a push it can still show
@@ -284,7 +288,7 @@ export async function waitForChecks(env: StepEnv, giveUpAfter: string, expected:
       if (pr.state === 'MERGED') return { outcome: 'pass', outputs: { report: { summary: `${pr.url} is already merged` }, checked: expected } };
       if (pr.mergeable === 'CONFLICTING') {
         await env.git(['fetch', 'origin', pr.baseRefName]);
-        return { outcome: 'fail', why: conflict(pr), outputs: { conflict: true } };
+        return { outcome: 'fail', why: conflict(pr, env.folder), outputs: { conflict: true } };
       }
       const all = pr.checks.map(result);
       if (all.includes('red')) {
@@ -293,7 +297,7 @@ export async function waitForChecks(env: StepEnv, giveUpAfter: string, expected:
         const names = failed.map(checkName);
         return {
           outcome: 'fail',
-          why: `These checks failed on ${pr.url}: ${names.join(', ')}. The failing jobs' log tails are in ${FAILURE_FILE} in this workspace; read it first and fix what it shows.`,
+          why: `These checks failed on ${pr.url}: ${names.join(', ')}. The failing jobs' log tails are in ${join(env.folder ?? '', FAILURE_FILE)} in this workspace; read it first and fix what it shows.`,
           outputs: { failed: names },
         };
       }
@@ -358,6 +362,56 @@ export function logTail(log: string): string {
   return lines.slice(Math.max(0, end - 200), end).join('\n').trimEnd();
 }
 
+async function viewed(env: StepEnv): Promise<PullRequest> {
+  const pr = await env.api.pullRequest(env.repo, env.branch, env.signal);
+  if (!pr) throw new Error(`there is no pull request for ${env.branch}`);
+  return pr;
+}
+
+/** GitHub works out the head and mergeability after a push or a change to the base: wait for them. */
+async function settle(env: StepEnv, first: PullRequest, expected: string, stale: { at: number | null }): Promise<PullRequest> {
+  let pr = first;
+  const since = env.now();
+  while (pr.state === 'OPEN') {
+    if (headCheck(env, pr, expected, stale)) {
+      if (pr.mergeable !== 'UNKNOWN' || env.now() - since >= env.ms('PT1M')) break;
+      env.note('waiting for GitHub to know whether it can merge');
+    }
+    await env.sleep(env.ms('PT5S'));
+    pr = await viewed(env);
+  }
+  return pr;
+}
+
+function merged(pr: PullRequest, expected: string): GitHubResult {
+  if (pr.headRefOid && pr.headRefOid !== expected) throw new Error(`${pr.url} was merged on GitHub with ${short(pr.headRefOid)}, not ${short(expected)}, which Towercab checked.`);
+  return { outcome: 'pass', outputs: { report: { summary: `${pr.url} is merged` }, merged: expected } };
+}
+
+async function conflicted(env: StepEnv, pr: PullRequest): Promise<GitHubResult> {
+  await env.git(['fetch', 'origin', pr.baseRefName]);
+  return { outcome: 'fail', why: conflict(pr, env.folder), outputs: { conflict: true } };
+}
+
+const closed = (pr: PullRequest) => new Error(`${pr.url} was closed on GitHub. Reopen it there and try again, or drop the task.`);
+
+/** REPO-10: whether GitHub would take the merge of `expected` now, asked for every pull request of an
+ * item before the first one merges: a pass, or a conflict as a "no". Anything else throws. */
+export async function readyToMerge(env: StepEnv, expected: string): Promise<GitHubResult> {
+  const pr = await settle(env, await viewed(env), expected, { at: null });
+  if (pr.state === 'MERGED') return merged(pr, expected);
+  if (pr.state !== 'OPEN') throw closed(pr);
+  if (pr.mergeable === 'CONFLICTING') return conflicted(env, pr);
+  const why = { BLOCKED: 'a review or a check it requires is missing', DRAFT: 'it is a draft', BEHIND: `it is behind ${pr.baseRefName}` }[pr.mergeStateStatus ?? ''];
+  if (why) throw new Error(`GitHub does not let ${pr.url} be merged yet: ${why}. Settle that on GitHub, then try again.`);
+  return { outcome: 'pass', outputs: {} };
+}
+
+/** REPO-9: a pull request's text with the item's other pull requests under it, in the order they merge. */
+export function withLinks(body: string, urls: string[], own: string): string {
+  return `${body.trimEnd()}\n\nThis change spans several repositories. Its pull requests merge in this order:\n\n${urls.map((u, i) => `${i + 1}. ${u}${u === own ? ' (this one)' : ''}`).join('\n')}`;
+}
+
 /** Merges `expected`, the commit whose checks passed (or whose checks the person skipped) and that
  * the person approved, and passes only when GitHub says the pull request is merged. `refuse` says
  * why Towercab may not merge it; a pull request already merged at `expected` still passes. GitHub refuses when the branch's head is another
@@ -365,40 +419,14 @@ export function logTail(log: string): string {
  * and a conflict is a "no". */
 export async function mergePullRequest(env: StepEnv, method: 'squash' | 'merge' | 'rebase', expected: string, refuse: string | null = null): Promise<GitHubResult> {
   const stale = { at: null as number | null };
-  const view = async () => {
-    const pr = await env.api.pullRequest(env.repo, env.branch, env.signal);
-    if (!pr) throw new Error(`there is no pull request for ${env.branch}`);
-    return pr;
-  };
-  // GitHub works out the head and mergeability after a push or a change to the base: wait for them
-  const settle = async (pr: PullRequest) => {
-    const since = env.now();
-    while (pr.state === 'OPEN') {
-      if (headCheck(env, pr, expected, stale)) {
-        if (pr.mergeable !== 'UNKNOWN' || env.now() - since >= env.ms('PT1M')) break;
-        env.note('waiting for GitHub to know whether it can merge');
-      }
-      await env.sleep(env.ms('PT5S'));
-      pr = await view();
-    }
-    return pr;
-  };
-  const merged = (pr: PullRequest): GitHubResult => {
-    if (pr.headRefOid && pr.headRefOid !== expected) throw new Error(`${pr.url} was merged on GitHub with ${short(pr.headRefOid)}, not ${short(expected)}, which Towercab checked.`);
-    return { outcome: 'pass', outputs: { report: { summary: `${pr.url} is merged` }, merged: expected } };
-  };
-  const conflicted = async (pr: PullRequest): Promise<GitHubResult> => {
-    await env.git(['fetch', 'origin', pr.baseRefName]);
-    return { outcome: 'fail', why: conflict(pr), outputs: { conflict: true } };
-  };
   // a pull request already merged at this commit passes, even when Towercab itself would not merge it
-  let pr = await view();
-  if (pr.state === 'MERGED') return merged(pr);
+  let pr = await viewed(env);
+  if (pr.state === 'MERGED') return merged(pr, expected);
   if (refuse) throw new Error(refuse);
-  pr = await settle(pr);
-  if (pr.state === 'MERGED') return merged(pr);
-  if (pr.state !== 'OPEN') throw new Error(`${pr.url} was closed on GitHub. Reopen it there and try again, or drop the task.`);
-  if (pr.mergeable === 'CONFLICTING') return conflicted(pr);
+  pr = await settle(env, pr, expected, stale);
+  if (pr.state === 'MERGED') return merged(pr, expected);
+  if (pr.state !== 'OPEN') throw closed(pr);
+  if (pr.mergeable === 'CONFLICTING') return conflicted(env, pr);
   // another merge into the same base a moment earlier makes GitHub say "Base branch was modified"
   let refused = '';
   for (let attempt = 1; attempt <= 4; attempt++) {
@@ -412,15 +440,15 @@ export async function mergePullRequest(env: StepEnv, method: 'squash' | 'merge' 
       refused = (e as Error).message;
       if (!/base branch was modified|try the merge again/i.test(refused) || attempt === 4) break;
       await env.sleep(env.ms('PT10S') * attempt);
-      pr = await settle(await view());
-      if (pr.state === 'MERGED') return merged(pr);
-      if (pr.mergeable === 'CONFLICTING') return conflicted(pr);
+      pr = await settle(env, await viewed(env), expected, stale);
+      if (pr.state === 'MERGED') return merged(pr, expected);
+      if (pr.mergeable === 'CONFLICTING') return conflicted(env, pr);
     }
   }
   // a merge that landed in the base just before this one can turn the pull request into a conflict
   stale.at = null;
-  pr = await settle(await view());
-  if (pr.state === 'MERGED') return merged(pr);
-  if (pr.mergeable === 'CONFLICTING') return conflicted(pr);
+  pr = await settle(env, await viewed(env), expected, stale);
+  if (pr.state === 'MERGED') return merged(pr, expected);
+  if (pr.mergeable === 'CONFLICTING') return conflicted(env, pr);
   throw new Error(refused ? `GitHub refused the merge of ${pr.url}: ${refused}` : `${pr.url} is still ${pr.state.toLowerCase()} (mergeable: ${pr.mergeable.toLowerCase()})`);
 }

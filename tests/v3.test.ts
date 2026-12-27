@@ -1521,7 +1521,7 @@ test('v3: parallel agents, conditions and person steps stay in version 2', () =>
     '      - name: review\n        agents: [reviewer, builder]\n      - name: decide\n        person: true\n      - name: docs\n        agent: builder\n        when: "item.docs"',
   );
   const msgs = loadWorkflowFile(v3Home({ 'workflow.yaml': flow }).home).diagnostics.map((d) => d.message);
-  assert.ok(msgs.includes("The step 'review' has 'agents', which Towercab does not know. Use one of: name, agent, script, repeat_every, give_up_after, may_push, network, github, method."), msgs.join('\n'));
+  assert.ok(msgs.includes("The step 'review' has 'agents', which Towercab does not know. Use one of: name, agent, script, repeat_every, give_up_after, may_push, network, each_repository, github, method."), msgs.join('\n'));
   assert.ok(msgs.some((m) => m.startsWith("The step 'decide' needs exactly one of agent, script or github")), msgs.join('\n'));
   assert.ok(msgs.some((m) => m.startsWith("The step 'docs' has 'when', which Towercab does not know.")), msgs.join('\n'));
 });

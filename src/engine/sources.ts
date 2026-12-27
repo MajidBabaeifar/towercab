@@ -6,7 +6,7 @@ import { registerHooks } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
-import { resolveRepo } from '../repos.ts';
+import { repoNames, resolveRepo } from '../repos.ts';
 import type { CreateInput, Engine } from './engine.ts';
 import { setListed } from './order.ts';
 
@@ -23,7 +23,8 @@ interface Fixture {
   key?: string;
   title: string;
   labels?: string[];
-  repo?: string;
+  /** REPO-7: one repository, or a list with the main one first */
+  repo?: string | string[];
   base_branch?: string;
   [k: string]: unknown;
 }
@@ -138,7 +139,7 @@ export async function loadSource(e: Engine, sourceId: string, opts: { repo?: str
     const ref = String(f.ref ?? f.key ?? f.title);
     if (opts.repo) {
       const repo = f.repo ?? src.defaults.repo ?? wf.defaults.repo;
-      if (!repo || !sameRepo(e, String(repo), opts.repo)) {
+      if (!repoNames(repo).some((r) => sameRepo(e, r, opts.repo as string))) {
         report.other_repos++;
         continue;
       }

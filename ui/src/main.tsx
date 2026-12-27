@@ -5,7 +5,8 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import { render } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { age, api, conn, connect, go, listeners, parseHash, repoName, type Detail, type Msg, type Row, type State } from './api.ts';
+import { age, api, conn, connect, go, listeners, parseHash, repoNames, type Detail, type Msg, type Row, type State } from './api.ts';
+import { SeveralRepos } from './needs.tsx';
 import { Home, Schedules } from './home.tsx';
 import { StatsPage } from './stats.tsx';
 import { ITEM_TABS, ItemView } from './item.tsx';
@@ -36,7 +37,7 @@ function RailRow({ r, sel, now, unread }: { r: Row; sel: boolean; now: number; u
         <div class="row-s">
           <span class="key">{r.ext_key ?? r.key}</span>
           {r.section === 'done' ? (
-            <span>{r.status}{r.repo ? ` · ${repoName(r.repo)}` : ''}</span>
+            <span>{r.status}{r.repo ? ` · ${repoNames(r).join(', ')}` : ''}</span>
           ) : (
             <span>
               {!r.waits_for && `${r.stage_title}${r.visit > 1 ? ` ×${r.visit}` : ''} · `}
@@ -106,6 +107,7 @@ function NewItem({ state, onClose }: { state: State; onClose: () => void }) {
               <option value={r} />
             ))}
           </datalist>
+          <SeveralRepos />
         </label>}
         {asks('autonomy') && <label class="field">
           <span>Autonomy</span>
@@ -317,7 +319,7 @@ function App() {
     }
   }, [state]);
 
-  const match = useCallback((r: Row) => !filter.trim() || `${r.title} ${r.key} ${r.ext_key ?? ''} ${r.repo ?? ''} ${r.stage_title ?? ''}`.toLowerCase().includes(filter.trim().toLowerCase()), [filter]);
+  const match = useCallback((r: Row) => !filter.trim() || `${r.title} ${r.key} ${r.ext_key ?? ''} ${(r.repos ?? [r.repo ?? '']).join(' ')} ${r.stage_title ?? ''}`.toLowerCase().includes(filter.trim().toLowerCase()), [filter]);
   const shown = useCallback((s: State['sections'][number]) => (showOlder || filter ? s.items : s.items.filter((r) => !r.old)).filter(match), [showOlder, filter, match]);
   const rows = useMemo(() => (state?.sections ?? []).flatMap((s) => (collapsed[s.id] && !filter ? [] : shown(s))), [state, collapsed, shown, filter]);
   const yourMove = state?.sections.find((s) => s.id === 'your_move')?.items ?? [];

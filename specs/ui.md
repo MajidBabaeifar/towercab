@@ -398,6 +398,24 @@ When the item you are on needs nothing from you and others do, a bar on top name
   Ctrl+Shift+Y, opens that item. It is not shown while the open item still needs you.
 - Verified by: `manual: answer an item while another waits`
 
+### UI-27 · Several repositories on the page
+
+An item with several repositories shows its changes and links per repository, and says when only
+some of its pull requests are merged.
+
+- The header lists the repositories in merge order, each with its pull request and "Merged" or "No
+  changes". Once one is merged, every pull request that is not shows a red "Not merged".
+- Changes has a group per repository with its pull request; an unchanged one says "No changes".
+- Today and the sidebar's search know an item by each of its repositories. Its row on Today links
+  their pull requests only, and in a narrow window puts them under the title and summary. The card that needs you
+  names the repository on each link (`shop #12`), and history on each merge.
+- `GET /api/items/<id>/diff` adds `repos: [{name, diff}]`, and the item `repos: [{name, pull_request,
+  state}]` (`open`, `merged`, `unchanged`, or null before the pull requests are opened). `tcb diff`
+  starts each repository's part with `# <name>`. An item with one repository has neither and looks as before.
+- Where a repository is asked for, a line says how to name several.
+- Verified by: `server: the changes and links of an item are kept apart per repository`,
+  `manual: open an item with several repositories, half merged, at phone and desktop width`
+
 ### UI-29 · Schedules on the page
 
 Where you start work, each schedule says when it runs next and can start its task at once, and a
