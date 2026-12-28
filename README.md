@@ -371,7 +371,8 @@ tcb --home ~/code/my-repo/factory app --time-scale 20
 ```
 
 Click New item, pick a level and describe a change. `app` opens the page in its own window; use
-`start` instead to run without one, and it prints the address to open in a browser. When the window
+`start` instead to run without one, and it prints the address to open in a browser. Running `app`
+again brings the open window to the front. When the window
 cannot start, `app` opens the page in your browser and says why; on Ubuntu 24.04 and later that is
 usually AppArmor, and it prints the profile that allows the window for good. On Linux, `app` also
 writes `applications/towercab.desktop` and `icons/hicolor/scalable/apps/towercab.svg` under

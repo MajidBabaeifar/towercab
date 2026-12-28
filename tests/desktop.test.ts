@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { isExternalLink, isOwnUrl } from '../desktop/guard.mjs';
 import { appArmorFix, appArmorProfile, entryPath, execArg, installDesktopEntry, launchApp } from '../src/cli/app.ts';
@@ -112,7 +114,7 @@ test("desktop: tcb app puts Towercab's entry and icon in the person's data folde
   installDesktopEntry(home, { platform: 'linux', env: { XDG_DATA_HOME: data }, node: '/opt/node 24/bin/node', tcb: '/src/towercab/src/cli/tcb.ts' });
   const file = join(data, 'applications', 'towercab.desktop');
   const entry = readFileSync(file, 'utf8');
-  for (const line of ['[Desktop Entry]', 'Name=Towercab', 'Icon=towercab', 'StartupWMClass=towercab', 'Terminal=false', 'X-Towercab=true'])
+  for (const line of ['[Desktop Entry]', 'Name=Towercab', 'Icon=towercab', 'StartupWMClass=towercab', 'StartupNotify=true', 'Terminal=false', 'X-Towercab=true'])
     assert.ok(entry.split('\n').includes(line), line);
   assert.ok(entry.includes(`Exec=env "PATH=/opt/node 24/bin" "/opt/node 24/bin/node" "/src/towercab/src/cli/tcb.ts" "--home" "/srv/my flows/50%% \\\\"done\\\\"\\\\$x\\\\\\\\y" "app"\n`), entry);
   assert.equal(execArg('a\nb'), '"a\\nb"');
@@ -177,4 +179,148 @@ test('desktop: the entry starts tcb app with the PATH of the terminal it was las
   // a PATH with a space, a percent sign or a quote is quoted like any argument
   assert.equal(execArg(`PATH=${entryPath('/a b/50%:/q"x', node)}`), '"PATH=/home/me/.local/node/bin:/a b/50%%:/q\\\\"x"');
   assert.equal(entryPath(undefined, node), '/home/me/.local/node/bin');
+});
+
+// Runs the real desktop/main.mjs in node, with a stand-in for the electron module that writes down what is asked of
+// it. TAKEN says another window holds the lock; `act` then plays the desktop's part.
+const FAKE_ELECTRON = `
+import { EventEmitter } from 'node:events';
+import { appendFileSync } from 'node:fs';
+const log = (...a) => appendFileSync(process.env.CALLS, JSON.stringify(a) + '\\n');
+export const app = Object.assign(new EventEmitter(), {
+  paths: { appData: '/cfg' },
+  setDesktopName() {}, setName() {},
+  getPath(n) { return this.paths[n]; },
+  setPath(n, p) { this.paths[n] = p; },
+  requestSingleInstanceLock(data) { log('lock', this.paths.userData, data); return !process.env.TAKEN; },
+  releaseSingleInstanceLock() { log('release'); },
+  whenReady: () => Promise.resolve(),
+  exit(code) { process.exit(code); },
+  quit() { log('quit'); process.exit(0); },
+});
+export class BrowserWindow extends EventEmitter {
+  constructor() {
+    super();
+    log('window', app.paths.userData);
+    this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {} });
+    globalThis.win = this;
+  }
+  async loadURL(u) { log('load', u); }
+  isMinimized() { return !!this.minimized; }
+  restore() { this.minimized = false; log('restore'); }
+  show() { log('show'); }
+  focus() { log('focus'); this.focused = !this.refuses; if (this.focused) this.emit('focus'); }
+  isFocused() { return !!this.focused; }
+  flashFrame(on) { log('flash', on); }
+}
+export const Menu = { setApplicationMenu() {} };
+export const session = { defaultSession: { setPermissionRequestHandler() {} } };
+export const shell = {};
+globalThis.app = app;
+globalThis.wait = (ms) => new Promise((r) => setTimeout(r, ms));
+globalThis.again = async (url, readyFile) => { app.emit('second-instance', {}, [], '/', { url, readyFile }); await wait(10); };
+`;
+const MAIN = fileURLToPath(new URL('../desktop/main.mjs', import.meta.url));
+
+function desktop(act: string, env: NodeJS.ProcessEnv = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'tcb-window-'));
+  const calls = join(dir, 'calls');
+  writeFileSync(calls, '');
+  writeFileSync(join(dir, 'electron.mjs'), FAKE_ELECTRON);
+  writeFileSync(
+    join(dir, 'run.mjs'),
+    `import { registerHooks } from 'node:module';
+registerHooks({ resolve: (s, c, next) => (s === 'electron' ? { url: ${JSON.stringify(pathToFileURL(join(dir, 'electron.mjs')).href)}, format: 'module', shortCircuit: true } : next(s, c)) });
+await import(${JSON.stringify(pathToFileURL(MAIN).href)});
+await wait(10);
+${act}
+process.exit(0);
+`,
+  );
+  const second = join(dir, 'second.ready');
+  const r = spawnSync(process.execPath, [join(dir, 'run.mjs')], {
+    encoding: 'utf8',
+    timeout: 20_000,
+    env: { ...process.env, CALLS: calls, SECOND: second, TCB_URL: URL_, TCB_LOCK_DIR: '/h/run/window', TCB_READY_FILE: join(dir, 'first.ready'), ...env },
+  });
+  const seen = readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as unknown[]);
+  return { status: r.status, stderr: r.stderr, calls: seen, named: (n: string) => seen.filter((c) => c[0] === n), answered: existsSync(second) };
+}
+
+test('desktop: a second start raises the open window and ends well', async () => {
+  // the second start: hands over its address and ends, with no window
+  const second = desktop('', { TAKEN: '1' });
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal((second.calls[0][2] as { url: string }).url, URL_);
+  assert.deepEqual(second.named('window'), []);
+
+  // the open window: restored, in front, and it answers
+  const open = desktop(`win.minimized = true; await again(${JSON.stringify(URL_)}, process.env.SECOND); await wait(700);`);
+  assert.equal(open.status, 0, open.stderr);
+  assert.equal(open.named('window').length, 1);
+  assert.deepEqual(open.calls.slice(-4), [['restore'], ['show'], ['focus'], ['flash', false]]);
+  assert.ok(open.answered);
+
+  // where the desktop refuses the focus it asks for attention, until it gets it
+  const refused = desktop(`win.refuses = true; await again(${JSON.stringify(URL_)}, process.env.SECOND); await wait(700); win.emit('focus');`);
+  assert.deepEqual(refused.named('flash'), [['flash', true], ['flash', false]]);
+
+  // tcb app: Electron ends first, the answer comes a moment later
+  const f = fakes('(sleep 0.3; touch "$TCB_READY_FILE") &\nexit 0');
+  const t0 = Date.now();
+  const r = await launchApp(URL_, f.home, { ...f, waitMs: 5000 });
+  assert.equal(r.opened, 'window');
+  assert.equal(r.message, '');
+  assert.ok(Date.now() - t0 < 4000, 'it does not wait out its 5 seconds');
+  assert.equal(f.opened(), null, 'no browser');
+  assert.doesNotMatch(f.args(), new RegExp(`${TOKEN}|7420`));
+  assert.doesNotMatch(readFileSync(r.log, 'utf8'), new RegExp(TOKEN));
+});
+
+test('desktop: a second start that gets no answer from the open window opens the browser', async () => {
+  const f = fakes('exit 0');
+  const r = await launchApp(URL_, f.home, { ...f, waitMs: 300 });
+  assert.equal(r.opened, 'browser');
+  assert.equal(f.opened(), URL_);
+});
+
+test('desktop: the open window loads again only when the address changed or the page is gone', () => {
+  const next = 'http://127.0.0.1:7999/?token=new';
+  const r = desktop(`
+    await again(${JSON.stringify(URL_)});
+    await again(${JSON.stringify(next)});
+    await again(${JSON.stringify(next)});
+    win.webContents.emit('render-process-gone');
+    await again(${JSON.stringify(next)});
+    win.webContents.emit('did-fail-load', {}, -102, '', '', true);
+    await again(${JSON.stringify(next)});
+    await again('https://example.com/');
+  `);
+  assert.deepEqual(r.named('load').map((c) => c[1]), [URL_, next, next, next], r.stderr);
+  assert.equal(r.named('window').length, 1);
+});
+
+test("desktop: the window's lock is the home's own and is released when it closes", async () => {
+  const r = desktop("win.emit('closed'); app.emit('window-all-closed');");
+  assert.equal(r.calls[0][0], 'lock');
+  assert.equal(r.calls[0][1], '/h/run/window');
+  assert.deepEqual(r.named('window'), [['window', join('/cfg', 'tcb')]], "the page's settings stay in their folder");
+  assert.deepEqual(r.calls.slice(-2), [['release'], ['quit']]);
+
+  // tcb app gives each home a folder of its own
+  const dirs: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    const f = fakes('echo "$TCB_LOCK_DIR" >&2\ntouch "$TCB_READY_FILE"');
+    const w = await launchApp(URL_, f.home, f);
+    dirs.push(readFileSync(w.log, 'utf8').trim());
+    assert.equal(dirs[i], join(f.home, 'run', 'window'));
+    assert.ok(statSync(dirs[i]).isDirectory());
+  }
+  assert.notEqual(dirs[0], dirs[1]);
+});
+
+test('desktop: a warning about a page that did not load names no address', () => {
+  const r = desktop(`process.emitWarning('Failed to load URL: ${URL_} with error: ERR_CONNECTION_REFUSED', 'electron'); await wait(20);`);
+  assert.match(r.stderr, /electron: Failed to load URL: <address> with error: ERR_CONNECTION_REFUSED/);
+  assert.doesNotMatch(r.stderr, new RegExp(TOKEN));
 });
