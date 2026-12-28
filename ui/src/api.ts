@@ -287,3 +287,11 @@ export function plain(text: string): string {
 /** The repositories of a row, by short name. */
 export const repoNames = (r: { repo: string | null; repos?: string[] }): string[] => (r.repos ?? [r.repo]).flatMap((x) => repoName(x) ?? []);
 export const repoName = (r: string | null) => (r ? (r.split(/[/:]/).at(-1) ?? r) : null);
+/** UI-32: the items whose title or number has every word; an item whose number is what you typed comes first. */
+export function findItems<T extends { id: number; key: string; ext_key: string | null; title: string }>(rows: T[], typed: string): T[] {
+  const q = typed.trim().toLowerCase();
+  const parts = q.split(/\s+/);
+  const exact = (r: T) => [String(r.id), r.key.toLowerCase(), r.ext_key?.toLowerCase()].includes(q);
+  const found = rows.filter((r) => parts.every((w) => `${r.key} ${r.ext_key ?? ''} ${r.title}`.toLowerCase().includes(w)));
+  return [...found.filter(exact), ...found.filter((r) => !exact(r))];
+}

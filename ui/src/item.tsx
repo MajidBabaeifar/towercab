@@ -35,10 +35,10 @@ function Title({ text }: { text: string }) {
   );
 }
 
-type OpSpec = { action: string; title: string; text: string; arg?: { label: string; options?: { id: string; label: string }[]; placeholder?: string }; confirm: string; done: string; danger?: boolean };
+type OpSpec = { action: string; title: string; text: string; arg?: { label: string; value?: string; options?: { id: string; label: string }[]; placeholder?: string }; confirm: string; done: string; danger?: boolean };
 
 function OpDialog({ d, state, spec, onClose, reload }: { d: Detail; state: State | null; spec: OpSpec; onClose: () => void; reload: () => void }) {
-  const [arg, setArg] = useState(spec.arg?.options?.[0]?.id ?? '');
+  const [arg, setArg] = useState(spec.arg?.value ?? spec.arg?.options?.[0]?.id ?? '');
   const [reason, setReason] = useState('');
   // UI-32: the whole list, as it should be from now on
   const ordering = spec.action === 'run_after';
@@ -58,6 +58,7 @@ function OpDialog({ d, state, spec, onClose, reload }: { d: Detail; state: State
           <span>{spec.arg.label}</span>
           {spec.arg.options ? (
             <select value={arg} onChange={(e) => setArg((e.target as HTMLSelectElement).value)}>
+              {!arg && <option value="">Pick one</option>}
               {spec.arg.options.map((o) => (
                 <option value={o.id}>{o.label}</option>
               ))}
@@ -97,7 +98,7 @@ function opSpecs(d: Detail, state: State | null): OpSpec[] {
   }
   if (steps.length) out.push({ action: 'rerun', title: 'Run a step again', text: 'Stops the step if it is running and starts it fresh.', arg: { label: 'Step', options: steps.map((s) => ({ id: s, label: s })) }, confirm: 'Run step again', done: 'Step runs again' });
   if (stageIds.length > 1) out.push({ action: 'goto', title: 'Move to another stage', text: `Its stages, in order: ${stages.join(', ')}.`, arg: { label: 'Stage', options: stageIds.map((s) => ({ id: s, label: d.steps.find((x) => x.stage === s)?.stage_title ?? s })) }, confirm: 'Move item', done: 'Moved' });
-  if (levels.length) out.push({ action: 'set_autonomy', title: 'Change its level', text: 'The level decides which approvals wait for you.', arg: { label: 'Level', options: levels.map((l) => ({ id: l, label: notes[l] ? `${l}: ${notes[l]}` : l })) }, confirm: 'Change level', done: 'Level changed' });
+  if (levels.length) out.push({ action: 'set_autonomy', title: 'Change its level', text: 'The level decides which approvals wait for you.', arg: { label: 'Level', value: levels.includes(d.autonomy) ? d.autonomy : '', options: levels.map((l) => ({ id: l, label: notes[l] ? `${l}: ${notes[l]}` : l })) }, confirm: 'Change level', done: 'Level changed' });
   out.push({ action: 'upgrade', title: 'Use the latest flow', text: 'Moves this item onto the newest version of your flow file, keeping its place.', confirm: 'Use latest flow', done: 'Uses the latest flow' });
   out.push({ action: 'note', title: 'Add a note', text: 'A note for yourself and the agents, kept in the history.', arg: { label: 'Note', placeholder: 'What should be remembered?' }, confirm: 'Add note', done: 'Note added' });
   out.push({ action: 'cancel', title: 'Cancel this item', text: 'Stops its agents and ends the item. Its branch and any pull request stay as they are.', confirm: 'Cancel item', done: 'Cancelled', danger: true });

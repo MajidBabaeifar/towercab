@@ -481,11 +481,26 @@ The page says what an item waits for, and what waits for it.
 You can say what an item runs after when you make it, and change it while it waits.
 
 - New item has an optional field Run after, with the unfinished items to pick from; several can be
-  picked. Without unfinished items there is no such field.
+  picked and removed again. Without unfinished items there is no such field.
+- The field opens a list that is exactly as wide as itself, over the page and inside the window. Typing
+  narrows it by title or item number; an item whose number is what you typed comes first.
+- A title in the list takes at most two lines. The row under the mouse or reached by keyboard shows its
+  whole title in place, over its neighbours, so no row moves. On a screen without a mouse (`hover: none`)
+  every title is whole. The title of a picked item wraps.
+- A title taller than the list scrolls in place, with the wheel or the arrow keys, before the list goes on.
+- A click picks the item whose title you see there. Only the arrow keys and typing scroll the list to the
+  chosen row; Show more and news from the server leave it where you scrolled it.
+- The arrow keys, Enter and Escape work in the list; Escape or a click elsewhere closes only the list, not
+  the dialog. The field is a `combobox` and the list a `listbox` with a label.
 - While an item waits, its Actions menu and the palette have Change what it runs after (the same
   field, filled with the list as it is) and Start now. A refusal, such as a circle, shows in the form.
+- Change its level, in the same menu, opens on the level the item has. If the flow does not have that
+  level, none is chosen.
 - Verified by: `order: the page is told what an item runs after and what waits for it`,
-  `manual: Run after in New item, and both entries in the Actions menu`
+  `ui: typing in Run after finds items by title or number`,
+  `ui: Change its level opens on the item's level`,
+  `manual: Run after in New item and in the Actions menu, with long titles, by mouse, keyboard and touch, at 1280 px and 360 px, light and dark`,
+  `manual: scroll the Run after list, make an item with tcb, then click a row; type a letter, scroll to the end and press Show more`
 
 ### UI-36 · Towercab itself
 
@@ -655,7 +670,7 @@ A long list starts short, and the address says what you see.
 - Lists start with a part and have Show more: a rail section (20), cards, items and schedules on Today
   (8 each), history (30 entries), stages in the results (6), messages (the latest 10), changed files
   (20), the lines of a file's diff (400), agents (10), the bars of a chart by row (12), reasons (8), the
-  items behind a figure (20) and search (40).
+  items behind a figure (20), search (40) and the items to run after (40).
   The open item and the chosen agent are always among those shown.
 - The item filter and the filters of Observability (UI-41) are in the address (UI-7), so a reload or a shared
   link shows the same view. The filter stays while you move between items, also

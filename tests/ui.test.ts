@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { METRICS } from '../src/metrics.ts';
-import { besideStage, parseHash, readFilter, writeFilter } from '../ui/src/api.ts';
+import { besideStage, findItems, parseHash, readFilter, writeFilter } from '../ui/src/api.ts';
 
 const SRC = 'ui/src';
 const css = readFileSync(join(SRC, 'style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -74,4 +74,23 @@ test('ui: the item filter is read from the address and kept in it', () => {
       else delete (globalThis as Record<string, unknown>)[k];
     }
   }
+});
+
+test('ui: typing in Run after finds items by title or number', () => {
+  const row = (id: number, title: string, ext_key: string | null = null) => ({ id, key: `WI-${id}`, ext_key, title });
+  const rows = [row(76, 'Read the full titles'), row(70, 'Export invoices as PDF', 'SHOP-9'), row(7, 'Sort invoices by date')];
+  const ids = (q: string) => findItems(rows, q).map((r) => r.id);
+  assert.deepEqual(ids(' '), [76, 70, 7]);
+  assert.deepEqual(ids('INVOICES'), [70, 7]);
+  assert.deepEqual(ids('date invoices'), [7]);
+  assert.deepEqual(ids('7'), [7, 76, 70], 'the item with that number comes first');
+  assert.deepEqual(ids('wi-70'), [70]);
+  assert.deepEqual(ids('shop-9'), [70]);
+  assert.deepEqual(ids('nothing like it'), []);
+});
+
+test("ui: Change its level opens on the item's level", () => {
+  const item = pages.find((p) => p.f === 'item.tsx')?.text ?? '';
+  assert.ok(item.includes("value: levels.includes(d.autonomy) ? d.autonomy : ''"));
+  assert.ok(item.includes("useState(spec.arg?.value ?? spec.arg?.options?.[0]?.id ?? '')"));
 });

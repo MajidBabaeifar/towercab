@@ -1,8 +1,8 @@
 // Small shared pieces: state dots, the stage stepper, buttons that show they are working, dialogs.
 
 import type { ComponentChildren } from 'preact';
-import { useEffect, useId, useRef, useState } from 'preact/hooks';
-import { go, type After, type Glyph, type Progress, type State } from './api.ts';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { findItems, go, type After, type Glyph, type Progress, type Row, type State } from './api.ts';
 
 const DOT_TITLE: Record<string, string> = { needs_you: 'needs you', working: 'working', idle: 'quiet', waiting: 'waiting', done: 'done', asleep: 'asleep', crashed: 'stopped unexpectedly', stopped: 'stopped' };
 export function Dot({ s }: { s: Glyph | 'waiting' | 'stopped' | string }) {
@@ -120,37 +120,229 @@ export function AfterPicker({ state, value, onChange, self }: { state: State | n
   const rows = (state?.sections ?? []).filter((s) => s.id !== 'done').flatMap((s) => s.items);
   const left = rows.filter((r) => r.key !== self && !value.some((v) => v.id === r.key)).sort((a, b) => b.id - a.id);
   if (!left.length && !value.length) return null; // nothing to wait for (UI-34)
+  // the server's label of an item it already runs after is shortened
+  const whole = (v: { id: string; label: string }) => {
+    const r = rows.find((x) => x.key === v.id);
+    return r ? `${r.key}: ${r.title}` : v.label;
+  };
   return (
     <div class="field">
       <span>Run after (optional)</span>
       {value.map((v) => (
         <div class="after-pick">
-          <span>{v.label}</span>
+          <span>{whole(v)}</span>
           <button type="button" class="ghost" aria-label={`Remove ${v.id}`} onClick={() => onChange(value.filter((x) => x.id !== v.id))}>
             ✕
           </button>
         </div>
       ))}
-      {left.length > 0 && (
-        <select
-          aria-label="Run after"
-          value=""
-          onChange={(e) => {
-            const el = e.target as HTMLSelectElement;
-            const r = left.find((x) => x.key === el.value);
-            el.value = '';
-            if (r) onChange([...value, { id: r.key, label: `${r.key}: ${r.title}` }]);
+      {left.length > 0 && <ItemList rows={left} placeholder={value.length ? 'Find another item' : 'Find an unfinished item'} onPick={(r) => onChange([...value, { id: r.key, label: `${r.key}: ${r.title}` }])} />}
+    </div>
+  );
+}
+
+/** UI-32: a field that finds an item, and its list. The list lies over the page, as wide as the field.
+ * Rows keep their size: the whole title of the chosen row lies over its neighbours, and one that is
+ * taller than the list scrolls in it. */
+function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: string; onPick: (r: Row) => void }) {
+  const id = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  const above = useRef(false);
+  // the keys scroll the list; the row that then lies under a resting mouse is not chosen
+  const keyed = useRef(false);
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  // by key: the list can change while it is open
+  const [on, setOn] = useState<string | null>(null);
+  const list = findItems(rows, q);
+  const at = Math.max(0, list.findIndex((r) => r.key === on));
+  const { shown, more } = useMore(list, 40, at);
+
+  const place = () => {
+    const [f, p] = [field.current, pop.current];
+    if (!f || !p) return;
+    const box = f.getBoundingClientRect();
+    p.style.left = `${box.left}px`;
+    p.style.width = `${box.width}px`;
+    const ul = p.querySelector('ul');
+    // the list is never lower than its longest title, so that one is not cut when few rows are left
+    const tallest = ul ? Math.max(0, ...[...ul.querySelectorAll('.two')].map((t) => t.scrollHeight + 14)) : 0;
+    if (ul) ul.style.minHeight = `${Math.min(318, tallest)}px`;
+    // what can be seen: a phone's keyboard covers part of the window
+    const top = visualViewport?.offsetTop ?? 0;
+    const end = top + (visualViewport?.height ?? innerHeight);
+    const [over, under] = [box.top - top - 12, end - box.bottom - 12];
+    const need = Math.min(320, p.scrollHeight + 2);
+    if (!p.matches(':popover-open')) {
+      p.showPopover();
+      return place(); // it has a size only now
+    }
+    if (!p.dataset.placed) above.current = under < need && over > under;
+    p.dataset.placed = 'yes';
+    const most = Math.max(80, Math.min(320, above.current ? over : under));
+    p.style.maxHeight = `${most}px`;
+    if (ul) ul.style.minHeight = `${Math.min(most - 2, tallest)}px`;
+    p.style.top = `${above.current ? box.top - 4 - p.offsetHeight : box.bottom + 4}px`;
+    cover();
+  };
+  /** Lays the whole title over its row, inside the part of the list you see; not when the row is out of sight. */
+  const cover = () => {
+    const p = pop.current;
+    const whole = p?.querySelector<HTMLElement>('.whole');
+    const row = whole?.parentElement;
+    if (!p || !whole || !row) return;
+    const [from, to] = [p.scrollTop, p.scrollTop + p.clientHeight];
+    const seen = row.offsetTop < to && row.offsetTop + row.offsetHeight > from;
+    whole.style.visibility = seen ? '' : 'hidden';
+    if (!seen) {
+      whole.style.top = '0';
+      return;
+    }
+    whole.style.maxHeight = `${p.clientHeight}px`;
+    whole.style.top = `${Math.max(from, Math.min(row.offsetTop, to - whole.offsetHeight)) - row.offsetTop}px`;
+  };
+  /** The whole title when it is what you see at this point. */
+  const wholeAt = (e: MouseEvent) => {
+    const whole = pop.current?.querySelector<HTMLElement>('.whole');
+    const box = whole?.getBoundingClientRect();
+    if (!whole || !box?.height || whole.style.visibility === 'hidden') return null;
+    return e.clientX >= box.left && e.clientX < box.right && e.clientY >= box.top && e.clientY < box.bottom ? whole : null;
+  };
+  /** Scrolls a title that is taller than the list; false when it is already at that end. */
+  const read = (whole: HTMLElement | null | undefined, by: number) => {
+    const before = whole?.scrollTop;
+    whole?.scrollBy(0, by);
+    return whole?.scrollTop !== before;
+  };
+  const reveal = () => {
+    pop.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+    cover();
+  };
+  useLayoutEffect(() => {
+    if (open) place();
+  });
+  // only a choice by the keys or by typing scrolls the list, never a page that renders again
+  useLayoutEffect(() => {
+    if (open && keyed.current) reveal();
+  }, [open, on, q]);
+  useEffect(() => {
+    if (!open) return;
+    const moved = (e: Event) => (pop.current?.contains(e.target as Node | null) ? cover() : place());
+    addEventListener('scroll', moved, true);
+    addEventListener('resize', moved);
+    visualViewport?.addEventListener('resize', moved);
+    visualViewport?.addEventListener('scroll', moved);
+    return () => {
+      removeEventListener('scroll', moved, true);
+      removeEventListener('resize', moved);
+      visualViewport?.removeEventListener('resize', moved);
+      visualViewport?.removeEventListener('scroll', moved);
+    };
+  }, [open]);
+
+  const show = () => {
+    if (open) return;
+    keyed.current = false;
+    setOn(list[0]?.key ?? null);
+    setOpen(true);
+  };
+  const close = () => {
+    setOpen(false);
+    setQ('');
+  };
+  const pick = (r?: Row) => {
+    if (!r) return;
+    close();
+    onPick(r);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.isComposing) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) return show();
+      keyed.current = true;
+      const by = e.key === 'ArrowDown' ? 1 : -1;
+      const whole = pop.current?.querySelector<HTMLElement>('.whole');
+      if (whole?.style.visibility !== 'hidden' && read(whole, by * 60)) return;
+      const next = list[Math.max(0, Math.min(list.length - 1, at + by))]?.key ?? null;
+      if (next === on) reveal();
+      setOn(next);
+    } else if (open && e.key === 'Enter') {
+      e.preventDefault();
+      pick(list[at]);
+    } else if (open && e.key === 'Escape') close();
+  };
+  return (
+    <>
+      <input
+        ref={field}
+        role="combobox"
+        aria-label="Run after"
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-activedescendant={open && list.length ? `${id}-${list[at].key}` : undefined}
+        autocomplete="off"
+        value={q}
+        placeholder={placeholder}
+        onClick={show}
+        onBlur={close}
+        onKeyDown={onKey}
+        onInput={(e) => {
+          const typed = (e.target as HTMLInputElement).value;
+          setQ(typed);
+          show();
+          keyed.current = true;
+          setOn(findItems(rows, typed)[0]?.key ?? null);
+        }}
+      />
+      {open && (
+        // the field keeps the focus
+        <div
+          ref={pop}
+          popover="manual"
+          class="pick-list"
+          onMouseDown={(e) => e.preventDefault()}
+          onWheel={(e) => {
+            if (read(wholeAt(e), e.deltaMode ? e.deltaY * 20 : e.deltaY)) e.preventDefault();
+            else keyed.current = false;
           }}
         >
-          <option value="">{value.length ? 'Add another item…' : 'Pick an unfinished item…'}</option>
-          {left.map((r) => (
-            <option value={r.key}>
-              {r.key}: {r.title.length > 90 ? `${r.title.slice(0, 89)}…` : r.title}
-            </option>
-          ))}
-        </select>
+          {list.length > 0 && (
+            <ul id={id} role="listbox" aria-label="Unfinished items">
+              {shown.map((r, i) => (
+                <li
+                  key={r.key}
+                  id={`${id}-${r.key}`}
+                  role="option"
+                  aria-selected={i === at}
+                  aria-setsize={list.length}
+                  aria-posinset={i + 1}
+                  // what you see is what you pick; a click without a pointer (detail 0) means the row itself
+                  onClick={(e) => pick(e.detail && wholeAt(e) ? list[at] : r)}
+                  onMouseMove={(e) => {
+                    if (e.movementX || e.movementY) keyed.current = false;
+                    if (!keyed.current && i !== at) setOn(r.key);
+                  }}
+                >
+                  <span class="two">
+                    {r.key}: {r.title}
+                  </span>
+                  {i === at && (
+                    <span class="whole" aria-hidden="true" tabIndex={-1}>
+                      {r.key}: {r.title}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {more}
+          <div role="status">{list.length === 0 && <p class="muted">No unfinished item matches.</p>}</div>
+        </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -181,20 +373,23 @@ export function Act({ onAct, children, class: cls, title, disabled }: { onAct: (
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  const shut = useRef(onClose);
+  shut.current = onClose;
+  // once: the page renders again on every event, and that must not take the focus from the field you are in
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // an open hint closes first
-      if (e.key === 'Escape' && !document.querySelector('.hint-p:popover-open')) {
+      // an open hint or list closes first
+      if (e.key === 'Escape' && !document.querySelector('.hint-p:popover-open, .pick-list:popover-open')) {
         e.stopPropagation();
-        onClose();
+        shut.current();
       }
     };
     addEventListener('keydown', onKey, true);
     (ref.current?.querySelector('[autofocus], textarea, input, select, button.primary') as HTMLElement | null)?.focus();
     return () => removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  }, []);
   return (
-    <div class="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div class="scrim" onMouseDown={(e) => e.target === e.currentTarget && !document.querySelector('.pick-list:popover-open') && onClose()}>
       <div class={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-label={title} ref={ref}>
         <div class="modal-h">
           <h2>{title}</h2>
