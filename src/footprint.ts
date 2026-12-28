@@ -7,7 +7,7 @@ import { DAY, HOUR, periodWords } from './util/span.ts';
 const MIN = 60_000;
 const MB = 1024 * 1024;
 /** a reading older than this is not "now" */
-const FRESH = 3 * MIN;
+export const FRESH = 3 * MIN;
 
 type What = 'cpu' | 'mem';
 

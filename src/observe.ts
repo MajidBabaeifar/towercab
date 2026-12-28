@@ -397,7 +397,7 @@ export function observeFacts(all: Facts, o: ReportOptions): Report {
       missing: null,
       few: tasksOf(mine) < FEW,
       notes,
-      points: m.name === 'repositories_scheduled' ? [] : series(m, mine),
+      points: m.state ? [] : series(m, mine),
       rows: m.by.length
         ? rowsOf(m, mine).map((g) => {
             const v = valueOf(m, g.xs, weeks) as Value;

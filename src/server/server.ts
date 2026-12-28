@@ -1,7 +1,7 @@
 // Local HTTP + WebSocket API (SAF-1, UI-*, CLI-*). Binds 127.0.0.1, a token kept across restarts, Host/Origin check.
 
-import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -13,10 +13,10 @@ import { formatDiagnostic, INTERVIEW_STAGE } from '../config/load.ts';
 import { activityOf, informText, notable, stageTitle } from '../engine/explain.ts';
 import { isWaiting, pendingOf } from '../engine/order.ts';
 
-/** SAF-1: the token of the last start, so open windows keep working after a restart. */
-function keptToken(runDir: string): string | null {
+/** A key kept in the run folder. SAF-1: the token of the last start, so open windows keep working after a restart. */
+function keptToken(runDir: string, name = 'server.token'): string | null {
   try {
-    const t = readFileSync(join(runDir, 'server.token'), 'utf8').trim();
+    const t = readFileSync(join(runDir, name), 'utf8').trim();
     return /^[A-Za-z0-9_-]{24,}$/.test(t) ? t : null;
   } catch {
     return null;
@@ -27,6 +27,7 @@ import { OpError, runOp, SECTION_TITLES, type OpAction, type Section, upgradeAll
 import { loadSource, parseLine } from '../engine/sources.ts';
 import { selfReport } from '../footprint.ts';
 import { observe, parseSince } from '../observe.ts';
+import { OfferedMetrics } from '../prometheus.ts';
 import { FINAL, type Item } from '../store.ts';
 import { codeCommit, staleNotice } from '../util/commit.ts';
 
@@ -34,6 +35,8 @@ const UI_DIST = resolve(fileURLToPath(import.meta.url), '../../../ui/dist');
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' };
 /** A cancelled or dropped item older than this leaves the lists (CLI-13). */
 const OLD_AFTER = 24 * 3600_000;
+/** SAF-9: how soon a deleted key file is made anew */
+const KEY_CHECK_MS = 2000;
 
 export interface ServeOpts {
   port?: number;
@@ -52,6 +55,13 @@ export class WfServer {
   private codeNow = { at: 0, commit: null as string | null };
   private clients = new Set<WebSocket>();
   private changeTimer?: NodeJS.Timeout;
+  /** MET-80: made at the first reading, so a flow that does not offer its figures has none */
+  private offered?: OfferedMetrics;
+  /** SAF-9: looks after the key file while the server runs */
+  private keyTimer?: NodeJS.Timeout;
+  private closed = false;
+  /** why the key could not be kept, said once */
+  private keyError: string | null = null;
 
   constructor(e: Engine, hub: Hub, o: ServeOpts = {}) {
     this.e = e;
@@ -69,7 +79,10 @@ export class WfServer {
       }
       this.wss.handleUpgrade(req, sock, head, (ws) => this.onSocket(ws));
     });
-    e.on('changed', () => this.notify());
+    e.on('changed', () => {
+      this.keepMetricsKey();
+      this.notify();
+    });
     e.sessions.on('data', (id: string, data: string) => {
       for (const c of this.clients) if ((c as WsState).attached === id) send(c, { t: 'data', session: id, data });
     });
@@ -89,11 +102,14 @@ export class WfServer {
     this.e.url = () => `http://127.0.0.1:${this.port}`;
     this.e.token = this.token;
     this.e.writeToken(this.token);
+    this.keepMetricsKey();
     writeFileSync(join(this.e.runDir, 'server.json'), JSON.stringify({ port: this.port, pid: process.pid, args }), { mode: 0o600 });
     return this.port;
   }
 
   async close() {
+    this.closed = true;
+    clearInterval(this.keyTimer);
     for (const c of this.clients) c.close();
     this.wss.close();
     await new Promise<void>((r) => this.http.close(() => r()));
@@ -115,11 +131,18 @@ export class WfServer {
 
   // ------------------------------------------------------------ security (SAF-1)
 
-  private reject(req: IncomingMessage): { status: number; msg: string } | null {
+  /** Only this computer, and no web page of another address. */
+  private foreign(req: IncomingMessage): { status: number; msg: string } | null {
     const okHosts = [`127.0.0.1:${this.port}`, `localhost:${this.port}`];
     if (!okHosts.includes(String(req.headers.host ?? ''))) return { status: 403, msg: 'Forbidden host' };
     const origin = req.headers.origin;
     if (origin && !okHosts.map((h) => `http://${h}`).includes(origin)) return { status: 403, msg: 'Forbidden origin' };
+    return null;
+  }
+
+  private reject(req: IncomingMessage): { status: number; msg: string } | null {
+    const foreign = this.foreign(req);
+    if (foreign) return foreign;
     const url = new URL(req.url ?? '/', 'http://x');
     const auth = String(req.headers.authorization ?? '');
     const cookie = /(?:^|;\s*)tcb_token=([^;]+)/.exec(String(req.headers.cookie ?? ''))?.[1];
@@ -128,10 +151,62 @@ export class WfServer {
     return null;
   }
 
+  // ------------------------------------------------------------ figures for a collector (MET-81, SAF-9)
+
+  /** The key that reads the figures and nothing else; made anew when its file is gone. */
+  private metricsKey(): string {
+    const file = join(this.e.runDir, 'metrics.key');
+    if (existsSync(file) && statSync(file).mode & 0o077) chmodSync(file, 0o600);
+    const kept = keptToken(this.e.runDir, 'metrics.key');
+    if (kept) return kept;
+    const key = randomBytes(24).toString('base64url');
+    writeFileSync(file, key, { mode: 0o600 });
+    return key;
+  }
+
+  /** The key is there as soon as the flow offers its figures, so a collector can be pointed at it. */
+  private keepMetricsKey() {
+    if (this.closed || !this.e.latest?.wf.offer_metrics) {
+      clearInterval(this.keyTimer);
+      this.keyTimer = undefined;
+      return;
+    }
+    // a collector that cannot read the file asks for nothing, so a deleted key has to come back by itself
+    this.keyTimer ??= setInterval(() => this.keepMetricsKey(), KEY_CHECK_MS).unref();
+    try {
+      if (!existsSync(join(this.e.runDir, 'metrics.key'))) this.metricsKey();
+      this.keyError = null;
+    } catch (err) {
+      // the work goes on; a collector that reads the address is told the same
+      const why = (err as Error).message;
+      if (why !== this.keyError) console.error(`tcb: the key for /metrics could not be kept: ${why}`);
+      this.keyError = why;
+    }
+  }
+
+  private metrics(req: IncomingMessage, res: ServerResponse) {
+    const say = (status: number, msg: string, headers: Record<string, string> = {}) => void res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', ...headers }).end(`${msg}\n`);
+    const foreign = this.foreign(req);
+    if (foreign) return say(foreign.status, foreign.msg);
+    if (!this.e.latest?.wf.offer_metrics) return say(404, "This flow does not offer its figures. Set `offer_metrics: true` in the flow's settings to switch that on.");
+    try {
+      const given = Buffer.from(String(req.headers.authorization ?? ''));
+      const wanted = Buffer.from(`Bearer ${this.metricsKey()}`);
+      if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return say(401, 'Send the key in run/metrics.key of the flow as a Bearer token.', { 'www-authenticate': 'Bearer' });
+      if (req.method !== 'GET') return say(405, 'The figures can only be read (GET).', { allow: 'GET' });
+      this.offered ??= new OfferedMetrics(this.e.store);
+      const body = this.offered.read(this.e.now());
+      res.writeHead(200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8', 'cache-control': 'no-store' }).end(body);
+    } catch (err) {
+      say(500, `Towercab could not work out the figures: ${(err as Error).message}`);
+    }
+  }
+
   // ------------------------------------------------------------ HTTP
 
   private async handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://x');
+    if (url.pathname === '/metrics') return this.metrics(req, res);
     const why = this.reject(req);
     if (why) {
       res.writeHead(why.status, { 'content-type': 'text/plain' }).end(`${why.msg}\n`);

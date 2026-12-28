@@ -28,6 +28,8 @@ export interface Sample {
   /** the row's labels, in the order of `by` */
   row: string[];
   agents?: string[];
+  /** the repository it happened in, when that is known apart from its item */
+  repo?: string | null;
 }
 
 /** For a metric that is a state, not an event: one stretch in which a task or agent was there. */
@@ -65,6 +67,8 @@ export interface Metric {
   agent?: boolean;
   /** recorded only from the first start that knows ENG-40: the figure says from when */
   recorded?: boolean;
+  /** what is so now, not something that happened: it has no series and no running total */
+  state?: boolean;
   /** said when its facts are there but nothing of this kind happened */
   none: string;
   /** what else must be there before it can be measured, when it is not; null when it can be */
@@ -764,7 +768,7 @@ export const METRICS: Metric[] = [
     from: 'github',
     playbook: [2],
     none: 'No pull request was merged or closed in this time.',
-    of: (f) => f.prs.filter((p) => p.state !== 'OPEN').map((p) => ({ ts: p.merged_at ?? p.closed_at ?? f.now, v: p.state === 'MERGED' ? 1 : 0, item: p.item, row: [] })),
+    of: (f) => f.prs.filter((p) => p.state !== 'OPEN').map((p) => ({ ts: p.merged_at ?? p.closed_at ?? f.now, v: p.state === 'MERGED' ? 1 : 0, item: p.item, row: [], repo: p.repo })),
   },
   {
     name: 'changes_reverted',
@@ -776,7 +780,7 @@ export const METRICS: Metric[] = [
     panel: 'merge',
     from: 'github',
     none: 'No pull request was merged in this time.',
-    of: (f) => f.prs.filter((p) => p.merged_at !== null).map((p) => ({ ts: p.merged_at as number, v: p.reverted_at === null ? 0 : 1, item: p.item, row: [] })),
+    of: (f) => f.prs.filter((p) => p.merged_at !== null).map((p) => ({ ts: p.merged_at as number, v: p.reverted_at === null ? 0 : 1, item: p.item, row: [], repo: p.repo })),
   },
   {
     name: 'change_failures',
@@ -810,7 +814,7 @@ export const METRICS: Metric[] = [
     playbook: [29],
     lacks: (f) => (f.deployments.length || !f.prs.length ? null : 'GitHub knows no deployments of these repositories. A deploy that creates a GitHub Deployment fills this.'),
     none: 'Nothing was deployed in this time.',
-    of: (f) => production(f).filter((d) => worked(d.state)).map((d) => ({ ts: d.created_at, v: 1, item: f.prs.find((p) => p.merge_sha === d.sha)?.item ?? null, row: [] })),
+    of: (f) => production(f).filter((d) => worked(d.state)).map((d) => ({ ts: d.created_at, v: 1, item: f.prs.find((p) => p.merge_sha === d.sha)?.item ?? null, row: [], repo: d.repo })),
   },
   {
     name: 'merge_to_deployment',
@@ -890,7 +894,7 @@ export const METRICS: Metric[] = [
     // it got out as soon as one of the task's repositories had it
     of: (f, all) => [
       ...f.runs.filter((r) => isBack(r) && !!stage(f, r)?.judge).map((r) => ({ ts: r.end as number, v: 1, item: r.item, row: [] })),
-      ...f.outside.filter((x) => x.item && x.ts >= Math.min(...merges(all, x.item), x.item.ended ?? Infinity)).map((x) => ({ ts: x.ts, v: 0, item: x.item, row: [] })),
+      ...f.outside.filter((x) => x.item && x.ts >= Math.min(...merges(all, x.item), x.item.ended ?? Infinity)).map((x) => ({ ts: x.ts, v: 0, item: x.item, row: [], repo: x.repo })),
     ],
   },
   {
@@ -907,7 +911,7 @@ export const METRICS: Metric[] = [
     none: 'No incident came from an item with an approval in this time.',
     of: (f) => {
       const ok = new Set(f.approvals.filter((a) => a.by && a.as_is).map((a) => a.item.id));
-      return kinds(f, 'incident').filter((x) => x.item && ok.has(x.item.id)).map((x) => ({ ts: x.ts, v: 1, item: x.item, row: [] }));
+      return kinds(f, 'incident').filter((x) => x.item && ok.has(x.item.id)).map((x) => ({ ts: x.ts, v: 1, item: x.item, row: [], repo: x.repo }));
     },
   },
   {
@@ -968,7 +972,7 @@ export const METRICS: Metric[] = [
       return kinds(f, 'incident').filter((x) => x.type).map((x) => {
         const again = seen.has(x.type as string);
         seen.add(x.type as string);
-        return { ts: x.ts, v: again ? 1 : 0, item: x.item ?? x.made, row: [] };
+        return { ts: x.ts, v: again ? 1 : 0, item: x.item ?? x.made, row: [], repo: x.repo };
       });
     },
   },
@@ -982,6 +986,7 @@ export const METRICS: Metric[] = [
     panel: 'merge',
     from: 'records',
     playbook: [33],
+    state: true,
     none: 'No item works on a repository yet.',
     of: (f) => {
       const on = new Set([...([...f.versions.values()].at(-1)?.schedules.values() ?? [])].flat());
@@ -1001,7 +1006,7 @@ export const METRICS: Metric[] = [
     playbook: [35],
     lacks: lacksPlugin('findings'),
     none: 'No finding came in in this time.',
-    of: (f) => kinds(f, 'finding').map((x) => ({ ts: x.ts, v: 1, item: x.item ?? x.made, row: [x.found_by ?? 'not said'] })),
+    of: (f) => kinds(f, 'finding').map((x) => ({ ts: x.ts, v: 1, item: x.item ?? x.made, row: [x.found_by ?? 'not said'], repo: x.repo })),
   },
   {
     name: 'findings_per_scan',

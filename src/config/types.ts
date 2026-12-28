@@ -271,6 +271,8 @@ export interface Workflow {
   facts?: Record<string, FactsDef>;
   /** WF-36: a number a step reports (`name`, or `step.name`) → the playbook metric it stands for */
   stands_for?: Record<string, string>;
+  /** WF-37: the figures can be read at `/metrics` of the local server; absent when they cannot */
+  offer_metrics?: true;
   actors: Record<string, ActorDef>;
   adapters: Record<string, AdapterDef>;
   autonomy: {

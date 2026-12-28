@@ -35,6 +35,6 @@ Status line: `Draft` = agreed, not built. `Live: <IDs>` lists the built rows.
 | [ui.md](ui.md) | UI | The page (desktop app or browser): sidebar, header, terminal, shortcuts, deep links |
 | [cli.md](cli.md) | CLI | The `tcb` command |
 | [repos.md](repos.md) | REPO | Naming repositories, git hosts, the clone cache, worktree cleanup |
-| [safety.md](safety.md) | SAF | Local-only server, token, what each agent may reach (push, network, secrets), env filtering |
-| [metrics.md](metrics.md) | MET | Where a flow is stuck and why, from what tcb records, GitHub and the flow's plugins, and what Towercab itself uses |
+| [safety.md](safety.md) | SAF | Local-only server, token, the key for the figures, what each agent may reach (push, network, secrets), env filtering |
+| [metrics.md](metrics.md) | MET | Where a flow is stuck and why, from what tcb records, GitHub and the flow's plugins, what Towercab itself uses, and the figures for the person's own Grafana |
 | [delivery.md](delivery.md) | DEL | The delivery example in `examples/delivery` |

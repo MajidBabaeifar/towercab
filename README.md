@@ -498,6 +498,21 @@ export function facts(options, { home }) {
 that caused it, `fixed_by` the item that repairs it, `found_by` who found it. See
 [specs/metrics.md](specs/metrics.md).
 
+### See it in your own Grafana
+
+If you already have a Grafana, it can show these figures beside everything else you watch. This is off
+until you add one line to `settings.yaml`:
+
+```yaml
+offer_metrics: true
+```
+
+Prometheus or Grafana Alloy on the same computer can then read numbers and names (of your flows, steps,
+approvals, agents, levels, repositories, sources and reported numbers) from Towercab, with a key of its own.
+Towercab sends nothing itself, but those names leave your computer if your collector sends them on. Titles,
+reasons, prompts and code are never in it. [docs/grafana](docs/grafana/README.md) has the dashboard to
+import and the configuration to copy.
+
 ## Safety
 
 Towercab runs on your machine and listens only on 127.0.0.1. By default an agent cannot push, cannot
