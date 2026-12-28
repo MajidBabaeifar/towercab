@@ -487,6 +487,9 @@ You can say what an item runs after when you make it, and change it while it wai
 - A title in the list takes at most two lines. The row under the mouse or reached by keyboard shows its
   whole title in place, over its neighbours, so no row moves. On a screen without a mouse (`hover: none`)
   every title is whole. The title of a picked item wraps.
+- A title taller than the list scrolls in place, with the wheel or the arrow keys, before the list goes on.
+- A click picks the item whose title you see there. Only the arrow keys and typing scroll the list to the
+  chosen row; Show more and news from the server leave it where you scrolled it.
 - The arrow keys, Enter and Escape work in the list; Escape or a click elsewhere closes only the list, not
   the dialog. The field is a `combobox` and the list a `listbox` with a label.
 - While an item waits, its Actions menu and the palette have Change what it runs after (the same
@@ -496,7 +499,8 @@ You can say what an item runs after when you make it, and change it while it wai
 - Verified by: `order: the page is told what an item runs after and what waits for it`,
   `ui: typing in Run after finds items by title or number`,
   `ui: Change its level opens on the item's level`,
-  `manual: Run after in New item and in the Actions menu, with long titles, by mouse, keyboard and touch, at 1280 px and 360 px, light and dark`
+  `manual: Run after in New item and in the Actions menu, with long titles, by mouse, keyboard and touch, at 1280 px and 360 px, light and dark`,
+  `manual: scroll the Run after list, make an item with tcb, then click a row; type a letter, scroll to the end and press Show more`
 
 ### UI-36 · Towercab itself
 

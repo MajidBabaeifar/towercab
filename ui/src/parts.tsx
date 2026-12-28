@@ -142,7 +142,8 @@ export function AfterPicker({ state, value, onChange, self }: { state: State | n
 }
 
 /** UI-32: a field that finds an item, and its list. The list lies over the page, as wide as the field.
- * Rows keep their size: the whole title of the chosen row lies over its neighbours. */
+ * Rows keep their size: the whole title of the chosen row lies over its neighbours, and one that is
+ * taller than the list scrolls in it. */
 function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: string; onPick: (r: Row) => void }) {
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
@@ -166,7 +167,8 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
     p.style.width = `${box.width}px`;
     const ul = p.querySelector('ul');
     // the list is never lower than its longest title, so that one is not cut when few rows are left
-    if (ul) ul.style.minHeight = `${Math.max(0, ...[...ul.querySelectorAll('.two')].map((t) => t.scrollHeight + 14))}px`;
+    const tallest = ul ? Math.max(0, ...[...ul.querySelectorAll('.two')].map((t) => t.scrollHeight + 14)) : 0;
+    if (ul) ul.style.minHeight = `${Math.min(318, tallest)}px`;
     // what can be seen: a phone's keyboard covers part of the window
     const top = visualViewport?.offsetTop ?? 0;
     const end = top + (visualViewport?.height ?? innerHeight);
@@ -178,22 +180,55 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
     }
     if (!p.dataset.placed) above.current = under < need && over > under;
     p.dataset.placed = 'yes';
-    p.style.maxHeight = `${Math.max(80, Math.min(320, above.current ? over : under))}px`;
+    const most = Math.max(80, Math.min(320, above.current ? over : under));
+    p.style.maxHeight = `${most}px`;
+    if (ul) ul.style.minHeight = `${Math.min(most - 2, tallest)}px`;
     p.style.top = `${above.current ? box.top - 4 - p.offsetHeight : box.bottom + 4}px`;
-    const row = p.querySelector<HTMLElement>('[aria-selected="true"]');
-    const whole = row?.querySelector<HTMLElement>('.whole');
-    if (!row || !whole) return;
-    if (keyed.current) row.scrollIntoView({ block: 'nearest' });
-    // measured from the list's padding box, like offsetTop
-    const lowest = p.scrollTop + p.clientHeight - whole.offsetHeight;
-    whole.style.top = `${Math.max(p.scrollTop, Math.min(row.offsetTop, lowest)) - row.offsetTop}px`;
+    cover();
+  };
+  /** Lays the whole title over its row, inside the part of the list you see; not when the row is out of sight. */
+  const cover = () => {
+    const p = pop.current;
+    const whole = p?.querySelector<HTMLElement>('.whole');
+    const row = whole?.parentElement;
+    if (!p || !whole || !row) return;
+    const [from, to] = [p.scrollTop, p.scrollTop + p.clientHeight];
+    const seen = row.offsetTop < to && row.offsetTop + row.offsetHeight > from;
+    whole.style.visibility = seen ? '' : 'hidden';
+    if (!seen) {
+      whole.style.top = '0';
+      return;
+    }
+    whole.style.maxHeight = `${p.clientHeight}px`;
+    whole.style.top = `${Math.max(from, Math.min(row.offsetTop, to - whole.offsetHeight)) - row.offsetTop}px`;
+  };
+  /** The whole title when it is what you see at this point. */
+  const wholeAt = (e: MouseEvent) => {
+    const whole = pop.current?.querySelector<HTMLElement>('.whole');
+    const box = whole?.getBoundingClientRect();
+    if (!whole || !box?.height || whole.style.visibility === 'hidden') return null;
+    return e.clientX >= box.left && e.clientX < box.right && e.clientY >= box.top && e.clientY < box.bottom ? whole : null;
+  };
+  /** Scrolls a title that is taller than the list; false when it is already at that end. */
+  const read = (whole: HTMLElement | null | undefined, by: number) => {
+    const before = whole?.scrollTop;
+    whole?.scrollBy(0, by);
+    return whole?.scrollTop !== before;
+  };
+  const reveal = () => {
+    pop.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+    cover();
   };
   useLayoutEffect(() => {
     if (open) place();
   });
+  // only a choice by the keys or by typing scrolls the list, never a page that renders again
+  useLayoutEffect(() => {
+    if (open && keyed.current) reveal();
+  }, [open, on, q]);
   useEffect(() => {
     if (!open) return;
-    const moved = (e: Event) => e.target !== pop.current && place();
+    const moved = (e: Event) => (pop.current?.contains(e.target as Node | null) ? cover() : place());
     addEventListener('scroll', moved, true);
     addEventListener('resize', moved);
     visualViewport?.addEventListener('resize', moved);
@@ -209,7 +244,7 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
   const show = () => {
     if (open) return;
     keyed.current = false;
-    setOn(null);
+    setOn(list[0]?.key ?? null);
     setOpen(true);
   };
   const close = () => {
@@ -227,7 +262,12 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
       e.preventDefault();
       if (!open) return show();
       keyed.current = true;
-      setOn(list[Math.max(0, Math.min(list.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))]?.key ?? null);
+      const by = e.key === 'ArrowDown' ? 1 : -1;
+      const whole = pop.current?.querySelector<HTMLElement>('.whole');
+      if (whole?.style.visibility !== 'hidden' && read(whole, by * 60)) return;
+      const next = list[Math.max(0, Math.min(list.length - 1, at + by))]?.key ?? null;
+      if (next === on) reveal();
+      setOn(next);
     } else if (open && e.key === 'Enter') {
       e.preventDefault();
       pick(list[at]);
@@ -250,15 +290,25 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
         onBlur={close}
         onKeyDown={onKey}
         onInput={(e) => {
-          setQ((e.target as HTMLInputElement).value);
+          const typed = (e.target as HTMLInputElement).value;
+          setQ(typed);
           show();
           keyed.current = true;
-          setOn(null); // the first that matches
+          setOn(findItems(rows, typed)[0]?.key ?? null);
         }}
       />
       {open && (
         // the field keeps the focus
-        <div ref={pop} popover="manual" class="pick-list" onMouseDown={(e) => e.preventDefault()} onWheel={() => void (keyed.current = false)}>
+        <div
+          ref={pop}
+          popover="manual"
+          class="pick-list"
+          onMouseDown={(e) => e.preventDefault()}
+          onWheel={(e) => {
+            if (read(wholeAt(e), e.deltaMode ? e.deltaY * 20 : e.deltaY)) e.preventDefault();
+            else keyed.current = false;
+          }}
+        >
           {list.length > 0 && (
             <ul id={id} role="listbox" aria-label="Unfinished items">
               {shown.map((r, i) => (
@@ -269,7 +319,8 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
                   aria-selected={i === at}
                   aria-setsize={list.length}
                   aria-posinset={i + 1}
-                  onClick={() => pick(r)}
+                  // what you see is what you pick; a click without a pointer (detail 0) means the row itself
+                  onClick={(e) => pick(e.detail && wholeAt(e) ? list[at] : r)}
                   onMouseMove={(e) => {
                     if (e.movementX || e.movementY) keyed.current = false;
                     if (!keyed.current && i !== at) setOn(r.key);
@@ -279,7 +330,7 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
                     {r.key}: {r.title}
                   </span>
                   {i === at && (
-                    <span class="whole" aria-hidden="true">
+                    <span class="whole" aria-hidden="true" tabIndex={-1}>
                       {r.key}: {r.title}
                     </span>
                   )}
