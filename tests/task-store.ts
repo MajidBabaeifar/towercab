@@ -1,4 +1,4 @@
-// A test store with tasks built straight in it: what the metrics are read from (specs/metrics.md).
+// A test store with items built straight in it: what the metrics are read from (specs/metrics.md).
 
 import { type Item, Store } from '../src/store.ts';
 
@@ -39,7 +39,7 @@ export class TestStore {
   version(json: string, at = NOW - 90 * DAY): number {
     return this.store.addVersion('test', json, at);
   }
-  /** One task through its steps, one after another from `at`; each run takes `ms` (an hour by default). */
+  /** One item through its steps, one after another from `at`; each run takes `ms` (an hour by default). */
   task(o: { flow: string; version: number; at: number; level?: string; repo?: string; steps: StepSpec[]; end?: 'done' | 'dropped' | 'cancelled' }): Item {
     const s = this.store;
     const it = s.insertItem({

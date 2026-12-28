@@ -207,7 +207,7 @@ test('offered: a running total never goes down, and a new one starts at 0', () =
   const done = 'towercab_finished_total{flow="harvest",level="normal"}';
   // the past before the first reading is in the total from the start
   assert.equal(read(new OfferedMetrics(b.store)).get(done), 4);
-  // a task moves to another level: the total stays, and what comes after counts, also after a restart
+  // an item moves to another level: the total stays, and what comes after counts, also after a restart
   b.store.patchItem(1, { autonomy: 'careful' }, NOW);
   const o = new OfferedMetrics(b.store);
   const moved = read(o, NOW + MIN);
@@ -221,7 +221,7 @@ test('offered: a running total never goes down, and a new one starts at 0', () =
   assert.equal(next.get(careful), 0);
 });
 
-test('offered: a task that moves to another level or repository is counted once', () => {
+test('offered: an item that moves to another level or repository is counted once', () => {
   const b = new TestStore();
   const v = b.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] }));
   for (let i = 0; i < 4; i++) harvest(b, v, NOW - (3 + i) * DAY, i < 2);
@@ -245,7 +245,7 @@ test('offered: a task that moves to another level or repository is counted once'
   assert.deepEqual(sums(s), [5, 2, 500, 15]);
   assert.equal(sum(s, 'towercab_finished_total', 'level="careful"'), 1);
 
-  // a finding has no place, so no labels, until the task that repairs it is made
+  // a finding has no place, so no labels, until the item that repairs it is made
   const findings = 'towercab_findings_by_origin_total';
   b.store.putOutsideFact({ source: 'alerts', ref: 'F-1', kind: 'finding', ts: NOW - 2 * DAY, repo: null, task: null, fixed_by: 'WI-6', title: null, url: null, type: null, found_by: null, resolved_at: null });
   next();
@@ -297,7 +297,7 @@ test('offered: few series, with a limit that says what is left out', () => {
   assert.ok((full.get('towercab_series_left_out') ?? 0) > 0);
 });
 
-test('offered: no task, reason or other free text is in it', () => {
+test('offered: no item, reason or other free text is in it', () => {
   const b = new TestStore();
   const v = b.version(flowJson(3, { harvest: ['sow', 'pick', 'weigh'] }));
   const one = harvest(b, v, NOW - 3 * DAY, true, { repo: '/home/someone/secret-folder/farm.git' });

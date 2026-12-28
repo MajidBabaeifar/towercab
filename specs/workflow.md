@@ -507,7 +507,7 @@ it nobody can.
   `false`, `false` when it is not there. It works from the next load of the flow, without a restart.
 - What can be read then: numbers, and the names of flows, steps, approvals, agents, levels,
   repositories, sources and the numbers that steps report (MET-43). Towercab sends them nowhere, but
-  those names leave the computer if the person's own collector sends them on. No titles of tasks,
+  those names leave the computer if the person's own collector sends them on. No titles of items,
   reasons, prompts or code (MET-84).
 - MET-80..MET-85 say what is offered, SAF-9 who can read it.
 - Verified by: `workflow: offer_metrics is read and checked`,

@@ -513,11 +513,11 @@ definitions, units and labels are the same and a new metric arrives in both.
   | `time` | `_30d_seconds` with `stat` = `median`, `low`, `high` (the middle half) or `slowest` |
   | `average` | `_30d` (`_30d_seconds` for a time) with `stat="average"` |
   | `amount` | `_30d` with `stat` = `median` or `latest`; tokens also as `_total` |
-  | `level` | no ending: how many now. Each step of the flow as it is now has a 0 when no task is in it |
+  | `level` | no ending: how many now. Each step of the flow as it is now has a 0 when no item is in it |
 
   Repositories on a schedule are how it is now, so that pair has no `_total`.
 - Labels: the metric's own (`by`), `flow`, `level` and `repository`. A label without a value is left
-  out. Every thing is in one series only, so series can be added up: a task that changes several
+  out. Every thing is in one series only, so series can be added up: an item that changes several
   repositories counts under its main one, and a pull request, deployment, incident or finding under
   its own.
 - The figures of 30 days are those of the tab for that flow and period, and have no `level` or
@@ -525,7 +525,7 @@ definitions, units and labels are the same and a new metric arrives in both.
   combination would be many series.
 - A running total never goes down, because Prometheus takes that for a restart and counts everything
   again. What was offered last is kept in the database (`meta`), and only increases are added.
-- A task whose level, repository or flow changes keeps its past in the series it was counted in, and what
+- An item whose level, repository or flow changes keeps its past in the series it was counted in, and what
   it does from then on counts in the new one. So the sum over the series stays the number of things that
   happened: when, among series that differ only in those labels, one goes down and another goes up at
   the same reading, that much is a move and not an increase.
@@ -536,7 +536,7 @@ definitions, units and labels are the same and a new metric arrives in both.
   minutes old.
 - Verified by: `offered: every metric of the tab, with its figures and labels`,
   `offered: a running total never goes down, and a new one starts at 0`,
-  `offered: a task that moves to another level or repository is counted once`,
+  `offered: an item that moves to another level or repository is counted once`,
   `offered: what Towercab itself uses, with all agents together`
 
 ### MET-83 · It never disturbs the work
@@ -550,7 +550,7 @@ get the same answer.
 
 ### MET-84 · Few series, without free text
 
-There is never a label for a task, a pull request or a reason, and Towercab offers at most 5,000
+There is never a label for an item, a pull request or a reason, and Towercab offers at most 5,000
 series.
 
 - `towercab_series_limit` is that limit. When it is reached, series already offered stay, new ones are
@@ -558,7 +558,7 @@ series.
 - Who found a finding (`found_by`) is free text of a plugin and may name a person, so findings are
   offered without it. A name longer than 100 characters is cut.
 - Verified by: `offered: few series, with a limit that says what is left out`,
-  `offered: no task, reason or other free text is in it`
+  `offered: no item, reason or other free text is in it`
 
 ### MET-85 · A ready-made dashboard
 
@@ -567,7 +567,7 @@ for a self-hosted Grafana and for Grafana Cloud.
 
 - Its rows are the tab's panels A to G. What stays in Towercab: the flow diagram, the bottleneck and its
   sentence, the reasons for sent back work, the full spread of the waiting time, one line per running
-  agent, the tasks behind a point and the marks for a changed flow.
+  agent, the items behind a point and the marks for a changed flow.
 - A panel with a figure that cannot be added up ends its title with "last 30 days", because Grafana's
   time picker cannot recalculate it. Those panels follow the Flow filter only and say so.
 - Every bar shows its name, also when it is the only one in its panel.
@@ -583,7 +583,7 @@ for a self-hosted Grafana and for Grafana Cloud.
 - Warnings or limits on CPU and memory, the desktop window's own memory, and the load of the whole computer.
 
 - Alerts, logs and traces, and panels the owner builds inside Towercab.
-- Reading the figures from another computer, and bringing past tasks into Grafana: its charts start on
+- Reading the figures from another computer, and bringing past items into Grafana: its charts start on
   the day a collector is connected.
 
 ## Decisions

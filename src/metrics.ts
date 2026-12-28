@@ -28,7 +28,7 @@ export interface Sample {
   /** the row's labels, in the order of `by` */
   row: string[];
   agents?: string[];
-  /** the repository it happened in, when that is known apart from its task */
+  /** the repository it happened in, when that is known apart from its item */
   repo?: string | null;
 }
 

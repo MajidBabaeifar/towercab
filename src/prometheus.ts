@@ -38,7 +38,7 @@ interface State {
 /** The label a row's key becomes. `found_by` is free text of a plugin and may name a person: not offered. */
 const NAMES: Record<Label, string | null> = { step: 'step', part: 'part', to: 'to', approval: 'approval', agent: 'agent', source: 'source', number: 'number', at_once: 'at_once', found_by: null };
 
-/** the labels in a series that say where a task belongs, which can change later */
+/** the labels in a series that say where an item belongs, which can change later */
 const PLACE = /\b(?:flow|level|repository)="(?:[^"\\]|\\.)*",?/g;
 
 const text = (s: string) => s.replaceAll('\\', '\\\\').replaceAll('\n', '\\n');
@@ -73,7 +73,7 @@ function grouped<T>(xs: T[], labelsOf: (x: T) => Labels): { labels: Labels; xs: 
 /** MET-82: one metric of the tab as Prometheus families. */
 function familiesOf(m: Metric, all: Facts): Family[] {
   const name = `towercab_${m.name}`;
-  // each thing is in one series only, so that adding series up is right: a task that changes several
+  // each thing is in one series only, so that adding series up is right: an item that changes several
   // repositories counts under its main one
   const place = (x: Pick<Sample, 'item' | 'row' | 'repo'>): Labels => ({ flow: x.item?.flow ?? '', level: x.item?.level ?? '', repository: x.repo ?? x.item?.repos[0] ?? '', ...rowLabels(m, x.row) });
   const family = (suffix: string, type: Family['type'], help: string, series: Family['series']): Family => ({ name: name + suffix, type, help, series });
@@ -147,7 +147,7 @@ export class OfferedMetrics {
     return this.last.text;
   }
 
-  /** MET-82: a task whose level, repository or flow changes takes its past from one series to another:
+  /** MET-82: an item whose level, repository or flow changes takes its past from one series to another:
    * one goes down and another up at the same reading. Says how much of each rise is such a move. */
   private moves(xs: { id: string; v: number }[], old: State['totals']): Map<string, number> {
     const out = new Map<string, number>();
@@ -179,7 +179,7 @@ export class OfferedMetrics {
     const found = [...selfFamilies(this.store, now).map((f) => ({ f, metric: '' })), ...ordered.flatMap((m) => familiesOf(m, all).map((f) => ({ f, metric: m.name })))].flatMap(({ f, metric }) => {
       lines.set(f, []);
       const here = new Map(f.series.map((s) => [seriesId(f.name, s.labels), s.v]));
-      // a total whose tasks are now counted elsewhere stays as it was
+      // a total whose items are now counted elsewhere stays as it was
       if (f.type === 'counter') for (const id of kept.get(f.name) ?? []) if (!here.has(id)) here.set(id, 0);
       return [...here].map(([id, v]) => ({ f, metric, id, v }));
     });

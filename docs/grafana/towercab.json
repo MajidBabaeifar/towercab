@@ -139,7 +139,7 @@
     {
       "id": 2,
       "type": "bargauge",
-      "title": "Tasks in each step now",
+      "title": "Items in each step now",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -271,7 +271,7 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "Average finished task, last 30 days",
+      "title": "Average finished item, last 30 days",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -492,7 +492,7 @@
             "uid": "${datasource}"
           },
           "expr": "towercab_time_to_pull_request_30d_seconds{flow=~\"$flow\",stat=\"median\"}",
-          "legendFormat": "Task start to pull request ({{flow}})",
+          "legendFormat": "Item start to pull request ({{flow}})",
           "editorMode": "code",
           "instant": true,
           "range": false
@@ -504,7 +504,7 @@
             "uid": "${datasource}"
           },
           "expr": "towercab_time_to_merge_30d_seconds{flow=~\"$flow\",stat=\"median\"}",
-          "legendFormat": "Task start to merged pull request ({{flow}})",
+          "legendFormat": "Item start to merged pull request ({{flow}})",
           "editorMode": "code",
           "instant": true,
           "range": false
@@ -617,7 +617,7 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Tasks in each step",
+      "title": "Items in each step",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -797,7 +797,7 @@
     {
       "id": 12,
       "type": "timeseries",
-      "title": "Finished tasks sent back on the way, in the 7 days before",
+      "title": "Finished items sent back on the way, in the 7 days before",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -956,7 +956,7 @@
           "range": false
         }
       ],
-      "description": "Tasks the step sent back at least once, of the tasks it answered. The reasons are in Towercab.",
+      "description": "Items the step sent back at least once, of the items it answered. The reasons are in Towercab.",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -1077,7 +1077,7 @@
           "range": false
         }
       ],
-      "description": "Tasks whose first run of the step said yes.",
+      "description": "Items whose first run of the step said yes.",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -1383,7 +1383,7 @@
             "uid": "${datasource}"
           },
           "expr": "towercab_tokens_per_task_30d{flow=~\"$flow\",stat=\"median\"}",
-          "legendFormat": "Per finished task ({{flow}})",
+          "legendFormat": "Per finished item ({{flow}})",
           "editorMode": "code",
           "instant": true,
           "range": false
@@ -1424,7 +1424,7 @@
     {
       "id": 22,
       "type": "bargauge",
-      "title": "Times sent back per task, last 30 days",
+      "title": "Times sent back per item, last 30 days",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1449,7 +1449,7 @@
           "range": false
         }
       ],
-      "description": "The average finished task. Follows the Flow filter only.",
+      "description": "The average finished item. Follows the Flow filter only.",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -1843,7 +1843,7 @@
           "range": true
         }
       ],
-      "description": "Your answers, messages and actions on tasks.",
+      "description": "Your answers, messages and actions on items.",
       "options": {
         "legend": {
           "displayMode": "list",
@@ -1878,7 +1878,7 @@
     {
       "id": 30,
       "type": "bargauge",
-      "title": "Waited for you per finished task, last 30 days",
+      "title": "Waited for you per finished item, last 30 days",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2029,7 +2029,7 @@
             "uid": "${datasource}"
           },
           "expr": "sum (increase(towercab_finished_total{flow=~\"$flow\",level=~\"$level\",repository=~\"$repository\"}[$__range])) / (sum (increase(towercab_finished_of_total{flow=~\"$flow\",level=~\"$level\",repository=~\"$repository\"}[$__range])) > 0)",
-          "legendFormat": "Finished, of the tasks that ended",
+          "legendFormat": "Finished, of the items that ended",
           "editorMode": "code",
           "instant": true,
           "range": false
@@ -2130,7 +2130,7 @@
     {
       "id": 34,
       "type": "bargauge",
-      "title": "Finished, by where the task came from",
+      "title": "Finished, by where the item came from",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2357,7 +2357,7 @@
           "range": false
         }
       ],
-      "description": "Of the repositories your tasks work on, whatever the filters.",
+      "description": "Of the repositories your items work on, whatever the filters.",
       "options": {
         "reduceOptions": {
           "calcs": [
@@ -2436,7 +2436,7 @@
             "uid": "${datasource}"
           },
           "expr": "towercab_incident_to_task_30d_seconds{flow=~\"$flow\",stat=\"median\"}",
-          "legendFormat": "Alert to the task made for it ({{flow}})",
+          "legendFormat": "Alert to the item made for it ({{flow}})",
           "editorMode": "code",
           "instant": true,
           "range": false

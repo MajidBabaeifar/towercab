@@ -4,7 +4,7 @@ Grafana can show the figures of Towercab's Observability tab. A collector on the
 (Prometheus or Grafana Alloy) reads them from Towercab, and Grafana reads the collector. Towercab itself
 sends nothing and needs no Grafana sign-in.
 
-Charts start on the day you connect the collector. Past tasks stay on the Observability tab.
+Charts start on the day you connect the collector. Past items stay on the Observability tab.
 
 ## 1. Switch it on
 
@@ -16,7 +16,7 @@ offer_metrics: true
 
 The collector can now read numbers and the names of your flows, steps, approvals, agents, levels,
 repositories, sources and the numbers your steps report. If it sends them on, for example to Grafana
-Cloud, those names leave your computer. Titles of tasks, reasons, prompts and code are never in it.
+Cloud, those names leave your computer. Titles of items, reasons, prompts and code are never in it.
 
 Towercab writes a key to `run/metrics.key` in your flow's folder. Only you can read the file, and the
 key can only read the figures. Delete the file to get a new key: Towercab writes it within seconds.
@@ -115,7 +115,7 @@ again by Grafana, so Towercab offers them ready-made for the last 30 days, and t
 follow the Flow filter, not Level or Repository.
 
 What stays in Towercab: the flow diagram, the bottleneck and why, the reasons work was sent back, one line per
-running agent, the tasks behind a point, and the marks for a changed flow.
+running agent, the items behind a point, and the marks for a changed flow.
 
 ## If a chart stays empty
 
