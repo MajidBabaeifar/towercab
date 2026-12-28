@@ -374,6 +374,20 @@ a.brief-s { color: var(--accent); }
 .field > span { font-size: 12.5px; font-weight: 550; color: var(--muted); }
 .field-row { display: flex; gap: 12px; }
 .after-pick { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; }
+.after-pick span { min-width: 0; overflow-wrap: anywhere; }
+.after-pick button { flex: none; }
+/* the items to pick from: over the page, as wide as the field (ItemList sets place and width) */
+.pick-list { position: fixed; inset: auto; margin: 0; padding: 0; overflow: hidden auto; background: var(--raised); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow); font: 13.5px/1.45 var(--sans); }
+.pick-list ul { list-style: none; margin: 0; padding: 0; }
+.pick-list li { position: relative; padding: 7px 10px; cursor: pointer; overflow-wrap: anywhere; }
+.pick-list .two { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.pick-list .whole { position: absolute; z-index: 1; left: 0; right: 0; padding: 7px 10px; background: var(--sel); pointer-events: none; }
+.pick-list p { margin: 0; padding: 7px 10px; }
+.pick-list .more { margin: 7px 10px; }
+/* no mouse to point with: every title is whole */
+@media (hover: none) {
+  .pick-list .two { display: block; }
+}
 .to-item { cursor: pointer; }
 .facts .to-item { color: var(--accent); }
 .to-item:hover, .to-item:focus-visible { color: var(--accent); text-decoration: underline; }
