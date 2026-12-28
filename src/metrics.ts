@@ -189,7 +189,7 @@ const worked = (state: string) => ['SUCCESS', 'ACTIVE', 'INACTIVE'].includes(sta
 const lacksPlugin = (what: string) => (f: Facts) =>
   f.outside.length ? null : `Nothing brings in ${what}. Add a plugin under \`facts\` in the flow's settings that says what happened (the README shows one).`;
 const lacksLink = (f: Facts) =>
-  f.links.length ? null : 'No task is known to build on the result of another. Towercab sees it when the pull request of one task adds a file and the ticket of a later task points to that file.';
+  f.links.length ? null : 'No item is known to build on the result of another. Towercab sees it when the pull request of one item adds a file and the ticket of a later item points to that file.';
 
 const PARTS = ['work', 'you', 'system', 'queue'] as const;
 
@@ -201,14 +201,14 @@ export const METRICS: Metric[] = [
   {
     name: 'step_time',
     title: 'Usual time in the step',
-    text: 'How long a task stays in the step each time, everything included: the median, the usual range and the slowest.',
+    text: 'How long an item stays in the step each time, everything included: the median, the usual range and the slowest.',
     unit: 'ms',
     kind: 'time',
     by: ['step'],
     panel: 'stuck',
     from: 'records',
     agent: true,
-    none: 'No task went through a step in this time.',
+    none: 'No item went through a step in this time.',
     of: (f) => f.runs.filter((r) => r.end !== null && r.result !== 'yours').map((r) => ({ ts: r.end as number, v: (r.end as number) - r.start, item: r.item, row: [at(r)], agents: r.agents })),
   },
 
@@ -216,25 +216,25 @@ export const METRICS: Metric[] = [
   {
     name: 'task_time',
     title: 'Start to finish',
-    text: 'How long finished tasks took from start to finish: the median, the usual range and the slowest.',
+    text: 'How long finished items took from start to finish: the median, the usual range and the slowest.',
     unit: 'ms',
     kind: 'time',
     by: [],
     panel: 'time',
     from: 'records',
-    none: 'No task finished in this time.',
+    none: 'No item finished in this time.',
     of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: (i.ended as number) - i.began, item: i, row: [] })),
   },
   {
     name: 'task_time_split',
-    title: 'Where the time of a finished task went',
-    text: 'The average finished task from start to finish: agents working, waiting for you, waiting for checks or another system, waiting for a free agent slot.',
+    title: 'Where the time of a finished item went',
+    text: 'The average finished item from start to finish: agents working, waiting for you, waiting for checks or another system, waiting for a free agent slot.',
     unit: 'ms',
     kind: 'average',
     by: ['part'],
     panel: 'time',
     from: 'records',
-    none: 'No task finished in this time.',
+    none: 'No item finished in this time.',
     of: (f) => done(f).flatMap((i) => PARTS.map((p) => ({ ts: i.ended as number, v: i.parts[p], item: i, row: [p] }))),
   },
   {
@@ -247,20 +247,20 @@ export const METRICS: Metric[] = [
     panel: 'time',
     from: 'records',
     agent: true,
-    none: 'No task went through a step in this time.',
+    none: 'No item went through a step in this time.',
     of: (f) => f.runs.filter((r) => r.end !== null && r.result !== 'yours').flatMap((r) => PARTS.map((p) => ({ ts: r.end as number, v: r.parts[p], item: r.item, row: [at(r), p], agents: r.agents }))),
   },
   {
     name: 'time_to_merge',
-    title: 'Task start to merged pull request',
-    text: 'From the start of a task to the merge of its pull request, or of the last one when it has several.',
+    title: 'Item start to merged pull request',
+    text: 'From the start of an item to the merge of its pull request, or of the last one when it has several.',
     unit: 'ms',
     kind: 'time',
     by: [],
     panel: 'time',
     from: 'github',
     playbook: [1],
-    none: 'No pull request of a task was merged in this time.',
+    none: 'No pull request of an item was merged in this time.',
     of: (f, all) => f.items.flatMap((i) => {
       const m = mergedAt(all, i);
       return m === null ? [] : [{ ts: m, v: m - i.began, item: i, row: [] }];
@@ -269,7 +269,7 @@ export const METRICS: Metric[] = [
   {
     name: 'linked_result_time',
     title: 'From one result to the next',
-    text: 'From the merge of one task’s pull request to the merge of the task that builds on it.',
+    text: 'From the merge of one item’s pull request to the merge of the item that builds on it.',
     unit: 'ms',
     kind: 'time',
     by: [],
@@ -277,7 +277,7 @@ export const METRICS: Metric[] = [
     from: 'github',
     playbook: [4],
     lacks: lacksLink,
-    none: 'No task that builds on another was merged in this time.',
+    none: 'No item that builds on another was merged in this time.',
     of: (f, all) => f.links.flatMap((l) => {
       const [a, b] = [mergedAt(all, l.from), mergedAt(all, l.to)];
       return a === null || b === null || b < a ? [] : [{ ts: b, v: b - a, item: l.to, row: [] }];
@@ -286,14 +286,14 @@ export const METRICS: Metric[] = [
   {
     name: 'approval_to_end',
     title: 'First approval to finished',
-    text: 'From the first approval of a task to its end, for finished tasks.',
+    text: 'From the first approval of an item to its end, for finished items.',
     unit: 'ms',
     kind: 'time',
     by: [],
     panel: 'time',
     from: 'records',
     playbook: [7],
-    none: 'No task with an approval finished in this time.',
+    none: 'No item with an approval finished in this time.',
     of: (f) => {
       const first = new Map<number, number>();
       for (const a of f.approvals) if (a.closed !== null && a.by && a.as_is) first.set(a.item.id, Math.min(first.get(a.item.id) ?? Infinity, a.closed));
@@ -330,7 +330,7 @@ export const METRICS: Metric[] = [
   {
     name: 'time_to_first_review',
     title: 'Work ready to first answer',
-    text: 'From the moment the work was ready to the first answer of the next step that judges it, once per task.',
+    text: 'From the moment the work was ready to the first answer of the next step that judges it, once per item.',
     unit: 'ms',
     kind: 'time',
     by: [],
@@ -346,29 +346,29 @@ export const METRICS: Metric[] = [
   },
   {
     name: 'time_to_pull_request',
-    title: 'Task start to pull request',
-    text: 'From the start of a task to its pull request, ready for review.',
+    title: 'Item start to pull request',
+    text: 'From the start of an item to its pull request, ready for review.',
     unit: 'ms',
     kind: 'time',
     by: [],
     panel: 'time',
     from: 'records',
     playbook: [34],
-    none: 'No task opened a pull request in this time.',
+    none: 'No item opened a pull request in this time.',
     of: (f) => f.opened.map((o) => ({ ts: o.at, v: Math.max(0, o.at - o.item.began), item: o.item, row: [] })),
   },
 
   // C. Is work piling up?
   {
     name: 'tasks_in_step',
-    title: 'Tasks in each step',
-    text: 'How many tasks were in each step at that moment. A band that grows wider is work piling up.',
+    title: 'Items in each step',
+    text: 'How many items were in each step at that moment. A band that grows wider is work piling up.',
     unit: 'tasks',
     kind: 'level',
     by: ['step'],
     panel: 'piling',
     from: 'records',
-    none: 'No task was in the flow in this time.',
+    none: 'No item was in the flow in this time.',
     stretches: (f) => f.runs.map((r) => ({ from: r.start, to: r.end, item: r.item, row: [at(r)] })),
   },
   {
@@ -406,27 +406,27 @@ export const METRICS: Metric[] = [
   {
     name: 'finished_per_week',
     title: 'Finished per week',
-    text: 'Finished tasks per week. Read it beside the share sent back: speed alone misleads.',
+    text: 'Finished items per week. Read it beside the share sent back: speed alone misleads.',
     unit: 'tasks',
     kind: 'per_week',
     by: [],
     panel: 'piling',
     from: 'records',
     playbook: [16],
-    none: 'No task finished in this time.',
+    none: 'No item finished in this time.',
     of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: 1, item: i, row: [] })),
   },
   {
     name: 'finished_sent_back',
-    title: 'Finished tasks sent back on the way',
-    text: 'Finished tasks that some step sent back at least once.',
+    title: 'Finished items sent back on the way',
+    text: 'Finished items that some step sent back at least once.',
     unit: 'tasks',
     kind: 'share',
     by: [],
     panel: 'piling',
     from: 'records',
     playbook: [16],
-    none: 'No task finished in this time.',
+    none: 'No item finished in this time.',
     of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: backs(f).has(i.id) ? 1 : 0, item: i, row: [] })),
   },
 
@@ -434,7 +434,7 @@ export const METRICS: Metric[] = [
   {
     name: 'step_sent_back',
     title: 'Sent back by each step',
-    text: 'Tasks the step sent back at least once, of the tasks it answered.',
+    text: 'Items the step sent back at least once, of the items it answered.',
     unit: 'tasks',
     kind: 'share',
     by: ['step'],
@@ -461,7 +461,7 @@ export const METRICS: Metric[] = [
   {
     name: 'step_right_first_time',
     title: 'Right first time',
-    text: 'Tasks whose first run of the step said yes.',
+    text: 'Items whose first run of the step said yes.',
     unit: 'tasks',
     kind: 'share',
     by: ['step'],
@@ -474,33 +474,33 @@ export const METRICS: Metric[] = [
   {
     name: 'finished_first_pass',
     title: 'Finished in one pass',
-    text: 'Finished tasks that no step sent back.',
+    text: 'Finished items that no step sent back.',
     unit: 'tasks',
     kind: 'share',
     by: [],
     panel: 'back',
     from: 'records',
     playbook: [6],
-    none: 'No task finished in this time.',
+    none: 'No item finished in this time.',
     of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: backs(f).has(i.id) ? 0 : 1, item: i, row: [] })),
   },
   {
     name: 'sent_back_per_task',
-    title: 'Times sent back per task',
-    text: 'How many times a finished task was sent back on the way, on average.',
+    title: 'Times sent back per item',
+    text: 'How many times a finished item was sent back on the way, on average.',
     unit: 'number',
     kind: 'average',
     by: [],
     panel: 'back',
     from: 'records',
     playbook: [8],
-    none: 'No task finished in this time.',
+    none: 'No item finished in this time.',
     of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: backs(f).get(i.id) ?? 0, item: i, row: [] })),
   },
   {
     name: 'checks_right_first_time',
     title: 'Checks right first time',
-    text: 'Tasks whose first wait for the checks of a pull request ended in yes.',
+    text: 'Items whose first wait for the checks of a pull request ended in yes.',
     unit: 'tasks',
     kind: 'share',
     by: [],
@@ -514,7 +514,7 @@ export const METRICS: Metric[] = [
   {
     name: 'repeated_reasons',
     title: 'Sent back for a reason seen before',
-    text: 'Of the times work was sent back, those for a reason alike to one another task had before.',
+    text: 'Of the times work was sent back, those for a reason alike to one another item had before.',
     unit: 'times',
     kind: 'share',
     by: [],
@@ -528,7 +528,7 @@ export const METRICS: Metric[] = [
   {
     name: 'reason_to_new_instructions',
     title: 'Repeated reason to new instructions',
-    text: 'From the second task sent back for one reason to the next change of the instructions of the agent the work went back to.',
+    text: 'From the second item sent back for one reason to the next change of the instructions of the agent the work went back to.',
     unit: 'ms',
     kind: 'time',
     by: [],
@@ -548,7 +548,7 @@ export const METRICS: Metric[] = [
   {
     name: 'result_changed_later',
     title: 'Result changed after others built on it',
-    text: 'Results another task was built on that were changed on the main branch after that task began.',
+    text: 'Results another item was built on that were changed on the main branch after that item began.',
     unit: 'tasks',
     kind: 'share',
     by: [],
@@ -557,7 +557,7 @@ export const METRICS: Metric[] = [
     playbook: [3, 5],
     distinct: true,
     lacks: lacksLink,
-    none: 'No task that builds on another began in this time.',
+    none: 'No item that builds on another began in this time.',
     of: (f) => f.links.map((l) => ({ ts: l.to.created, v: l.changed_at === null ? 0 : 1, item: l.from, row: [] })),
   },
   {
@@ -644,14 +644,14 @@ export const METRICS: Metric[] = [
   },
   {
     name: 'tokens_per_task',
-    title: 'Tokens per finished task',
-    text: 'Tokens the agents wrote for one finished task: the median. Tokens, never money.',
+    title: 'Tokens per finished item',
+    text: 'Tokens the agents wrote for one finished item: the median. Tokens, never money.',
     unit: 'tokens',
     kind: 'amount',
     by: [],
     panel: 'back',
     from: 'records',
-    none: 'No finished task has known tokens in this time.',
+    none: 'No finished item has known tokens in this time.',
     of: (f) => done(f).filter((i) => i.written !== null).map((i) => ({ ts: i.ended as number, v: i.written as number, item: i, row: [] })),
   },
   {
@@ -702,59 +702,59 @@ export const METRICS: Metric[] = [
     by: ['approval'],
     panel: 'you',
     from: 'records',
-    none: 'No task reached an approval in this time.',
+    none: 'No item reached an approval in this time.',
     of: (f) => f.approvals.filter((a) => a.by !== null).map((a) => ({ ts: a.closed as number, v: a.by === 'level' ? 1 : 0, item: a.item, row: [`${a.item.flow}\0${a.ref}`] })),
   },
   {
     name: 'your_actions',
     title: 'What you did',
-    text: 'Your answers, messages and actions on tasks. How long you read before is not known.',
+    text: 'Your answers, messages and actions on items. How long you read before is not known.',
     unit: 'actions',
     kind: 'count',
     by: [],
     panel: 'you',
     from: 'records',
     playbook: [15],
-    none: 'You did nothing on a task in this time.',
+    none: 'You did nothing on an item in this time.',
     of: (f) => f.acts.map((a) => ({ ts: a.at, v: 1, item: a.item, row: [] })),
   },
   {
     name: 'waited_for_you',
-    title: 'Waited for you per finished task',
-    text: 'How long a finished task waited for you in all: the median, the usual range and the slowest.',
+    title: 'Waited for you per finished item',
+    text: 'How long a finished item waited for you in all: the median, the usual range and the slowest.',
     unit: 'ms',
     kind: 'time',
     by: [],
     panel: 'you',
     from: 'records',
     playbook: [15],
-    none: 'No task finished in this time.',
+    none: 'No item finished in this time.',
     of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: i.parts.you, item: i, row: [] })),
   },
   {
     name: 'finished_without_help',
     title: 'Finished without your help',
-    text: 'Finished tasks where nobody did more than the approvals their level asks for.',
+    text: 'Finished items where nobody did more than the approvals their level asks for.',
     unit: 'tasks',
     kind: 'share',
     by: [],
     panel: 'you',
     from: 'records',
-    none: 'No task finished in this time.',
+    none: 'No item finished in this time.',
     of: (f) => done(f).map((i) => ({ ts: i.ended as number, v: i.helped ? 0 : 1, item: i, row: [] })),
   },
 
   // F. What happened after merge?
   {
     name: 'finished',
-    title: 'Finished, of the tasks that ended',
-    text: 'Tasks that finished; the others were dropped or cancelled.',
+    title: 'Finished, of the items that ended',
+    text: 'Items that finished; the others were dropped or cancelled.',
     unit: 'tasks',
     kind: 'share',
     by: [],
     panel: 'merge',
     from: 'records',
-    none: 'No task ended in this time.',
+    none: 'No item ended in this time.',
     of: (f) => f.items.filter((i) => i.ended !== null).map((i) => ({ ts: i.ended as number, v: i.status === 'done' ? 1 : 0, item: i, row: [] })),
   },
   {
@@ -785,14 +785,14 @@ export const METRICS: Metric[] = [
   {
     name: 'change_failures',
     title: 'Changes that failed',
-    text: 'Merged tasks that were reverted later or had an incident.',
+    text: 'Merged items that were reverted later or had an incident.',
     unit: 'tasks',
     kind: 'share',
     by: [],
     panel: 'merge',
     from: 'github',
     playbook: [19, 29],
-    none: 'No pull request of a task was merged in this time.',
+    none: 'No pull request of an item was merged in this time.',
     of: (f, all) => {
       const hit = new Set(kinds(f, 'incident').flatMap((x) => (x.item ? [x.item.id] : [])));
       return f.items.flatMap((i) => {
@@ -868,7 +868,7 @@ export const METRICS: Metric[] = [
   {
     name: 'incident_to_fix',
     title: 'Incident to a finished guard against it',
-    text: 'From an incident to the end of the task made to guard against it.',
+    text: 'From an incident to the end of the item made to guard against it.',
     unit: 'ms',
     kind: 'time',
     by: [],
@@ -876,13 +876,13 @@ export const METRICS: Metric[] = [
     from: 'outside',
     playbook: [21],
     lacks: lacksPlugin('incidents'),
-    none: 'No task made for an incident finished in this time.',
+    none: 'No item made for an incident finished in this time.',
     of: (f) => kinds(f, 'incident').flatMap((x) => (x.made?.status === 'done' && x.made.ended !== null ? [{ ts: x.made.ended, v: x.made.ended - x.ts, item: x.made, row: [] }] : [])),
   },
   {
     name: 'caught_before_merge',
     title: 'Caught before merge',
-    text: 'Problems a step caught by sending work back, of all problems; the others got out as an incident or a finding on a merged task.',
+    text: 'Problems a step caught by sending work back, of all problems; the others got out as an incident or a finding on a merged item.',
     unit: 'times',
     kind: 'share',
     by: [],
@@ -900,7 +900,7 @@ export const METRICS: Metric[] = [
   {
     name: 'incidents_past_approval',
     title: 'Incidents that passed an approval',
-    text: 'Incidents of tasks that had an approval, so the approval did not stop them.',
+    text: 'Incidents of items that had an approval, so the approval did not stop them.',
     unit: 'incidents',
     kind: 'count',
     by: [],
@@ -908,7 +908,7 @@ export const METRICS: Metric[] = [
     from: 'outside',
     playbook: [27],
     lacks: lacksPlugin('incidents'),
-    none: 'No incident came from a task with an approval in this time.',
+    none: 'No incident came from an item with an approval in this time.',
     of: (f) => {
       const ok = new Set(f.approvals.filter((a) => a.by && a.as_is).map((a) => a.item.id));
       return kinds(f, 'incident').filter((x) => x.item && ok.has(x.item.id)).map((x) => ({ ts: x.ts, v: 1, item: x.item, row: [], repo: x.repo }));
@@ -930,8 +930,8 @@ export const METRICS: Metric[] = [
   },
   {
     name: 'incident_to_task',
-    title: 'Alert to the task made for it',
-    text: 'From an incident to the start of the task made for it.',
+    title: 'Alert to the item made for it',
+    text: 'From an incident to the start of the item made for it.',
     unit: 'ms',
     kind: 'time',
     by: [],
@@ -939,20 +939,20 @@ export const METRICS: Metric[] = [
     from: 'outside',
     playbook: [30],
     lacks: lacksPlugin('incidents'),
-    none: 'No task was made for an incident in this time.',
+    none: 'No item was made for an incident in this time.',
     of: (f) => kinds(f, 'incident').flatMap((x) => (x.made ? [{ ts: x.made.created, v: x.made.created - x.ts, item: x.made, row: [] }] : [])),
   },
   {
     name: 'source_finished',
-    title: 'Finished, by where the task came from',
-    text: 'Tasks of each source that finished, of those that ended.',
+    title: 'Finished, by where the item came from',
+    text: 'Items of each source that finished, of those that ended.',
     unit: 'tasks',
     kind: 'share',
     by: ['source'],
     panel: 'merge',
     from: 'records',
     playbook: [31],
-    none: 'No task ended in this time.',
+    none: 'No item ended in this time.',
     of: (f) => f.items.filter((i) => i.ended !== null).map((i) => ({ ts: i.ended as number, v: i.status === 'done' ? 1 : 0, item: i, row: [i.source] })),
   },
   {
@@ -979,7 +979,7 @@ export const METRICS: Metric[] = [
   {
     name: 'repositories_scheduled',
     title: 'Repositories on a schedule',
-    text: 'Repositories that a schedule of the flow works on now, of those your tasks work on.',
+    text: 'Repositories that a schedule of the flow works on now, of those your items work on.',
     unit: 'repositories',
     kind: 'share',
     by: [],
@@ -987,7 +987,7 @@ export const METRICS: Metric[] = [
     from: 'records',
     playbook: [33],
     state: true,
-    none: 'No task works on a repository yet.',
+    none: 'No item works on a repository yet.',
     of: (f) => {
       const on = new Set([...([...f.versions.values()].at(-1)?.schedules.values() ?? [])].flat());
       const repos = new Set([...f.items.flatMap((i) => i.repos), ...on].filter(Boolean));
@@ -1117,16 +1117,16 @@ export function say(v: Value, unit: Unit): string {
     case 'share':
       return v.tasks < FEW ? `${v.n} of ${v.of}` : `${pct(v.n, v.of)}% (${v.n} of ${v.of})`;
     case 'time':
-      return span(v.slowest) === span(v.median) ? span(v.median) : `${span(v.median)} · slowest ${span(v.slowest)}${v.slowest_item ? ` (${v.slowest_item})` : ''}`;
+      return span(v.slowest) === span(v.median) ? span(v.median) : `${span(v.median)}, slowest ${span(v.slowest)}${v.slowest_item ? ` (${v.slowest_item})` : ''}`;
     case 'average':
       return inUnit(v.mean, unit);
     case 'amount':
-      return unit === 'tokens' ? `${tokens(v.median)} · ${tokens(v.total)} in all` : v.count === 1 ? round(v.median) : `${round(v.median)} · latest ${round(v.latest)}`;
+      return unit === 'tokens' ? `${tokens(v.median)}, ${tokens(v.total)} in all` : v.count === 1 ? round(v.median) : `${round(v.median)}, latest ${round(v.latest)}`;
     case 'per_week':
       // a week has not passed yet: a count, not a rate
       return v.weeks < 1 || v.n < FEW ? `${v.n} in all` : round(v.n / v.weeks);
     case 'level':
-      return v.most > v.n ? `${v.n} now · ${v.most} at most` : `${v.n} now`;
+      return v.most > v.n ? `${v.n} now, ${v.most} at most` : `${v.n} now`;
   }
 }
 

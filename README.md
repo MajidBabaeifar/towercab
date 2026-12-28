@@ -302,7 +302,7 @@ The terminals are still there, one click away, and you can type into any of them
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.png">
-  <img src="docs/assets/overview-light.png" alt="Towercab's Today page: three things need you, each as a card you can answer in place. A question from an agent with three options to pick from, a blocked item with a Try again button, and an approval. The rail on the left lists every item by who has to act.">
+  <img src="docs/assets/overview-light.png" alt="Towercab's Today page: three items need you, each as a card you can answer in place. A blocked item with a Try again button, a question from an agent with three options to pick from, and an approval. The rail on the left lists every item by who has to act.">
 </picture>
 
 3. **You answer where you are asked.** The Today page shows every question and approval as a card:
@@ -317,7 +317,7 @@ The terminals are still there, one click away, and you can type into any of them
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/assets/item-dark.png">
-        <img src="docs/assets/item-light.png" alt="An item waiting for approval: its stages with Build, Review and Checks done, and a card asking to approve the merge that shows what was done, the review's verdict, the pull request and Approve and Rework buttons.">
+        <img src="docs/assets/item-light.png" alt="An item waiting for approval: its stages with plan, build, review and checks done, and a card asking to approve the merge that shows what was done, the review's verdict, the pull request and Approve and Rework buttons.">
       </picture>
     </td>
     <td width="50%">
@@ -334,12 +334,12 @@ The terminals are still there, one click away, and you can type into any of them
 | Term | Meaning |
 |---|---|
 | Factory | Your flow folder (`workflow.yaml`, `settings.yaml`, `agents/`), kept in your own repository. |
-| Flow | The steps a task goes through, from the sources it starts from. |
+| Flow | The steps an item goes through, from the sources it starts from. |
 | Step | One agent, one script or one GitHub action. It says yes or no. |
-| Level | How much you want to be asked: the steps before which a task at that level waits for your approval. |
-| Source | Where tasks come from: New item, a plugin that brings in tickets, or a schedule. |
-| Item | One piece of work, a task (`WI-<n>`): active, blocked, done, dropped or cancelled. |
-| Run | One time a task goes through a step. Observability counts how runs ended: yes, sent back or no. |
+| Level | How much you want to be asked: the steps before which an item at that level waits for your approval. |
+| Source | Where items come from: New item, a plugin that brings in tickets, or a schedule. |
+| Item | One piece of work (`WI-<n>`): active, blocked, done, dropped or cancelled. |
+| Run | One time an item goes through a step. Observability counts how runs ended: yes, sent back or no. |
 | Coordinator | An agent that knows one item. It runs only when you start it, to talk an item through or act on your word. |
 
 ## Requirements
@@ -437,12 +437,12 @@ pull request from a stranger is safe to check. Keep the trigger `pull_request` (
 **Observability** (in the left column) shows where your flow is stuck and why, from the question to its
 cause. The panels are:
 
-- **Where is it stuck?** Your flow as a diagram, under your own step names: the tasks in each step now,
+- **Where is it stuck?** Your flow as a diagram, under your own step names: the items in each step now,
   how long a step usually takes, how much it sends back and to where. The bottleneck is marked, with
   one sentence that says why.
 - **Where does the time go?** Agents working, waiting for you, waiting for checks or other systems, and
   waiting in a queue, over time and per step.
-- **Is work piling up?** The tasks in each step over time, and how many agents ran at once.
+- **Is work piling up?** The items in each step over time, and how many agents ran at once.
 - **Why does work come back?** What each step sent back and to where, with alike reasons counted together.
 - **Am I the bottleneck?** How long each approval waits for you, and which ones you always accept as they are.
 - **What happened after merge?** Pull requests merged, closed and reverted, deployments, incidents and findings.
@@ -450,15 +450,15 @@ cause. The panels are:
 
 One time range and one set of filters (flow, level, repository, agent) apply to the whole tab and are
 part of its address, so you can keep or share a view. A dashed line marks when your flow or an
-agent's instructions changed. Click a box, a bar or a point to see the tasks behind it.
+agent's instructions changed. Click a box, a bar or a point to see the items behind it.
 
 `tcb stats` says the same in a shell, from the same definitions: `--since 7d`, `--change` (since the flow
 last changed), `--flow`, `--level`, `--repo`, `--agent`, and `--json` for the series.
 
-Nothing needs setting up: the figures come from what Towercab records anyway, and past tasks count from
+Nothing needs setting up: the figures come from what Towercab records anyway, and past items count from
 their first day. What became of the pull requests that Towercab opened is read from GitHub with the
 sign-in you already have. A figure without data is listed under "Not measured yet", with what is missing.
-With fewer than five tasks you see counts, not percentages. Tokens are never turned into money, and
+With fewer than five items you see counts, not percentages. Tokens are never turned into money, and
 nobody gets a score.
 
 ### Figures of your own
@@ -494,8 +494,8 @@ export function facts(options, { home }) {
    "repo": "owner/shop", "task": "WI-12", "type": "checkout down", "title": "The checkout does not load" }]
 ```
 
-`ref`, `kind` (`incident` or `finding`) and `at` are needed; the rest is optional. `task` is the task
-that caused it, `fixed_by` the task that repairs it, `found_by` who found it. See
+`ref`, `kind` (`incident` or `finding`) and `at` are needed; the rest is optional. `task` is the item
+that caused it, `fixed_by` the item that repairs it, `found_by` who found it. See
 [specs/metrics.md](specs/metrics.md).
 
 ### See it in your own Grafana

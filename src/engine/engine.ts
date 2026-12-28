@@ -650,12 +650,12 @@ export class Engine extends EventEmitter {
       }
       this.block(
         item.id,
-        `No repository called '${repo}' is among those your GitHub sign-in can reach. Give the task ${all ? 'all its repositories, with commas between them' : 'its repository'} (github:<owner>/<name>) with \`tcb op WI-${item.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`,
+        `No repository called '${repo}' is among those your GitHub sign-in can reach. Give the item ${all ? 'all its repositories, with commas between them' : 'its repository'} (github:<owner>/<name>) with \`tcb op WI-${item.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`,
       );
       return null;
     }
     if (found.kind === 'many') {
-      const d = this.openDecision(item, 'person', i ? `repo:${repo}` : 'repo', `More than one repository is called '${repo}'. Which one is this task for?`, found.options);
+      const d = this.openDecision(item, 'person', i ? `repo:${repo}` : 'repo', `More than one repository is called '${repo}'. Which one is this item for?`, found.options);
       const closed = await this.waitDecision(d, signal);
       this.setRepo(item.id, i, closed.choice as string, '');
       return this.lookupOne(this.mustItem(item.id), i, closed.choice as string, '', signal);
@@ -678,7 +678,7 @@ export class Engine extends EventEmitter {
     // a plain folder instead
     if (wf.version === 3 && !item.repo && wf.interview && 'repo' in this.missingNeeds(item)) {
       this.event(item.id, 'interview', { missing: Object.keys(this.interviewMissing(item)) });
-      this.enterStage(item, INTERVIEW_STAGE, 'the task has no repository');
+      this.enterStage(item, INTERVIEW_STAGE, 'the item has no repository');
       return 'again';
     }
     if (wf.defaults.workspace !== 'worktree' || !item.repo) {
@@ -841,8 +841,8 @@ export class Engine extends EventEmitter {
         this.block(
           item.id,
           missing.includes('repo')
-            ? `The form was asked ${def.max_visits} times and the task still has no repository Towercab can find${notFound}. Give it one with \`tcb op WI-${item.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`
-            : `The form was asked ${def.max_visits} times and the task still lacks ${missing.join(', ')}. Fill it in with \`tcb interview WI-${item.id} <field>=<value>\` after resuming.`,
+            ? `The form was asked ${def.max_visits} times and the item still has no repository Towercab can find${notFound}. Give it one with \`tcb op WI-${item.id} set_repo <repository> --reason "<why>"\`, or ask its coordinator to; Towercab then carries on.`
+            : `The form was asked ${def.max_visits} times and the item still lacks ${missing.join(', ')}. Fill it in with \`tcb interview WI-${item.id} <field>=<value>\` after resuming.`,
         );
         return 'blocked';
       }
@@ -1089,7 +1089,7 @@ export class Engine extends EventEmitter {
     const levels = this.flow(item.version_id).autonomy.levels;
     // the ref names the flow version and the unknown level, so an answer given under another flow
     // version is never taken again (it may name a level that is gone)
-    const d = this.openDecision(item, 'person', `level:${item.version_id}:${item.autonomy}`, `This task asks for the level '${item.autonomy}', which your flow does not have. Pick the level it runs at.`, levels);
+    const d = this.openDecision(item, 'person', `level:${item.version_id}:${item.autonomy}`, `This item asks for the level '${item.autonomy}', which your flow does not have. Pick the level it runs at.`, levels);
     const closed = await this.waitDecision(d, signal);
     const cur = this.mustItem(item.id);
     if (closed.choice && !levels.includes(cur.autonomy)) {
@@ -1605,7 +1605,7 @@ export class Engine extends EventEmitter {
     const gh = step.github as NonNullable<StepDef['github']>;
     if (item.repos.length) return this.runGitHubTogether(item, step, run, signal);
     const repo = this.githubName(item);
-    if (!repo || !item.workspace || !item.branch) return { ok: false, error: 'this task has no GitHub repository to work on' };
+    if (!repo || !item.workspace || !item.branch) return { ok: false, error: 'this item has no GitHub repository to work on' };
     const env = this.stepEnv(item, repo, signal, {
       note: (text) => {
         this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, last: text } });
@@ -1626,7 +1626,7 @@ export class Engine extends EventEmitter {
       if (head !== pushed)
         return {
           ok: false,
-          error: `The newest commit in the workspace (${head.slice(0, 7)}) was never pushed, so Towercab does not check or merge the older pushed commit (${pushed.slice(0, 7)}) in its place. Run the step that opens the pull request again (\`tcb op WI-${item.id} goto <that step> --reason "<why>"\`), or drop the task.`,
+          error: `The newest commit in the workspace (${head.slice(0, 7)}) was never pushed, so Towercab does not check or merge the older pushed commit (${pushed.slice(0, 7)}) in its place. Run the step that opens the pull request again (\`tcb op WI-${item.id} goto <that step> --reason "<why>"\`), or drop the item.`,
         };
       if (gh.action === 'wait_for_checks') r = await waitForChecks(env, gh.give_up_after, pushed);
       else {
@@ -1638,7 +1638,7 @@ export class Engine extends EventEmitter {
         const refuse =
           !checks || checked === pushed || (unchecked === pushed && approved)
             ? null
-            : `The checks have not passed on ${pushed.slice(0, 7)}, the commit Towercab pushed last, and nobody skipped them, so Towercab does not merge it. Send the task through its checks again (\`tcb op WI-${item.id} goto <checks step> --reason "<why>"\`), or drop it.`;
+            : `The checks have not passed on ${pushed.slice(0, 7)}, the commit Towercab pushed last, and nobody skipped them, so Towercab does not merge it. Send the item through its checks again (\`tcb op WI-${item.id} goto <checks step> --reason "<why>"\`), or drop it.`;
         r = await mergePullRequest(env, gh.method, pushed, refuse);
       }
     }
@@ -1722,7 +1722,7 @@ export class Engine extends EventEmitter {
       if (r.outcome === 'pass') for (const p of parts) if (p.state.pull_request && !p.state.unchanged && p.state.merged !== p.state.pushed) this.event(item.id, 'pull_request', { url: p.state.pull_request, repo: p.name });
     } else {
       const why = notPushed(parts);
-      if (why) return { ok: false, error: `${why} Run the step that opens the pull requests again (\`tcb op WI-${item.id} goto <that step> --reason "<why>"\`), or drop the task.` };
+      if (why) return { ok: false, error: `${why} Run the step that opens the pull requests again (\`tcb op WI-${item.id} goto <that step> --reason "<why>"\`), or drop the item.` };
       if (gh.action === 'wait_for_checks') r = await checkAll(parts, gh.give_up_after);
       else {
         const skipped = (item.carried.checks_skipped ?? {}) as Record<string, string>;
@@ -1730,7 +1730,7 @@ export class Engine extends EventEmitter {
         const refuse = (p: Part) =>
           !this.hasChecks(item) || p.state.checked === p.state.pushed || (approved && this.mergesUnchecked(p.state, skipped[p.name]))
             ? null
-            : `The checks have not passed on ${p.state.pushed?.slice(0, 7)}, the commit Towercab pushed last in ${p.name}, and nobody skipped them. Send the task through its checks again (\`tcb op WI-${item.id} goto <checks step> --reason "<why>"\`), or drop it.`;
+            : `The checks have not passed on ${p.state.pushed?.slice(0, 7)}, the commit Towercab pushed last in ${p.name}, and nobody skipped them. Send the item through its checks again (\`tcb op WI-${item.id} goto <checks step> --reason "<why>"\`), or drop it.`;
         r = await mergeAll(parts, gh.method, refuse, (p) => this.event(item.id, 'merged', { url: p.state.pull_request, repo: p.name }));
       }
     }
@@ -2178,7 +2178,7 @@ export class Engine extends EventEmitter {
     const actor = this.flow(item.version_id).actors[step.actor as string];
     const stuck = stage.id === ASK_STAGE ? (item.carried.stuck as { why?: string } | undefined) : undefined;
     const prompt = stuck
-      ? `${stuck.why ?? 'The task stopped.'}\n\nTry this step again, skip it and go on to the next one, or drop the task.`
+      ? `${stuck.why ?? 'The item stopped.'}\n\nTry this step again, skip it and go on to the next one, or drop the item.`
       : step.prompt && existsSync(resolve(this.home, step.prompt))
         ? readFileSync(resolve(this.home, step.prompt), 'utf8')
         : (actor?.kind === 'human' ? actor.description : undefined) ?? `${stage.title}: ${step.id}`;

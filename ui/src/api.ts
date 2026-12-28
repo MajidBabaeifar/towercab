@@ -185,8 +185,21 @@ export type Schedule = {
   skipped: { at: number; item: string; text: string } | null;
 };
 
+/** The reason beside its stage names the stage only once (UI-34): `build running`, `waits for your approval (merge)`
+ * and `talk to plan: …` lose the name; a step or gate called something else keeps it. */
+export function besideStage(stage: string | null, reason: string): string {
+  if (!stage) return reason;
+  const [s, r] = [stage.toLowerCase(), reason.toLowerCase()];
+  if (r.startsWith(`${s} `)) return reason.slice(s.length + 1);
+  if (r.startsWith(`talk to ${s}: `)) return `talk${reason.slice(`talk to ${s}`.length)}`;
+  if (r.endsWith(` (${s})`)) return reason.slice(0, -` (${s})`.length);
+  return reason;
+}
+
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }).catch(() => {
+    throw new Error('Towercab does not answer. If this stays, run tcb start.');
+  });
   const data = (await r.json().catch(() => ({}))) as { error?: string };
   if (!r.ok) throw new Error(data.error ?? `HTTP ${r.status}`);
   return data as T;
@@ -224,6 +237,15 @@ export const parseHash = () => readHash(location.hash);
 export const go = (h: string) => {
   location.hash = h;
 };
+
+/** UI-35: the item filter is in the address before the #, so it stays while you move between items. */
+export const readFilter = () => new URLSearchParams(location.search).get('filter') ?? '';
+export function writeFilter(text: string) {
+  const u = new URL(location.href);
+  if (text) u.searchParams.set('filter', text);
+  else u.searchParams.delete('filter');
+  if (u.href !== location.href) history.replaceState(null, '', u);
+}
 
 export function age(ts: number, now: number): string {
   const s = Math.max(0, Math.round((now - ts) / 1000));

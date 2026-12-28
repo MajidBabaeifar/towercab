@@ -153,10 +153,10 @@ export function attentionOf(a: AttentionInput): Attention | null {
   }
   const pick = (k: string) => a.open.find((o) => o.kind === k);
   const approval = pick('approval');
-  if (approval) return { ...base, ...buttons(approval), kind: 'approval', what: `${a.stage_title}?`, who: about, why: approval.prompt && !/: approve\?$/.test(approval.prompt) ? approval.prompt : null };
+  if (approval) return { ...base, ...buttons(approval), kind: 'approval', what: /^approve\b/i.test(a.stage_title) ? `${a.stage_title}?` : `Approve ${a.stage_title}?`, who: about, why: approval.prompt && !/: approve\?$/.test(approval.prompt) ? approval.prompt : null };
   const person = pick('person');
   // ENG-29, WF-27: version 3 asks for a level, a repository, or what to do after a stop, with its own words
-  const asks: Record<string, string> = { level: 'Pick a level for this task', repo: 'Which repository is this task for?', 'your call': 'What should happen now?' };
+  const asks: Record<string, string> = { level: 'Pick a level for this item', repo: 'Which repository is this item for?', 'your call': 'What should happen now?' };
   const ask = person ? asks[/^(level|repo):/.exec(person.ref)?.[1] ?? person.ref] : undefined;
   if (person && ask) return { ...base, ...buttons(person), kind: 'person', what: ask, who: about, why: person.prompt };
   if (person) return { ...base, ...buttons(person), kind: 'person', what: 'Where should this go next?', who: about, why: cameFrom ?? person.prompt };
@@ -171,10 +171,10 @@ export function attentionOf(a: AttentionInput): Attention | null {
   if (a.interview?.length)
     return { ...base, kind: 'interview', what: 'A few details before work starts', who: 'the flow', why: a.interview_note ?? null, session: coord?.id ?? null, fields: a.interview };
   const talk = a.running.find((r) => r.talk);
-  if (talk && a.reason.startsWith('talk to')) return { ...base, kind: 'talk', what: a.reason.includes('waits for your reply') ? `${talk.step} waits for your reply` : `${talk.step} wants to talk it through with you`, who: talk.step, why: 'The conversation is in its terminal: read its question there and type your answer.', session: talk.session };
-  if (a.reason.endsWith('seems idle')) {
+  if (talk && a.reason.startsWith('talk to')) return { ...base, kind: 'talk', what: a.reason.includes('waits for your reply') ? `${talk.step} waits for your reply` : `${talk.step} wants to talk it through with you`, who: talk.step, why: null, session: talk.session };
+  if (a.reason.endsWith('has gone quiet')) {
     const r = a.running.find((x) => a.reason.startsWith(x.step)) ?? a.running[0];
-    return { ...base, kind: 'idle', what: `${r?.step ?? 'An agent'} has gone quiet`, who: r?.step ?? 'an agent', why: 'It is still running but has not written anything for a while. Tell it to carry on, or look at its terminal.', session: r?.session ?? null, reply: true };
+    return { ...base, kind: 'idle', what: `${r?.step ?? 'An agent'} has gone quiet`, who: r?.step ?? 'an agent', why: 'It is running but has not written anything for a while.', session: r?.session ?? null, reply: true };
   }
   return { ...base, kind: 'other', what: a.reason.charAt(0).toUpperCase() + a.reason.slice(1), who: a.running[0]?.step ?? 'the item', why: null };
 }
@@ -268,7 +268,7 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         break;
       case 'schedule_skipped':
         // ENG-31: a due time that started nothing while this item was unfinished
-        add('tcb', `The schedule ${str('source')} came due again (${plainWhen(Date.parse(str('due')), ev.ts)}) and started no second task, because this one is not finished`);
+        add('tcb', `The schedule ${str('source')} came due again (${plainWhen(Date.parse(str('due')), ev.ts)}) and started no second item, because this one is not finished`);
         break;
       case 'stage': {
         const title = stageTitle(wf, str('stage'));
@@ -393,7 +393,7 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
 
 /** UI-15: what a step run meant for the item, in a sentence. */
 export function runMeaning(wf: Workflow, item: Item, trail: { id: number; stage: string; reason: string }[], runs: StepRun[], run: StepRun): string {
-  if (run.status === 'queued') return 'Waiting for a free session slot.';
+  if (run.status === 'queued') return 'Waiting for a free slot.';
   if (run.status === 'running' || run.status === 'waiting') return `Still running; ${stageTitle(wf, run.stage)} goes on when it finishes.`;
   if (run.status === 'skipped') return 'Skipped: its condition was false.';
   if (run.status === 'cancelled') return 'Stopped before it finished.';
@@ -406,7 +406,7 @@ export function runMeaning(wf: Workflow, item: Item, trail: { id: number; stage:
         : run.outcome && run.outcome !== 'pass'
           ? `It ended with ${run.outcome}`
           : 'It finished';
-  if (runs.some((r) => r.entry === run.entry && r.step === run.step && r.attempt > run.attempt)) return `${did}, so tcb tried it again.`;
+  if (runs.some((r) => r.entry === run.entry && r.step === run.step && r.attempt > run.attempt)) return `${did}, so Towercab tried it again.`;
   const next = trail.find((t) => t.id > run.entry);
   if (!next) {
     if (item.status === 'blocked') return `${did}; the item is blocked.`;
@@ -447,7 +447,7 @@ export function informText(e: Engine, item: Item, type: string, data: Record<str
     case 'sent_back':
       return `${data.by === 'you' ? `the owner sent the work back before ${stageTitle(wf, String(data.from))}` : `${stageTitle(wf, String(data.from))} said no and sent the work back`} to ${stageTitle(wf, String(data.to))}: ${short(String(data.why ?? ''))}`;
     case 'asks_you':
-      return `stopped at ${stageTitle(wf, String(data.stage))} and asks the owner to try again, skip the step or drop the task: ${short(String(data.why ?? ''))}`;
+      return `stopped at ${stageTitle(wf, String(data.stage))} and asks the owner to try again, skip the step or drop the item: ${short(String(data.why ?? ''))}`;
     case 'dropped':
     case 'cancelled':
       return `${type} (${short(String(data.reason ?? ''))})`;

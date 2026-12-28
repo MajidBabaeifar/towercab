@@ -187,7 +187,7 @@ test('schedule: a new due time starts no second task while the last one is unfin
     const skipped = b.store.events(first.id).filter((e) => e.type === 'schedule_skipped');
     assert.deepEqual(skipped.map((e) => e.data), [{ source: 'every monday', due: new Date(MON + 14 * DAY).toISOString() }]);
     const d = b.hub.describe(b.e.mustItem(first.id));
-    assert.ok(d.activity.some((a) => a.text === 'The schedule every monday came due again (Today 09:00) and started no second task, because this one is not finished'));
+    assert.ok(d.activity.some((a) => a.text === 'The schedule every monday came due again (Today 09:00) and started no second item, because this one is not finished'));
     assert.deepEqual(b.e.scheduler.view()[0].skipped, { at: MON + 14 * DAY, item: `WI-${first.id}`, text: `Skipped Today 09:00: WI-${first.id} was not finished yet` });
     // the skipped due time is not made up later; once the task is finished the next one starts again
     await runOp(b.e, first.id, { action: 'cancel', reason: 'done by hand' });

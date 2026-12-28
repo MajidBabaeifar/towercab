@@ -5,6 +5,7 @@ import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { SelfReport } from '../../src/footprint.ts';
 import type { Report, Row } from '../../src/observe.ts';
+import { Hint, useMore } from './parts.tsx';
 import { highest, scale, type Series, stack } from './plot.ts';
 
 /** What was clicked, and the tasks behind it. */
@@ -228,48 +229,56 @@ export function TimeChart({
 export function RowBars({ rows, title, onPick }: { rows: Row[]; title: string; onPick: Pick }) {
   const max = Math.max(1, ...rows.map((r) => (r.value?.kind === 'count' ? r.value.n : 0)));
   const width = (r: Row) => (r.value?.kind === 'share' ? (r.value.of ? r.value.n / r.value.of : 0) : r.value?.kind === 'count' ? r.value.n / max : null);
+  const { shown, more } = useMore(rows, 12);
   return (
-    <ul class="row-bars">
-      {rows.map((r) => {
-        const w = width(r);
-        return (
-          <li>
-            <button onClick={() => onPick({ title: `${title}: ${r.title}, ${r.text}`, items: r.items, yes: r.yes })}>
-              <span class="t">{r.title}</span>
-              {w !== null && (
-                <span class="gauge" aria-hidden="true">
-                  <i style={{ width: `${100 * w}%` }} />
+    <>
+      <ul class="row-bars">
+        {shown.map((r) => {
+          const w = width(r);
+          return (
+            <li>
+              <button onClick={() => onPick({ title: `${title}: ${r.title}, ${r.text}`, items: r.items, yes: r.yes })}>
+                <span class="t">{r.title}</span>
+                {w !== null && (
+                  <span class="gauge" aria-hidden="true">
+                    <i style={{ width: `${100 * w}%` }} />
+                  </span>
+                )}
+                <span class="v">
+                  {r.text}
+                  {r.before && <span class="stat-was">, {r.before}</span>}
                 </span>
-              )}
-              <span class="v">
-                {r.text}
-                {r.before && <span class="stat-was"> · {r.before}</span>}
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {more}
+    </>
   );
 }
 
 /** One bar per step, split into its parts. */
 export function SplitBars({ rows, onPick }: { rows: { title: string; items: number[]; total: string; parts: { title: string; color: number; ms: number; text: string }[] }[]; onPick: Pick }) {
   const max = Math.max(1, ...rows.map((r) => r.parts.reduce((n, p) => n + p.ms, 0)));
+  const { shown, more } = useMore(rows, 12);
   return (
-    <ul class="row-bars split">
-      {rows.map((r) => (
-        <li>
-          <button title={r.parts.filter((p) => p.ms > 0).map((p) => `${p.title}: ${p.text}`).join('\n')} onClick={() => onPick({ title: `${r.title}: ${r.total} on average`, items: r.items })}>
-            <span class="t">{r.title}</span>
-            <span class="gauge" role="img" aria-label={r.parts.map((p) => `${p.title}: ${p.text}`).join(', ')}>
-              {r.parts.map((p) => (p.ms > 0 ? <i class={`c${p.color}`} style={{ width: `${(100 * p.ms) / max}%` }} /> : null))}
-            </span>
-            <span class="v">{r.total}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul class="row-bars split">
+        {shown.map((r) => (
+          <li>
+            <button title={r.parts.filter((p) => p.ms > 0).map((p) => `${p.title}: ${p.text}`).join('\n')} onClick={() => onPick({ title: `${r.title}: ${r.total} on average`, items: r.items })}>
+              <span class="t">{r.title}</span>
+              <span class="gauge" role="img" aria-label={r.parts.map((p) => `${p.title}: ${p.text}`).join(', ')}>
+                {r.parts.map((p) => (p.ms > 0 ? <i class={`c${p.color}`} style={{ width: `${(100 * p.ms) / max}%` }} /> : null))}
+              </span>
+              <span class="v">{r.total}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {more}
+    </>
   );
 }
 
@@ -277,24 +286,28 @@ export function SplitBars({ rows, onPick }: { rows: { title: string; items: numb
 export function Spread({ rows, title, onPick }: { rows: Row[]; title: string; onPick: Pick }) {
   const times = rows.flatMap((r) => (r.value?.kind === 'time' ? [{ r, v: r.value }] : []));
   const max = Math.max(1, ...times.map(({ v }) => v.high)) * 1.05;
+  const { shown, more } = useMore(times, 12);
   return (
-    <ul class="row-bars">
-      {times.map(({ r, v }) => (
-        <li>
-          <button onClick={() => onPick({ title: `${title}: ${r.title}`, items: r.items })}>
-            <span class="t">{r.title}</span>
-            <span class="gauge spread" aria-hidden="true">
-              <i style={{ left: `${(100 * v.low) / max}%`, width: `max(4px, ${(100 * (v.high - v.low)) / max}%)` }} />
-              <b style={{ left: `${(100 * v.median) / max}%` }} />
-            </span>
-            <span class="v">
-              {r.text}
-              {r.before && <span class="stat-was"> · {r.before}</span>}
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul class="row-bars">
+        {shown.map(({ r, v }) => (
+          <li>
+            <button onClick={() => onPick({ title: `${title}: ${r.title}`, items: r.items })}>
+              <span class="t">{r.title}</span>
+              <span class="gauge spread" aria-hidden="true">
+                <i style={{ left: `${(100 * v.low) / max}%`, width: `max(4px, ${(100 * (v.high - v.low)) / max}%)` }} />
+                <b style={{ left: `${(100 * v.median) / max}%` }} />
+              </span>
+              <span class="v">
+                {r.text}
+                {r.before && <span class="stat-was">, {r.before}</span>}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {more}
+    </>
   );
 }
 
@@ -357,7 +370,7 @@ export function SelfChart({ c, axis }: { c: SelfReport['charts'][number]; axis: 
 export function Chart({ title, text, children }: { title: string; text?: string; children: ComponentChildren }) {
   return (
     <div class="chart">
-      <h3 title={text}>{title}</h3>
+      <h3>{text ? <Hint text={text}>{title}</Hint> : title}</h3>
       {children}
     </div>
   );

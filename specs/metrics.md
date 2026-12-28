@@ -27,35 +27,35 @@ Numbers MET-1..MET-34 belonged to an earlier version of Towercab and are not use
 
 ### MET-35 · Measured only from what is recorded by itself
 
-Every metric is read from what Towercab already keeps for each task, what GitHub says (MET-71) and
-what the flow's plugins bring in (MET-73), so nobody fills anything in and past tasks count from
+Every metric is read from what Towercab already keeps for each item, what GitHub says (MET-71) and
+what the flow's plugins bring in (MET-73), so nobody fills anything in and past items count from
 their first day.
 
 - The sources are the tables Towercab writes as it runs: `items`, `trail`, `step_runs`, `decisions`,
   `events`, `sessions`, `owner_prompts`, `versions` and `waits` (ENG-40), and for some metrics
   `pull_requests`, `deployments`, `task_links` and `outside_facts`. No metric depends on a habit or a
   field a person fills in. `src/facts.ts` reads them once per request.
-- A task counts under the flow and the step names it ran with: its route and the stage ids of its
+- An item counts under the flow and the step names it ran with: its route and the stage ids of its
   trail. A renamed step is a new row that starts from nothing; the old name keeps its history.
 - A step is a stage of the flow: in version 3 each step is its own stage, so the two are the same; in
   version 2 a stage (its steps and its gate together) counts as one step. Towercab's own stages
   (the form, "Your call") are not steps.
-- One run of a step is one entry into it (a trail row). It ends when the task enters its next
-  stage, and that next row says how it ended: **yes** when the task went on to a later step of its
+- One run of a step is one entry into it (a trail row). It ends when the item enters its next
+  stage, and that next row says how it ended: **yes** when the item went on to a later step of its
   flow or finished, **sent back** when it went to the same or an earlier step, **no** when it
   stopped at "Your call" or was dropped, and **moved** when someone else moved it (an operator
   action, a cancel); moved runs count in no share.
 - Each record counts at the moment it was known: a run when it ended, an approval when it was
-  answered, a task when it finished.
+  answered, an item when it finished.
 - Verified by: `metrics: a version 2 flow and a version 3 flow are measured from their records`,
   `metrics: a flow with made-up step names is measured under those names`,
   `metrics: a renamed step starts anew`
 
 ### MET-36 · Right first time, per step
 
-For each step: the share of tasks whose first run of it said yes.
+For each step: the share of items whose first run of it said yes.
 
-- Per task, the first run of the step that has ended (yes, sent back or no). A run the person sent
+- Per item, the first run of the step that has ended (yes, sent back or no). A run the person sent
   back before the step started (version 3's approval before a step) is not the step's run, so the
   next one counts.
 - From the playbook's first-pass success rate.
@@ -63,9 +63,9 @@ For each step: the share of tasks whose first run of it said yes.
 
 ### MET-37 · Sent back, per step
 
-For each step: how many tasks it sent back, where to, and why.
+For each step: how many items it sent back, where to, and why.
 
-- The share (`step_sent_back`) is tasks the step sent back at least once out of the tasks it
+- The share (`step_sent_back`) is items the step sent back at least once out of the items it
   answered; `sent_back_to` counts how many times work went from each step to each other. The reason
   is that of the `sent_back` event in version 3, and in version 2 the outcome with the notes or
   `why` of the run's report; alike ones are counted together (MET-68).
@@ -76,12 +76,12 @@ For each step: how many tasks it sent back, where to, and why.
 
 ### MET-38 · Time, per step
 
-For each step: how long a task stays in it each time, as the median, the middle half and the
-slowest with its task, and what that time went to (MET-63).
+For each step: how long an item stays in it each time, as the median, the middle half and the
+slowest with its item, and what that time went to (MET-63).
 
 - Waiting for the person is the time, within the run, that a question to them was open (an approval,
-  a question, a person step, a hold), the task was at a form or "Your call", an agent stood at a
-  prompt in its terminal (ENG-40), or the task was blocked until they acted. Only ended runs count.
+  a question, a person step, a hold), the item was at a form or "Your call", an agent stood at a
+  prompt in its terminal (ENG-40), or the item was blocked until they acted. Only ended runs count.
 - From the playbook's time between two artifacts.
 - Verified by: `metrics: a version 2 flow and a version 3 flow are measured from their records`,
   `metrics: every moment of a task counts once: you, a queue, another system, or work`
@@ -100,10 +100,10 @@ answer, and how often they approved it as it was.
 
 ### MET-40 · Without your help
 
-The share of finished tasks where nobody did more than the approvals their level asks for; the
+The share of finished items where nobody did more than the approvals their level asks for; the
 level filter gives it per level.
 
-- A finished task had help when any of these happened to it: an approval answered with anything but
+- A finished item had help when any of these happened to it: an approval answered with anything but
   approve, an answered question, person step or hold, a wait the person settled, a stop at "Your
   call", a block, an operator action by the person (not a note, a name, an upgrade or a change of what it runs after), or the person
   typing to one of its agents or its coordinator. Moving the mouse or scrolling over a terminal is
@@ -113,16 +113,16 @@ level filter gives it per level.
 
 ### MET-41 · Finished or dropped, and finished per week
 
-How many tasks ended as finished, dropped and cancelled, and how many finished per week, always
-beside how many finished tasks were sent back at least once, because speed alone misleads.
+How many items ended as finished, dropped and cancelled, and how many finished per week, always
+beside how many finished items were sent back at least once, because speed alone misleads.
 
 - From the playbook's survival rate and throughput.
 - Verified by: `metrics: a version 2 flow and a version 3 flow are measured from their records`
 
-### MET-42 · Tokens, per agent and per finished task
+### MET-42 · Tokens, per agent and per finished item
 
 For each agent: how many of its runs ended in a technical problem, and the tokens it wrote per run
-and in all; for the flow: the tokens a finished task used (median). Tokens, never money.
+and in all; for the flow: the tokens a finished item used (median). Tokens, never money.
 
 - Tokens are those AGT-11 keeps with each session (`flags.usage`). A conversation continued by
   several runs is counted once: each session counts what it added to the conversation. The figure
@@ -142,11 +142,11 @@ latest, trend) with no setup.
 
 ### MET-44 · Did my change help: the time before, or the flow before its change
 
-Every figure is shown with what it was in the time before, or for the tasks of the flow before its
+Every figure is shown with what it was in the time before, or for the items of the flow before its
 last change, so the owner can see whether a change helped.
 
 - By period (the default): the last `since` (30 days) against the same length before it.
-- By change (`since=change`): the tasks on the flow versions since the flow last changed against
+- By change (`since=change`): the items on the flow versions since the flow last changed against
   those on earlier versions, whenever they ran. A flow changed when a new version changed its steps, their agents or their instructions
   (ENG-12); a change elsewhere (another flow, the sources) is not a change of this flow. A flow that
   never changed says so and shows no comparison.
@@ -157,11 +157,11 @@ last change, so the owner can see whether a change helped.
 - Verified by: `metrics: compare by period and by change of the flow`,
   `metrics: totals and rates are compared only over times of the same kind`
 
-### MET-45 · Few tasks: counts, not percentages
+### MET-45 · Few items: counts, not percentages
 
-With fewer than five tasks behind a figure, it shows the count and no percentage or trend.
+With fewer than five items behind a figure, it shows the count and no percentage or trend.
 
-- It is the tasks that count, not the runs: eleven runs of three tasks are few. A share of fewer than five shows `2 of 3`; from five on `67% (8 of 12)`. A trend ("was 40%")
+- It is the items that count, not the runs: eleven runs of three items are few. A share of fewer than five shows `2 of 3`; from five on `67% (8 of 12)`. A trend ("was 40%")
   shows only when both periods have at least five.
 - Verified by: `metrics: under five shows counts and no trend`
 
@@ -169,9 +169,9 @@ With fewer than five tasks behind a figure, it shows the count and no percentage
 
 Each panel starts with a plain sentence or two that say what stands out, then the charts.
 
-- A: the bottleneck (MET-64). B: how long a finished task took on average and where most of it went.
-  D: the step that sends work back most, and the most frequent reason. E: the approval where tasks
-  wait longest, and one the person always approved as it was (five or more tasks). F: how many
+- A: the bottleneck (MET-64). B: how long a finished item took on average and where most of it went.
+  D: the step that sends work back most, and the most frequent reason. E: the approval where items
+  wait longest, and one the person always approved as it was (five or more items). F: how many
   merged pull requests were reverted. A panel with nothing to say starts with its charts.
 - No scores and no grades for people. Tokens, never money.
 - Verified by: `metrics: the first sentences say what stands out`
@@ -180,9 +180,9 @@ Each panel starts with a plain sentence or two that say what stands out, then th
 
 Removed: replaced by MET-60, whose metrics have a stable name, a unit and are a series over time.
 
-### MET-48 · Fast with a thousand tasks
+### MET-48 · Fast with a thousand items
 
-The measures for a thousand tasks are ready in well under a second.
+The measures for a thousand items are ready in well under a second.
 
 - The facts are read with one query per table; the version files are parsed once per store.
 - Verified by: `metrics: a thousand tasks are measured in under a second`
@@ -249,7 +249,7 @@ and memory it uses now, usually and at most over the chosen period.
 - The period is `since` (MET-44). It says from when
   there are readings when they do not reach that far back.
 - A figure without a reading is a dash, never a zero.
-- An agent is named by its item and step (`WI-7 · build`).
+- An agent is named by its item and step (`WI-7, build`).
 - When the flows are compared by change it covers the time since that change.
 - `GET /api/stats` carries it as `self` (`src/footprint.ts`), whatever flow is asked for.
 - Verified by: `footprint: now, usual and highest over the period`,
@@ -279,12 +279,12 @@ and `tcb stats` both read that definition, so they always say the same.
   how samples become a figure: `count`, `share`, `time` (median, middle half, slowest), `average`,
   `amount` (median, latest, total), `per_week`, or `level` (how many at a moment; it has stretches
   in place of samples). `by` are the labels of its rows; flow, level and repository come from the
-  task, and `agent: true` says the samples name their agents.
+  item, and `agent: true` says the samples name their agents.
 - `src/observe.ts` filters, cuts the time into at most 14 equal stretches (45 for a level), and gives
-  each figure its value, what it was before, its series and the tasks behind each point. `GET
+  each figure its value, what it was before, its series and the items behind each point. `GET
   /api/stats` answers with that report. Adding a metric is one entry; it shows in its panel and in
   the command without other code.
-- The charts start with the range, or at the first task when that is later. When GitHub or a plugin knows
+- The charts start with the range, or at the first item when that is later. When GitHub or a plugin knows
   of something older in the range, they start there, and a rate per week counts the weeks since then.
 - Verified by: `metrics: every metric has one definition with a stable name, a unit and its labels`,
   `metrics: every figure is a series over time with the tasks behind each point`,
@@ -296,15 +296,15 @@ and `tcb stats` both read that definition, so they always say the same.
 One time range and one set of filters (flow, level, repository, agent) apply to every figure, and a
 figure that cannot follow a filter says so.
 
-- `GET /api/stats?since=30d|change&flow=&level=&repo=&agent=`. Level and repository are the task's
+- `GET /api/stats?since=30d|change&flow=&level=&repo=&agent=`. Level and repository are the item's
   own; a repository shows as `owner/name`, or as its folder's name for a local one. The report lists
-  what each filter can be, from all tasks.
+  what each filter can be, from all items.
 - The agent filter applies to figures about runs. Panels C, E and F and the diagram of A are about
-  tasks, so they say that they do not follow it; a single figure in B or D that does not says so
-  itself. A task that changes several repositories (REPO-7) matches the filter of each of them, and counts
-  whole: its times and what became of it are those of the task. Its pull requests count only under
-  their own repository. A deployment, or a fact without a task, has only its repository: it follows the flow and
-  level filters by the repositories of the tasks they leave.
+  items, so they say that they do not follow it; a single figure in B or D that does not says so
+  itself. An item that changes several repositories (REPO-7) matches the filter of each of them, and counts
+  whole: its times and what became of it are those of the item. Its pull requests count only under
+  their own repository. A deployment, or a fact without an item, has only its repository: it follows the flow and
+  level filters by the repositories of the items they leave.
 - With several flows, a step's row names its flow.
 - Verified by: `metrics: one set of filters narrows every figure, and a figure that cannot follow says so`,
   `metrics: a task with pull requests in two repositories is merged at the last one`
@@ -319,13 +319,13 @@ so a bend in a line can be read beside it.
   shown share one mark that lists them.
 - Verified by: `metrics: a change of the flow or of the instructions of an agent is a mark`
 
-### MET-63 · Where the time of a task goes
+### MET-63 · Where the time of an item goes
 
 The time from start to finish is split into agents working, waiting for the person, waiting for
 checks or other systems, and waiting in a queue, over time and per step.
 
-- A task that runs after others (ENG-32) starts when they are finished. Before that it is in no step and
-  its time counts nowhere, also not in the other times from the start of a task.
+- An item that runs after others (ENG-32) starts when they are finished. Before that it is in no step and
+  its time counts nowhere, also not in the other times from the start of an item.
 - Every moment counts once. When several are true, waiting for the person comes first, then the
   queue, then another system; the rest is work.
 - Another system: the runs of a step that only waits (`github: wait_for_checks`, a version 2 `wait`
@@ -333,7 +333,7 @@ checks or other systems, and waiting in a queue, over time and per step.
 - Queue: the waits of ENG-40. For runs from before waits were recorded it is the time from the run's
   start to its agent session's start, when that is over 5 seconds, and panel B says that this is a
   rough figure and until when.
-- `task_time_split` is the average finished task, `step_time_split` the average run of each step.
+- `task_time_split` is the average finished item, `step_time_split` the average run of each step.
 - Verified by: `metrics: every moment of a task counts once: you, a queue, another system, or work`,
   `metrics: the time a task waited for other tasks is no time in the flow`,
   `metrics: queue time from before waits were recorded is rough and says so`
@@ -342,15 +342,15 @@ checks or other systems, and waiting in a queue, over time and per step.
 
 Panel A marks one step of each flow as the bottleneck and says why in one sentence.
 
-- A task is late in a step when it has been there over one and a half times the step's usual time,
-  and at least five minutes more. The bottleneck is the step whose late tasks are over the usual
+- An item is late in a step when it has been there over one and a half times the step's usual time,
+  and at least five minutes more. The bottleneck is the step whose late items are over the usual
   time by most in all. The sentence names how many, the longest, the usual time and what they wait
-  for. A task at "Your call" counts at the step it got stuck in.
+  for. An item at "Your call" counts at the step it got stuck in.
 - A step that no run ever ended in has no usual time, so nothing there is called late or within it. The
-  sentence says how long the longest such task has been there, what it waits for, and that there is
-  nothing to compare with yet; only the other open tasks can be within the usual time. With no late
-  task that step is marked once the task is there for over a day and longer than any step usually takes.
-- Otherwise, with no late task, the sentence says that nothing is stuck, or that no task is in the flow, and the
+  sentence says how long the longest such item has been there, what it waits for, and that there is
+  nothing to compare with yet; only the other open items can be within the usual time. With no late
+  item that step is marked once the item is there for over a day and longer than any step usually takes.
+- Otherwise, with no late item, the sentence says that nothing is stuck, or that no item is in the flow, and the
   step where most time went in the range is marked.
 - The usual time is the median in the range, or of all time when no run of the step ended in it.
 - Verified by: `metrics: the bottleneck is the step whose tasks wait longest beyond its usual time, with one sentence why`,
@@ -358,7 +358,7 @@ Panel A marks one step of each flow as the bottleneck and says why in one senten
 
 ### MET-65 · Is work piling up
 
-Panel C shows how many tasks are in each step over time, and how many agents run at once beside how
+Panel C shows how many items are in each step over time, and how many agents run at once beside how
 much work is sent back.
 
 - `tasks_in_step` is the number at the end of each stretch; the steps on top of each other are a
@@ -373,8 +373,8 @@ Of the times work was sent back, and of the failed checks and technical problems
 many the agents solved without the person.
 
 - Solved means the same step said yes later, or in the same run. Without the person means they did
-  nothing on the task from the start of the failed run until then: no answer, message or operator
-  action. A task that ended without solving it counts as not solved; one still being fixed is not
+  nothing on the item from the start of the failed run until then: no answer, message or operator
+  action. An item that ended without solving it counts as not solved; one still being fixed is not
   counted.
 - Verified by: `metrics: a failure fixed without the person counts, one they helped with does not`
 
@@ -387,41 +387,43 @@ always there to read.
   branch; or at least 60% of their words in common, leaving out numbers, commits, addresses and
   small words. No agent reads them. `src/reasons.ts`.
 - The report has the twenty most frequent of the range with up to ten originals each, newest first.
-  `repeated_reasons` is the share of send backs whose reason another task had before, and
-  `reason_to_new_instructions` the time from the second such task to the next change of the
+  `repeated_reasons` is the share of send backs whose reason another item had before, and
+  `reason_to_new_instructions` the time from the second such item to the next change of the
   instructions of the agent the work went back to.
-- Verified by: `metrics: alike reasons are counted together and keep their own words`
+- A reason is shown in one line without the marks of Markdown; its originals keep them.
+- Verified by: `metrics: a reason is one line without marks`,
+  `metrics: alike reasons are counted together and keep their own words`
 
 ### MET-71 · What happened after merge
 
 Panel F shows how finished work held up: merged, closed, reverted, deployed.
 
-- A task with several pull requests (REPO-9) is merged when the last of them is. While one is open, or
+- An item with several pull requests (REPO-9) is merged when the last of them is. While one is open, or
   GitHub has not said yet, no figure counts it as merged. An incident got out from the first merge on.
 - From what GitHub says (ENG-41). A change failed when it was reverted or an incident names its
-  task. Deployments that worked count; when a repository has an environment whose name starts with
+  item. Deployments that worked count; when a repository has an environment whose name starts with
   "prod", only those of it count. The time to deployment is from the merge to the deployment of the
   merge commit, or else to the repository's next one.
 - Verified by: `metrics: what happened after merge comes from GitHub and the flow’s plugins`,
   `metrics: a task with pull requests in two repositories is merged at the last one`
 
-### MET-72 · A task built on the result of another
+### MET-72 · An item built on the result of another
 
-A task is linked to an earlier one when its ticket points to a file that the earlier task's pull
-request added, so time and changes can be followed from one task to the next.
+An item is linked to an earlier one when its ticket points to a file that the earlier item's pull
+request added, so time and changes can be followed from one item to the next.
 
 - The ticket's reference or a short field of it (up to 500 characters without spaces: a path or an
-  address) ends in the file's path, and the task was made after the merge.
+  address) ends in the file's path, and the item was made after the merge.
 - Verified by: `metrics: a task built on the result of another is linked to it`,
   `engine: what became of the pull requests Towercab opened is read from GitHub`
 
 ### MET-73 · Incidents and findings from outside
 
-Incidents and findings that the flow's plugins bring in (WF-36) count in panel F, tied to a task
+Incidents and findings that the flow's plugins bring in (WF-36) count in panel F, tied to an item
 when the plugin names it.
 
-- A task is named as `WI-<n>`, by its key, its ticket's reference or address, or its pull request's
-  address. The task made for a fact is the one the plugin names in `fixed_by`, or one whose ticket
+- An item is named as `WI-<n>`, by its key, its ticket's reference or address, or its pull request's
+  address. The item made for a fact is the one the plugin names in `fixed_by`, or one whose ticket
   is the fact itself.
 - Verified by: `metrics: what happened after merge comes from GitHub and the flow’s plugins`
 
@@ -466,7 +468,7 @@ since, why. Panel F also says it for each plugin.
 
 ### MET-78 · Your part of the day
 
-Panel E shows how often the person acted on tasks beside how long finished tasks waited for them, and
+Panel E shows how often the person acted on items beside how long finished items waited for them, and
 says that the time they spend reading is not known.
 
 - An action is an answer, a message to an agent, or an operator action. It is a count, never a

@@ -538,7 +538,7 @@ export class Hub {
         interview: item.stage === INTERVIEW_STAGE && item.status === 'active' ? this.interviewFields(item) : [],
         interview_note:
           typeof item.carried.repo_not_found === 'string'
-            ? `No repository your GitHub sign-in reaches is called '${item.carried.repo_not_found}'. Give its full name, like github:<owner>/<name>, or the name as it is on GitHub.${typeof item.carried.repos_named === 'string' ? ` The task named ${item.carried.repos_named}; give all its repositories again.` : ''}`
+            ? `No repository your GitHub sign-in reaches is called '${item.carried.repo_not_found}'. Give its full name, like github:<owner>/<name>, or the name as it is on GitHub.${typeof item.carried.repos_named === 'string' ? ` The item named ${item.carried.repos_named}; give all its repositories again.` : ''}`
             : null,
         running: runs
           .filter((r) => r.status === 'running' && r.entry === item.entry)

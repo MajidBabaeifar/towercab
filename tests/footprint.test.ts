@@ -259,8 +259,8 @@ test('footprint: now, usual and highest over the period', () => {
   const r = selfReport(store, opts({ running: [AGENT, { session: 's2', item: 'WI-8', name: 'plan', title: null }] }));
   assert.deepEqual(texts(r, 'server'), ['Server', 'under 0.1%', '0.4%', '30%', '100 MB', '95 MB', '100 MB']);
   assert.deepEqual(texts(r, 'helpers'), ['Helpers beside agents', 'none running', '–', '–', 'none running', '–', '–']);
-  assert.deepEqual(texts(r, 'agent:s1'), ['WI-7 · build', '150%', '100%', '150%', '1000 MB', '1.5 GB', '2 GB']);
-  assert.deepEqual(texts(r, 'agent:s2'), ['WI-8 · plan', 'not read yet', '–', '–', 'not read yet', '–', '–']);
+  assert.deepEqual(texts(r, 'agent:s1'), ['WI-7 build', '150%', '100%', '150%', '1000 MB', '1.5 GB', '2 GB']);
+  assert.deepEqual(texts(r, 'agent:s2'), ['WI-8 plan', 'not read yet', '–', '–', 'not read yet', '–', '–']);
   assert.equal(r.period, 'in the last 7 days; there are readings since today 13:58');
   assert.equal(r.read, 'today 14:00');
   // an hour counts with the readings in it
@@ -360,7 +360,7 @@ test('footprint: the section comes with no tasks and no readings, from the serve
       });
       p.on('close', () => ok(s));
     });
-    assert.match(out, /^No tasks yet, so there is nothing to measure\.\n\nTowercab itself, in the last 7 days; there are readings since today \d\d:\d\d; last read today/);
+    assert.match(out, /^No items yet, so there is nothing to measure\.\n\nTowercab itself, in the last 7 days; there are readings since today \d\d:\d\d; last read today/);
     assert.match(out, /\nTowercab itself +CPU now +usual +highest +Memory now +usual +highest\nServer +– +– +– +90 MB +90 MB +90 MB\n/);
     assert.match(out, /\n {2}Memory, Towercab itself: lowest 90 MB, highest 90 MB/);
     assert.ok(out.includes(formatSelf(r.self).split('\n').at(-1) as string));

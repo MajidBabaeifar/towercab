@@ -186,7 +186,7 @@ function chart(id: string, whose: LineChart['whose'], what: What, points: { ts: 
     text: low && high && last ? `lowest ${say(low.v)}, highest ${say(high.v)} (${when(high.ts, now)}), latest ${say(last.v)}` : 'nothing read yet',
     max,
     marks: [0, max / 2, max].map((v) => ({ v, text: v ? say(v) : '0' })),
-    points: points.map((p) => ({ ...p, text: p.v == null ? `nothing read · ${when(p.ts, now)}` : `${say(p.v)} · ${when(p.ts, now)}` })),
+    points: points.map((p) => ({ ...p, text: p.v == null ? `nothing read, ${when(p.ts, now)}` : `${say(p.v)}, ${when(p.ts, now)}` })),
   };
 }
 
@@ -236,7 +236,7 @@ export function selfReport(store: Store, o: SelfOptions): SelfReport {
     row('server', 'Server', 'Towercab\'s own process, which runs your flows and this page.', store.readings('server', start), '–'),
     row('helpers', 'Helpers beside agents', 'The small program beside each agent that gives it Towercab\'s tools.', store.readings('helpers', start), 'none running'),
     row('agents', 'All agents together', 'The agents and everything they started. This is their own work, not Towercab\'s.', agents, 'none running'),
-    ...o.running.map((a) => row(`agent:${a.session}`, a.item ? `${a.item} · ${a.name}` : a.name, a.title ?? 'An agent running now.', store.readings(`agent:${a.session}`, start), 'not read yet', a.item)),
+    ...o.running.map((a) => row(`agent:${a.session}`, a.item ? `${a.item} ${a.name}` : a.name, a.title ?? 'An agent running now.', store.readings(`agent:${a.session}`, start), 'not read yet', a.item)),
   ];
   const count = current == null ? 0 : o.running.filter((a) => store.readings(`agent:${a.session}`, current).length).length;
 

@@ -125,7 +125,7 @@ Each step names exactly one way of being run.
   `actors: [a, b]` runs in parallel, aggregate `all_pass`; `wait:` polls with `until`, `every`
   (min PT10S), `outcomes`, `person_outcomes`, `timeout: {after, outcome}`, `retry`,
   `on: person|system`. A poll that prints anything other than an outcome keeps waiting; what it last
-  printed (or its exit code) shows in the item's reason: `polling checks · last said: conflict`.
+  printed (or its exit code) shows in the item's reason: `polling checks, last said: conflict`.
 - Any step: `when`, `retry`, `timeout`, `allow_failure`, `on_restart` (rerun|resume|block),
   JSON-schema `output`s or an outcome enum, `inputs` reading earlier outputs.
 - Verified by: `workflow: step needs exactly one runner`, `workflow: agent step needs a session context`,
