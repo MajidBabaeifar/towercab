@@ -89,6 +89,8 @@ export function desktopEntry(node: string, tcb: string, home: string, path: stri
     `Exec=env ${[`PATH=${path}`, node, tcb, '--home', home, 'app'].map(execArg).join(' ')}`,
     'Icon=towercab',
     'StartupWMClass=towercab',
+    // the desktop then passes the permission to come to the front, which the second start hands on
+    'StartupNotify=true',
     'Terminal=false',
     'Categories=Development;',
     'X-Towercab=true',
@@ -162,8 +164,13 @@ type Started = { kind: 'ready' } | { kind: 'exited'; code: number | null; signal
 function startElectron(electron: string, url: string, runDir: string, log: string, waitMs: number): Promise<Started> {
   const ready = join(runDir, `app-${process.pid}.ready`);
   rmSync(ready, { force: true });
-  const fd = openSync(log, 'w', 0o600);
-  const env: NodeJS.ProcessEnv = { ...process.env, TCB_URL: url, TCB_READY_FILE: ready };
+  // Electron keeps the lock of this home's one window here
+  const lock = join(runDir, 'window');
+  mkdirSync(lock, { recursive: true, mode: 0o700 });
+  // emptied, then appended to: a window already open writes to the same file
+  writeFileSync(log, '', { mode: 0o600 });
+  const fd = openSync(log, 'a');
+  const env: NodeJS.ProcessEnv = { ...process.env, TCB_URL: url, TCB_READY_FILE: ready, TCB_LOCK_DIR: lock };
   delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(electron, [join(ROOT, 'desktop', 'main.mjs')], { detached: true, stdio: ['ignore', fd, fd], env });
   closeSync(fd);
@@ -176,12 +183,17 @@ function startElectron(electron: string, url: string, runDir: string, log: strin
       if (r.kind === 'ready' || r.kind === 'slow') child.unref();
       done(r);
     };
+    // exit 0: it handed over to the window already open, which writes the ready file once it is in front
+    let handedOver = false;
     const poll = setInterval(() => {
       if (existsSync(ready)) finish({ kind: 'ready' });
-      else if (Date.now() - t0 >= waitMs) finish({ kind: 'slow' });
+      else if (Date.now() - t0 >= waitMs) finish(handedOver ? { kind: 'exited', code: 0, signal: null } : { kind: 'slow' });
     }, 100);
     child.on('error', (e) => finish({ kind: 'failed', error: e.message }));
-    child.on('exit', (code, signal) => finish({ kind: 'exited', code, signal }));
+    child.on('exit', (code, signal) => {
+      if (code === 0) handedOver = true;
+      else finish({ kind: 'exited', code, signal });
+    });
   });
 }
 

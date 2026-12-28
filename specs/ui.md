@@ -177,6 +177,19 @@ One set of dots for items and sessions shows who has to act.
     exits 1; that is the only failure.
   - Neither within 5 seconds: Electron is left to start, and it prints the address to open if no
     window appears.
+- Each home has one window. Starting the app again while it is open brings that window to the front
+  and opens no other; `tcb app` returns at once, exit 0.
+  - `desktop/main.mjs` takes Electron's single-instance lock in the home's own folder `run/window`
+    (`TCB_LOCK_DIR`), so homes do not share it. A start that finds it taken passes its address and
+    `TCB_READY_FILE` to the open window over the lock's private socket and exits 0. The open window
+    writes that file, which is what `tcb app` waits for; with no answer in the 5 seconds, the browser
+    opens as above for an Electron that exited.
+  - The open window is restored if minimised, shown and focused. If it does not have the focus half a
+    second later, because the desktop does not allow it, it asks for attention (`flashFrame`) until it does.
+  - The page stays as it is. It is loaded again only when the address or token changed, or when the
+    page had failed to load or its process had died.
+  - Closing the window releases the lock, and a lock left by a crash is taken over, so the next start
+    opens a window as usual.
 - When the cause is AppArmor (Electron died of its sandbox: `SIGTRAP`, or `sandbox` in what it
   wrote; on Linux with `kernel.apparmor_restrict_unprivileged_userns = 1` and no profile under
   `/etc/apparmor.d` naming this Electron binary), the message says so and gives the
@@ -186,7 +199,8 @@ One set of dots for items and sessions shows who has to act.
   Electron with `--no-sandbox`, and never suggests turning the restriction off for the whole system.
 - What Electron writes goes to `run/app.log`, which the message names. The address goes to
   Electron in `TCB_URL`, not on its command line, and the token is taken out of the log after a
-  failure; it is printed only as part of the address the person needs.
+  failure; it is printed only as part of the address the person needs. Electron's own warnings are
+  written without addresses, since they name the page that did not load.
 - The window carries Towercab's own name and icon in the dock, the window switcher and the app
   list. `desktop/main.mjs` calls `app.setDesktopName('towercab.desktop')` before the app is ready, so
   the window's app id is `towercab` (Wayland finds a window's icon only through the `.desktop` file
@@ -196,8 +210,8 @@ One set of dots for items and sessions shows who has to act.
   (`$XDG_DATA_HOME`, else `~/.local/share`) holds `applications/towercab.desktop` and
   `icons/hicolor/scalable/apps/towercab.svg`, a copy of the page's icon `ui/public/favicon.svg`.
   - The entry has `Name=Towercab`, `Icon=towercab`, `StartupWMClass=towercab`, `Terminal=false`,
-    the line `X-Towercab=true` that marks it as Towercab's own, and an `Exec` that runs `tcb app`
-    with absolute paths to node, `tcb` and the `--home` it was started with, each quoted by the
+    `StartupNotify=true` (the desktop then passes the start the permission to raise the window), the
+    line `X-Towercab=true` that marks it as Towercab's own, and an `Exec` that runs `tcb app` with absolute paths to node, `tcb` and the `--home` it was started with, each quoted by the
     Desktop Entry rules (spaces, `%`, quotes, backslashes).
   - The entry keeps the PATH `tcb app` was started with, so a server started from the app list
     finds the same tools (node, npm, `claude`, `gh`) as one started from a terminal, not the desktop
@@ -217,6 +231,12 @@ One set of dots for items and sessions shows who has to act.
   `desktop: the entry starts tcb app with the PATH of the terminal it was last started from`,
   `manual: on Linux the window shows Towercab's icon and name in the dock`,
   `desktop: tcb app returns once the window is up`,
+  `desktop: a second start raises the open window and ends well`,
+  `desktop: a second start that gets no answer from the open window opens the browser`,
+  `desktop: the open window loads again only when the address changed or the page is gone`,
+  `desktop: the window's lock is the home's own and is released when it closes`,
+  `desktop: a warning about a page that did not load names no address`,
+  `manual: tcb app with a window open, also minimised, brings it to the front`,
   `desktop: tcb app opens the browser and says how to allow the window when AppArmor stops it`,
   `desktop: tcb app prints the address and fails only when nothing opens`
 
