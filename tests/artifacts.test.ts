@@ -255,7 +255,7 @@ test('page: a Markdown file keeps its tables, lists and quotes, and loses no tex
   // one list across blank lines; one that text interrupts goes on with its number
   assert.deepEqual(md('1. one\n\n2. two\n\n   more\n\n3. three\n\nText\n\n4. four'), [{ ol1: [['one'], ['two', 'more'], ['three']] }, 'Text', { ol4: [['four']] }]);
   // a wrapped line that starts with a short word, a letter or a year is text
-  for (const s of ['We had to\ngo. We then left.', 'It was\nso. Next', 'Plan\nb) was better', 'It began in\n2019. It ended']) assert.deepEqual(md(s), [s.replace('\n', ' ')]);
+  for (const s of ['We had to\ngo. We then left.', 'It was\nso. Next', 'Plan\nb) was better', 'It began in\n2019. It ended']) assert.deepEqual(md(s), [s.replaceAll('\n', ' ')]);
   assert.deepEqual(md('go. We left.'), ['go. We left.']);
   assert.deepEqual(md('- a\n  - b\n    1. c\n- d\nwrapped\n+ e'), [{ ul: [['a', { ul: [['b', { ol1: [['c']] }]] }], ['d wrapped'], ['e']] }]);
   assert.deepEqual(md('1. a\n  - b\n2) c\n\n   ```\n   x\n\n   y\n   ```'), [{ ol1: [['a', { ul: [['b']] }], ['c', { code: 'x\n\ny' }]] }]);
