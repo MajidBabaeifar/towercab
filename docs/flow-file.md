@@ -78,6 +78,10 @@ and the reason, such as `not merged yet`; you then find it under Run after, or n
 When an agent's step writes a ticket, `writes_ticket_for: <source>` on that step makes work that runs
 after the item wait for the ticket's item as well.
 
+When checks fail, the work goes back to the agent with `.tcb/ci-failure.txt` in its workspace: the end of
+the log of each failed GitHub Actions job, and for any other check, such as a code scanner, what it found,
+with file, line and message. Tell your builder to read that file first.
+
 The names (levels, flows, steps, sources, agents) are your words; every other key is Towercab's,
 and an unknown one is an error that names it. A technical problem (GitHub unreachable, an agent
 that crashed) is not a "no": Towercab tries again three times, then asks you. Agents in parallel,

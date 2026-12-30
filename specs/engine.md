@@ -518,8 +518,8 @@ its place later.
 - `wait_for_checks` waits for the checks of the pushed commit: while GitHub still shows another
   commit as the pull request's head it is not ready, and after a minute that is someone else's
   push (a technical problem). It looks every 30 seconds. Failed checks are a "no": the failing jobs' log tails
-  (the 200 lines up to just after the last `##[error]`, without timestamps; a check that is no GitHub
-  Actions job gets its link and description) go to `.tcb/ci-failure.txt` in the workspace, kept out
+  (the 200 lines up to just after the last `##[error]`, without timestamps), or what any other
+  check found (ENG-55), go to `.tcb/ci-failure.txt` in the workspace, kept out
   of git by `.tcb/.gitignore`, and the file is removed when checks pass. A repository without
   workflows passes after a minute without checks; GitHub failing to say whether there are
   workflows is a technical problem, never a pass. A conflict with the base is a "no", with the base
@@ -732,6 +732,27 @@ ticket's item too.
 - Verified by: `v3: work that runs after an item also waits for the ticket it wrote`,
   `v3: a ticket whose order leads back to it through the item that wrote it is refused`,
   `v3: writes_ticket_for names a plugin source, and the report must then name the ticket`
+
+### ENG-55 · A failed check without a log brings its findings
+
+When a check that is not a GitHub Actions job fails, such as a code scanner, the agent finds in
+`.tcb/ci-failure.txt` what GitHub knows about it.
+
+- Under the check's name, result and address: the title and summary of its check run, and its
+  annotations with file, line and message. A commit status has only its description.
+- A code scanning check (its app is `github-advanced-security`) also brings the open alerts of the scanner
+  the check is named after, with rule and severity. An alert that is open on the base branch too is
+  left out, and an annotation that repeats an alert is not written twice.
+- At most 50 findings per check, alerts first; the file says how many were left out. Long texts are
+  shortened: 10,000 characters for a summary, 2,000 for a message.
+- What a check wrote is data: it goes only to the file, each line behind `> ` and without control
+  characters, and never into the reason the agent gets.
+- It uses the sign-in as it is (`gh api`: `check-runs`, `annotations`, `code-scanning/alerts`). What is
+  missing or may not be read is said in a sentence with the check's address, and the step still ends
+  as a "no".
+- Verified by: `v3: a failed code scan brings its findings with rule and severity`,
+  `v3: at most 50 findings of a check are written, with how many were left out`,
+  `v3: a check whose findings are missing or may not be read says so with its address`
 
 ## Out of scope
 

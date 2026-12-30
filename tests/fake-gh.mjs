@@ -10,6 +10,8 @@
 //   headOverride: a commit every pull request shows as its head instead (GitHub lagging behind a push)
 //   workflows: whether repositories have GitHub Actions workflows; workflowsError: how asking fails
 //   logs:    { <job id>: <log text> }
+//   checkRuns: a commit's check runs as the REST API gives them; annotations: { <run id>: […] }
+//   alerts:  { 'pr=1' | 'ref=refs/heads/main': […] } open code scanning alerts; what is not here answers 403
 //   merge:   what the next `pr merge` calls answer, in order: ok | conflict | base_modified | refuse
 //   mergeFor: { 'owner/name': […] }: the same, for one repository
 //   down:    how many next calls fail as if GitHub were unreachable
@@ -157,6 +159,13 @@ if (a === 'api') {
     slow('logs');
     s.logs?.[job[1]] !== undefined ? out(s.logs[job[1]]) : fail('HTTP 404: Not Found');
   }
+  // ENG-55: lists, one JSON text a line, as `--jq '… | tojson'` prints them
+  const lines = (list) => (list ? out(list.map((x) => `${JSON.stringify(x)}\n`).join('')) : fail('gh: Resource not accessible by personal access token (HTTP 403)'));
+  const url = new URL(path ?? '', 'https://api.github.com/');
+  if (/\/commits\/[0-9a-f]{40}\/check-runs$/.test(url.pathname)) lines(s.checkRuns?.filter((r) => r.name === url.searchParams.get('check_name')));
+  const notes = /\/check-runs\/(\d+)\/annotations$/.exec(url.pathname);
+  if (notes) lines(s.annotations?.[notes[1]]);
+  if (url.pathname.endsWith('/code-scanning/alerts')) lines(s.alerts?.[url.searchParams.has('pr') ? `pr=${url.searchParams.get('pr')}` : `ref=${url.searchParams.get('ref')}`]);
   if (/\/contents\/\.github\/workflows$/.test(path ?? '')) {
     if (s.workflowsError) fail(s.workflowsError);
     s.workflows ? out('[{"name":"ci.yml"}]') : fail('HTTP 404: Not Found');
