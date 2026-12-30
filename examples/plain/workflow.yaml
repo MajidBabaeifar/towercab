@@ -1,5 +1,6 @@
 # A small version 3 flow that runs anywhere: mock agents (they call no model) and a script instead
-# of GitHub. Copy it as a start for your own; the README says how the three places fit together.
+# of GitHub. Copy it as a start for your own; docs/flow-file.md in Towercab's repository says how
+# the three places fit together.
 version: 3
 name: plain example
 description: Build, review and check a change, asking you where your level says.

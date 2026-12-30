@@ -227,7 +227,7 @@ itself, so nothing is validated twice in two places.
   is the folder with the flow, default `.`. Actions it uses are pinned to a commit.
 - Validation needs no secrets, sign-in or network, and runs nothing from the flow's repository: its
   scripts, plugins, prompts and packages are read at most, never executed, so a pull request from a
-  stranger is safe to check. The README shows the workflow to copy (job "Towercab: validate the
+  stranger is safe to check. `docs/check-on-pull-requests.md` shows the workflow to copy (job "Towercab: validate the
   flow", `permissions: contents: read`), and this repository's CI runs the action on
   `examples/delivery`.
 - Verified by: `cli: validate --format github puts each problem on its line`,

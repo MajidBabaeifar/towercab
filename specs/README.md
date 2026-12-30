@@ -37,4 +37,5 @@ Status line: `Draft` = agreed, not built. `Live: <IDs>` lists the built rows.
 | [repos.md](repos.md) | REPO | Naming repositories, git hosts, the clone cache, worktree cleanup |
 | [safety.md](safety.md) | SAF | Local-only server, token, the key for the figures, what each agent may reach (push, network, secrets), env filtering |
 | [metrics.md](metrics.md) | MET | Where a flow is stuck and why, from what tcb records, GitHub and the flow's plugins, what Towercab itself uses, and the figures for the person's own Grafana |
+| [docs.md](docs.md) | DOC | The README, the documentation in `docs/` and their pictures |
 | [delivery.md](delivery.md) | DEL | The delivery example in `examples/delivery` |

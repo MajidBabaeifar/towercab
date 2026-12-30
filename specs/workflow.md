@@ -336,7 +336,7 @@ Version 3 has no agents in parallel, no conditions on steps and no person as a s
 needs them stays on version 2.
 
 - `agents`, `when`, `person` and the other version 2 keys on a step are unknown keys there (WF-19).
-  The README and this spec say so; `examples/delivery` stays on version 2 for this reason.
+  `docs/flow-file.md` and this spec say so; `examples/delivery` stays on version 2 for this reason.
 - Verified by: `v3: parallel agents, conditions and person steps stay in version 2`
 
 ### WF-26 · The coordinator in version 3
