@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { ASK_STAGE } from '../src/config/v3.ts';
+import { pullRequestIn } from '../src/engine/explain.ts';
 import { runOp } from '../src/engine/ops.ts';
 import { GhCli } from '../src/github.ts';
 import { checkoutNames, repoNames } from '../src/repos.ts';
@@ -198,12 +199,39 @@ test('server: the changes and links of an item are kept apart per repository', a
     b.e.decide(d.id, 'approve');
     const end = await settled(b, it.id);
     assert.deepEqual(made(end), [['shop', true], ['web', true]], 'also once the checkouts are gone');
-    // an item with one repository looks as it always did
+    assert.deepEqual(b.hub.changesOf(end, false, true).repos.map((r) => [r.name, r.pull_request]), [['shop', 'https://github.com/me/shop/pull/1'], ['web', 'https://github.com/me/web/pull/2']]);
+    // an item with one repository has no list of them
     const one = b.hub.describe(create(b, 'shop'));
     assert.ok(!('repos' in one));
   } finally {
     await b.close();
   }
+});
+
+test('server: the changes of an item name their repository and its pull request', async () => {
+  const h = several();
+  h.change(['.']);
+  const b = await h.boot();
+  try {
+    const it = create(b, 'shop', 'ask');
+    await asked(b, it.id, 'merge');
+    const read = async () => {
+      const r = await fetch(`http://127.0.0.1:${b.srv.port}/api/items/${it.id}/diff`, { headers: { authorization: `Bearer ${b.srv.token}` } });
+      return (await r.json()) as { diff: string; repos: { name: string; diff: string; pull_request: string | null }[] };
+    };
+    const got = await read();
+    assert.match(got.diff, /^diff --git a\/made\.txt/, 'tcb diff prints no name for one repository');
+    assert.deepEqual(got.repos, [{ name: 'shop', diff: got.diff, pull_request: 'https://github.com/me/shop/pull/1' }]);
+    // before anything is done there is a name and no pull request yet
+    assert.deepEqual(b.hub.changesOf({ ...b.e.mustItem(it.id), id: 999 }, false, true).repos.map((r) => [r.name, r.pull_request]), [['shop', null]]);
+  } finally {
+    await b.close();
+  }
+  // a pull request a flow's own script opened is found among the links, never one of another repository
+  const links = ['https://github.com/me/web/pull/9', 'https://gitlab.com/me/tools/shop/-/merge_requests/4', 'https://github.com/me/shop/pull/3'].map((url) => ({ url }));
+  assert.equal(pullRequestIn(links, 'shop'), links[1].url);
+  assert.equal(pullRequestIn(links, 'Web'), links[0].url);
+  assert.equal(pullRequestIn(links, 'api'), null);
 });
 
 test('repos: two names for one repository are one repository', async () => {
