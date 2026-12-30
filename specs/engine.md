@@ -776,14 +776,19 @@ An item follows its ticket when only the ticket changed; when both changed, noth
   on meanwhile. The card goes when the ticket is open again, and is not shown twice for one closing.
 - When an item ends and somebody else closed its ticket before, nothing is sent, with the card open or
   after Keep working. If they ended in different ways, the item says that they differ.
+- A ticket can have several items. While one is at work, the ticket is compared with that one. When all have ended,
+  one finished item, older or newer, means finished, otherwise closed. The same rule says what Towercab
+  reports (WF-40) and what `tcb sync` lists (CLI-20).
 - When the item changed too, or it is at work already, both stay as they are and the item says in what
   they differ (UI-53). A change that was still to be sent then waits for the person. The remark goes
-  when the two are the same again.
+  when the two are the same again; for how they ended, also at a reading in which the ticket did not change.
 - Verified by: `tickets: a waiting item follows its ticket`,
   `tickets: when the ticket and its item both changed, nothing is overwritten`,
   `tickets: a ticket closed while its item is at work asks the person`,
   `tickets: how somebody else closed a ticket is not overwritten when its item ends`,
   `tickets: Towercab may change how it closed a ticket itself`,
+  `tickets: a ticket with a finished item is read back as finished, whichever item is newer`,
+  `tickets: a difference that is none settles at the next reading`,
   `tickets: the example plugin takes back every change`
 
 ### ENG-48 · Artifacts are kept with the item

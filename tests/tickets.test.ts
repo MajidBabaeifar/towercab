@@ -608,6 +608,76 @@ test('tickets: one finished item makes the ticket finished, and an open one keep
   }
 });
 
+/** T-1 with two ended items, whose last change is on its way. */
+async function twice(b: Booted, first: 'finish' | 'cancel', second: 'finish' | 'cancel') {
+  const end = async (id: number, how: string) => {
+    await working(b, id);
+    if (how === 'finish') await finish(b, id);
+    else await op(b, id, 'cancel');
+  };
+  await load(b);
+  await end(1, first);
+  b.e.create({ title: 'one again', source: 'tr', source_ref: 'T-1' });
+  await end(2, second);
+  await until(() => b.store.unsettledChanges('tr').every((c) => c.state === 'on_its_way'), 10_000, 'the change on its way');
+}
+
+test('tickets: a ticket with a finished item is read back as finished, whichever item is newer', async () => {
+  const same = 'The ticket is up to date';
+  const cases = [
+    { items: ['finish', 'cancel'], closed: 'finished', text: same },
+    { items: ['cancel', 'finish'], closed: 'finished', text: same },
+    { items: ['finish', 'cancel'], closed: 'dropped', text: 'The ticket was closed as dropped, but WI-1 finished' },
+    { items: ['cancel', 'finish'], closed: 'dropped', text: 'The ticket was closed as dropped, unlike this item' },
+    { items: ['cancel', 'cancel'], closed: 'dropped', text: same },
+    { items: ['cancel', 'cancel'], closed: 'finished', text: 'The ticket was closed as finished, unlike this item' },
+  ] as const;
+  for (const c of cases) {
+    const home = toldHome({ answer: 'on_its_way' });
+    const b = await start(home);
+    try {
+      await twice(b, c.items[0], c.items[1]);
+      say(home, { answer: 'on_its_way', tickets: [{ ...ONE[0], closed: c.closed }] });
+      await load(b);
+      // Towercab may still be asking about its change, which then says the same as the ticket
+      assert.equal(b.store.ticket('tr', 'T-1')?.differs.includes('end'), c.text !== same, JSON.stringify(c));
+      if (c.text === same) {
+        say(home, { tickets: [{ ...ONE[0], closed: c.closed }] });
+        await load(b);
+        await settled(b);
+      }
+      assert.equal(view(b, 2)?.text, c.text, JSON.stringify(c));
+    } finally {
+      await b.close();
+    }
+  }
+});
+
+test('tickets: a difference that is none settles at the next reading', async () => {
+  for (const closed of ['finished', 'dropped']) {
+    const home = toldHome({ answer: 'on_its_way' });
+    const b = await start(home);
+    try {
+      await twice(b, 'finish', 'cancel');
+      say(home, { answer: 'on_its_way', tickets: [{ ...ONE[0], closed }] });
+      await load(b);
+      // as an earlier version left it, which compared the ticket with the newest item only
+      const t = b.store.ticket('tr', 'T-1');
+      const change = b.store.ticketChanges('tr', 'T-1').find((c) => c.part === 'end');
+      assert.ok(t && change);
+      b.store.putTicket({ ...t, differs: ['end'] });
+      b.store.patchTicketChange(change.id, { state: 'conflict' });
+      assert.equal(view(b, 2)?.state, 'differs');
+      const n = told(home).length;
+      await load(b);
+      assert.equal(view(b, 2)?.state, closed === 'finished' ? 'up_to_date' : 'differs', closed);
+      assert.equal(told(home).length, n, 'nothing is sent for it');
+    } finally {
+      await b.close();
+    }
+  }
+});
+
 test('tickets: with mock agents nothing is written', async () => {
   const home = toldHome({});
   const b = await boot(home);
