@@ -2,6 +2,7 @@
 // choice leads to, and informs as sentences instead of JSON.
 
 import type { Edge, Workflow } from '../config/types.ts';
+import { joinAnd } from '../config/v3.ts';
 import { FINAL, type Item, type Store, type StepRun } from '../store.ts';
 import { plainWhen } from '../util/schedule.ts';
 import { cleanTyped, menuPick } from '../util/typed.ts';
@@ -145,6 +146,8 @@ export function attentionOf(a: AttentionInput): Attention | null {
       comment_for: need,
     };
   };
+  const ticket = a.open.find((o) => o.kind === 'ticket');
+  if (ticket) return { ...base, ...buttons(ticket), kind: 'person', what: 'Its ticket was closed. Keep working?', who: 'the ticket', why: ticket.prompt };
   if (a.status === 'blocked') return { ...base, kind: 'blocked', what: 'This item is blocked', who: about, why: a.blocked_reason };
   const waiting = a.sessions.find((s) => s.glyph === 'needs_you');
   if (waiting) {
@@ -269,6 +272,21 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         if (wf.sources[str('source')]?.kind === 'schedule') add('tcb', `Started by the schedule ${str('source')}`);
         else add('tcb', `Created${d.source && d.source !== 'manual' ? ` from ${str('source')}` : ''}`);
         break;
+      case 'ticket_followed':
+        add('tcb', `Took over from its ticket: ${joinAnd((d.what as string[]) ?? [])}`);
+        break;
+      case 'ticket_closed':
+        add('tcb', `Its ticket was ${str('how')} in ${str('source')}`, 'ask');
+        break;
+      case 'ticket_update': {
+        const why = str('why') || null;
+        if (d.state === 'done') add('tcb', 'Updated its ticket');
+        else if (d.state === 'on_its_way') add('tcb', 'The ticket update is on its way', 'plain', str('link') || null);
+        else if (d.state === 'refused') add('tcb', 'The ticket was not updated', 'bad', why);
+        else if (d.state === 'conflict') add('tcb', 'The ticket was not updated, because it changed too', 'bad', why);
+        else add('tcb', 'Could not update its ticket yet', 'bad', why);
+        break;
+      }
       case 'waits':
         add('tcb', `Waits for ${((d.for as string[]) ?? []).join('; ')}`);
         break;
@@ -301,6 +319,10 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         break;
       case 'decided':
         if (d.kind === 'wait') break;
+        if (d.kind === 'ticket') {
+          add('you', d.choice === 'close_item' ? 'closed it, because its ticket was closed' : 'kept working, although its ticket was closed', 'you');
+          break;
+        }
         if (typeof d.comment === 'string' && /^(autonomy |standing order|remembered)/i.test(d.comment)) break;
         add(d.choice === 'superseded' ? 'tcb' : 'you', d.kind === 'question' ? 'answered a question' : `chose ${str('choice')}${d.ref ? ` on ${str('ref').replace(/_/g, ' ')}` : ''}`, 'you', typeof d.comment === 'string' ? cleanTyped(d.comment) || null : null);
         break;

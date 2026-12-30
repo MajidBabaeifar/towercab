@@ -434,8 +434,9 @@ test('v3: work that runs after an item also waits for the ticket it wrote', asyn
     assert.equal(b.e.mustItem(later.id).waits, 1);
     // merged: its item is waited for in turn, and an item that would wait for itself is refused
     list({ ref: 'uuid-1', key: 'abc-1', title: 'Export', repo: 'shop', acceptance: 'x', autonomy: 'careful' });
-    const r = await loadSource(b.e, 'intents');
-    const made = r.created[0].id;
+    // the check at the start may have made it already
+    await loadSource(b.e, 'intents');
+    const made = b.store.itemForRef('intents', 'uuid-1')?.id as number;
     assert.equal(reason(b, later.id), `waits for WI-1, which wrote WI-${made}: Export`);
     assert.deepEqual(b.hub.describe(b.e.mustItem(made)).waited_by, [{ id: `WI-${later.id}`, title: 'Later' }]);
     await b.e.stopDriver(made);

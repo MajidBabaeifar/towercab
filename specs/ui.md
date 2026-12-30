@@ -66,7 +66,8 @@ The header says what the item is and where it stands.
   only says that the current stage runs), the repository, the
   level (its description behind a hint, UI-34), the command mode (ENG-18), and the links its steps
   reported (UI-19). The stage is named only when the row of stages below does not show it.
-- Under it, the stages of the item's route in order, each done, current or still to come; the
+- Under it, how the item's ticket stands (UI-53).
+- Then the stages of the item's route in order, each done, current or still to come; the
   name of a stage where you decide has a hint that says so.
 - At the end of the line, how long the item's agents worked and how many tokens they wrote
   (AGT-11); each agent's own count is in the Agents view.
@@ -741,6 +742,27 @@ A long list starts short, and the address says what you see.
 - Verified by: `ui: the item filter is read from the address and kept in it`,
   `page: the time range and the filters are part of the address, and old links still work`,
   `manual: filter the items, open one, reload, go back; show more of a long history`
+
+### UI-53 · An item says how its ticket stands
+
+One line on an item says whether its ticket is up to date, and Cancel this item says whether the
+ticket closes too.
+
+- The line is under the header, on the newest item of a ticket whose plugin takes changes back
+  (WF-39): `The ticket is up to date`, `The ticket update is on its way` (with a link to where),
+  `The ticket is not updated yet` (with the last error), `The ticket was not updated` (with the
+  reason), `The ticket and this item differ in level`, `The ticket was closed as dropped, unlike this
+  item`, `The ticket is still open` for an item that ended before (CLI-20), or `The ticket is closed`
+  for an item that kept working. The line is left out while the card about a closed ticket is open (ENG-47). Only a refusal and a difference are badges.
+- Try again is there after an error, a refusal or a conflict, and sends the change again (ENG-45).
+- The form of Cancel this item ends with `Its ticket closes too.`, `Its ticket stays open.` or `Its
+  ticket is closed already.`
+- `tcb show` prints the same line, and the command to try again.
+- Verified by: `tickets: a refusal waits for the person`,
+  `tickets: a ticket closed while its item is at work asks the person`,
+  `tickets: a change on its way is asked about at each check until it is done`,
+  `tickets: a plugin says which changes it handles, and one without update works as before`,
+  `manual: open an item whose ticket was refused, press Try again, and open Cancel this item, phone and desktop width, light and dark`
 
 ### UI-56 · After an unexpected stop
 

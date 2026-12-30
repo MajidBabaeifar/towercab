@@ -35,7 +35,7 @@ test('ops: final item accepts only note and name', async () => {
     await runOp(b.e, it.id, { action: 'cancel', reason: 'stop' });
     await runOp(b.e, it.id, { action: 'name', args: ['renamed'], reason: 'tidy' });
     assert.equal(b.e.mustItem(it.id).name, 'renamed');
-    await assert.rejects(runOp(b.e, it.id, { action: 'resume', reason: 'x' }), (e: OpError) => e.status === 409 && /only note, name and reopen/.test(e.message));
+    await assert.rejects(runOp(b.e, it.id, { action: 'resume', reason: 'x' }), (e: OpError) => e.status === 409 && /only note, name, reopen and update_ticket/.test(e.message));
   } finally {
     await b.close();
   }

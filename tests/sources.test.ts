@@ -365,10 +365,16 @@ test('sources: a ticket that is not ready holds back later work and never become
 test('sources: a slower reading that began earlier starts nothing', async () => {
   const yaml = YAML.replace(/ {2}fx:\n {4}kind: mock\n {4}path: fx\/\*\.yaml\n/, '  fx:\n    kind: plugin\n    module: plugin.mjs\n').replace('    require_autonomy: true\n', '');
   const plugin = `let n = 0;
+let busy = 0;
 export async function load() {
-  if (n++) return [{ ref: 'T-1', title: 'first', not_ready: 'not merged yet' }];
-  await new Promise((r) => { globalThis.letGo = r; });
-  return [];
+  if (busy++) throw new Error('two readings at once');
+  try {
+    if (n++) return [{ ref: 'T-1', title: 'first', not_ready: 'not merged yet' }];
+    await new Promise((r) => { globalThis.letGo = r; });
+    return [];
+  } finally {
+    busy--;
+  }
 }
 `;
   const b = await boot(tmpHome(yaml, { 'plugin.mjs': plugin }), { hub: false });
@@ -376,10 +382,11 @@ export async function load() {
   try {
     const slow = loadSource(b.e, 'fx');
     await until(() => g.letGo, 5000, 'the first reading to begin');
-    await loadSource(b.e, 'fx');
-    const it = b.e.create({ title: 'later', after: ['T-1'] });
+    // the next reading begins when the slow one is through, so its answer is the one that stays
+    const next = loadSource(b.e, 'fx');
     g.letGo?.();
-    await slow;
+    await Promise.all([slow, next]);
+    const it = b.e.create({ title: 'later', after: ['T-1'] });
     assert.equal(b.e.mustItem(it.id).waits, 1);
   } finally {
     delete g.letGo;

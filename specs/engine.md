@@ -152,7 +152,7 @@ A person or agent can steer an item with a small set of actions, each with a rea
   `ask`, `ask_clear`, `name`, `escalate`, `standing_order <stage> <choice> [--if
   verdict_pass|always] [--for all]`, `standing_order_clear [<stage>] [--for all]`, `upgrade`, `reopen [<stage>]`,
   `command_mode <mode>`, `allow_command <prefix>` (ENG-18), `set_repo <repository>` (WF-27),
-  `run_after [<item> ...]` and `start_now` (ENG-34).
+  `run_after [<item> ...]` and `start_now` (ENG-34), `update_ticket` (ENG-45).
 - `set_repo` gives a task its repository, or several (REPO-7), while it has no workspace yet, and a task blocked
   because its repository was not found carries on with it.
 - In version 3, `force` on the approval before a step settles that approval: `pass` approves it,
@@ -166,7 +166,7 @@ A person or agent can steer an item with a small set of actions, each with a rea
   permissions, a prompt) reaches an item already under way. Its route and stage must still exist;
   the current step starts again under the new version; an approval that was open is asked again.
 - Each needs a reason and an expected item revision; a stale revision is rejected (HTTP 409).
-  Final items accept only `note`, `name` and `reopen`.
+  Final items accept only `note`, `name`, `reopen` and `update_ticket`.
 - Verified by: `ops: stale revision is 409`, `ops: final item accepts only note and name`,
   `ops: goto and force`, `ops: standing order decides the next approval`, `ops: upgrade moves an item to the latest flow`,
   `ops: reopen puts a finished item back to work`, `ops: upgrade at an open gate asks again`,
@@ -300,9 +300,9 @@ background, without anyone running `tcb load`.
 
 - A `mock` or `plugin` source may set `poll: <duration>` (WF-5), at least `PT1M`. tcb loads from it
   when the server starts and then every `poll` after the last check ended, creating items exactly as
-  `tcb load` would (accept, autonomy, defaults, route). A poll only takes new tickets: a ticket that
-  already has an item, open or finished, is skipped, so a cancelled item does not come back on the
-  next poll. `tcb load` checks at once and skips the same way (ENG-2).
+  `tcb load` would (accept, autonomy, defaults, route). A poll makes items only from new tickets: a
+  ticket that already has an item, open or finished, gets no second one, so a cancelled item does not
+  come back on the next poll. What changed on its ticket can still reach the item (ENG-47). `tcb load` checks at once and skips the same way (ENG-2).
 - Refusals are noted only when they are new: a `polled` event (no item) lists the items created and
   the tickets refused for the first time, or for a new reason; a poll with nothing new writes no
   event. The refusals already noted are kept in the database (`meta`), so a restart does not note
@@ -617,7 +617,7 @@ What an item runs after can be changed until it starts, and it can be started wi
 
 - `run_after [<item> ...]` sets the whole list: leave one out to remove it, add one to wait for it
   too. With nothing unfinished left the item starts. A ticket without an item is named by its id (ENG-43).
-- `start_now` starts the item at once; what was not finished leaves its list.
+- `start_now` starts the item at once; what was not finished leaves its list, and stays on its ticket (WF-40).
 - An order that goes in a circle is refused with the items in it: `this order goes in a circle: WI-1
   would run after WI-3, which runs after WI-2, which runs after WI-1`.
 - Once the item has started, both are refused (HTTP 409).
@@ -704,12 +704,11 @@ waits until that ticket has an item and the item is finished.
 
 - `after` and `run_after` take, besides items, the id of a ticket that a source of the flow listed when
   it was last read: its `ref` or `key`, in capitals or not, or `<source>:<ref>`. The item's own source
-  goes first. An id that fits several tickets is refused with their names, and one that Towercab does
+  goes first, and an open ticket before a closed one. An id that fits several tickets is refused with their names, and one that Towercab does
   not know is refused with a sentence that names it.
 - It is kept as `{ref, source}` in the item's `run_after` (without `source` for its own source), or as
   the item when the ticket has one already. Finished means what WF-34 says.
-- When two readings of a source overlap, the one that began last counts, so a slower, older one starts
-  nothing early.
+- Readings of a source run one after the other (ENG-45), so a slower, older one starts nothing early.
 - Verified by: `order: any item waits for a ticket that has no item yet`,
   `order: an id that fits several tickets is refused with their names`,
   `sources: a slower reading that began earlier starts nothing`
@@ -732,6 +731,57 @@ ticket's item too.
 - Verified by: `v3: work that runs after an item also waits for the ticket it wrote`,
   `v3: a ticket whose order leads back to it through the item that wrote it is refused`,
   `v3: writes_ticket_for names a plugin source, and the report must then name the ticket`
+
+### ENG-45 · No change for a ticket gets lost
+
+A change is kept until the tracker has it, and no item waits for that.
+
+- The change is saved together with the item's own change (table `ticket_changes`), under an ID that
+  stays the same, so a plugin can tell that one arrived twice.
+- Per ticket only the newest state is kept to send: how it ended or that it is open again, that work
+  started, its level, its order. An item that ends no longer reports that it started.
+- After an error the next try comes after 1 minute, then 2, 4 and so on up to an hour, and at once
+  after a restart. The reason shows on the item from the first error (UI-53) and is in its history once.
+- `refused` and `conflict` are final until the person says `update_ticket` (Try again).
+- One call per source runs at a time, `load` included, and each has 5 minutes. After that its signal is
+  aborted; until the call has really ended, that source's next calls fail with a sentence that says
+  it is busy. Items, other sources and stopping the server never wait for a plugin.
+- Verified by: `tickets: a change survives an error and a restart with the same id`,
+  `tickets: only the newest state is kept to send`, `tickets: a refusal waits for the person`,
+  `tickets: a slow plugin holds up only its own source`, `tickets: a plugin that hangs does not hold up a stop`
+
+### ENG-46 · A change can be on its way
+
+A plugin can say that a change is on its way, for example in a pull request, and Towercab asks again
+until it is settled.
+
+- After `on_its_way` Towercab sends the same change again after each check of the source (ENG-21,
+  `tcb load`), or every 5 minutes for a source without an interval, until the answer is another one.
+- Verified by: `tickets: a change on its way is asked about at each check until it is done`
+
+### ENG-47 · The tracker wins over what it changed itself
+
+An item follows its ticket when only the ticket changed; when both changed, nothing is overwritten.
+
+- This needs a plugin with `update` (WF-39); that a ticket was closed counts for every source.
+- Each reading is compared with the reading before (table `tickets`), never with the item, so
+  Towercab's own change that is still on its way does not come back as news. The first reading of an
+  item from before this feature is only kept.
+- An item that waits (ENG-32) takes over the ticket's title, text and other fields, level and order.
+  When its ticket is closed it ends too: finished as `done`, else as `cancelled`. None of this is sent back.
+- When the ticket of an item at work is closed, a card asks: Keep working or Close item. The agents go
+  on meanwhile. The card goes when the ticket is open again, and is not shown twice for one closing.
+- When an item ends and somebody else closed its ticket before, nothing is sent, with the card open or
+  after Keep working. If they ended in different ways, the item says that they differ.
+- When the item changed too, or it is at work already, both stay as they are and the item says in what
+  they differ (UI-53). A change that was still to be sent then waits for the person. The remark goes
+  when the two are the same again.
+- Verified by: `tickets: a waiting item follows its ticket`,
+  `tickets: when the ticket and its item both changed, nothing is overwritten`,
+  `tickets: a ticket closed while its item is at work asks the person`,
+  `tickets: how somebody else closed a ticket is not overwritten when its item ends`,
+  `tickets: Towercab may change how it closed a ticket itself`,
+  `tickets: the example plugin takes back every change`
 
 ### ENG-48 · Artifacts are kept with the item
 
@@ -788,5 +838,8 @@ When a check that is not a GitHub Actions job fails, such as a code scanner, the
 - Several people; items move between workflow versions.
 
 ## Decisions
+
+- 2026-12-30: ENG-47 compares a ticket with its last reading and not with the item. Compared with the
+  item, every change of Towercab's own that a tracker shows later would look like somebody undoing it.
 
 - SQLite through `node:sqlite` (no native module).

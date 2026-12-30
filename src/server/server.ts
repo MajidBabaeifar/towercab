@@ -293,6 +293,8 @@ export class WfServer {
       e.changed();
       return { ok: true };
     }
+    // CLI-20: without `refs` it only lists
+    if (method === 'POST' && a === 'sync') return e.tickets.sync(String(body.source), Array.isArray(body.refs) ? body.refs.map(String) : undefined);
     if (a === 'agent') {
       const sid = String(req.headers['x-tcb-session'] ?? '');
       if (method === 'GET' && b === 'tools') {

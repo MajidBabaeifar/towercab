@@ -1,7 +1,7 @@
 // Expression environment, references and naming for an item (WF-13, WF-14).
 
 import type { ExprEnv, Value } from '../expr.ts';
-import type { Workflow } from '../config/types.ts';
+import type { SourceDef, Workflow } from '../config/types.ts';
 import type { Item, Store } from '../store.ts';
 
 export function itemView(item: Item): Record<string, unknown> {
@@ -87,6 +87,20 @@ export function exprEnv(store: Store, wf: Workflow, item: Item, mode: string): E
       }
     },
   };
+}
+
+/** The level a ticket or a new item asks for, from a label or a field; undefined when it names none (ENG-29: a
+ * blank level is none). */
+export function levelFrom(source: SourceDef, labels: string[], fields: Record<string, unknown>): string | undefined {
+  if (source.autonomy_from?.label) {
+    const re = new RegExp(source.autonomy_from.label);
+    for (const l of labels) {
+      const m = re.exec(l);
+      if (m) return m[1] ?? m[0];
+    }
+  }
+  const v = source.autonomy_from?.field ? fields[source.autonomy_from.field] : undefined;
+  return v === undefined || v === null ? undefined : String(v).trim() || undefined;
 }
 
 /** `<hint> - <type>(<KEY>)` (WF-13); without naming, the title. */

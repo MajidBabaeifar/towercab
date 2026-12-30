@@ -1,6 +1,6 @@
-// The order of items (ENG-32..ENG-34, ENG-43, ENG-44, WF-34, WF-38): what an item runs after, and what of it is still to come.
+// The order of items (ENG-32..ENG-34, ENG-43, ENG-44, WF-34, WF-38, WF-41): what an item runs after, and what of it is still to come.
 
-import { FINAL, type Item, type OwnTicket, type RunAfter, type Store } from '../store.ts';
+import { type Ended, FINAL, type Item, type OwnTicket, type RunAfter, type Store } from '../store.ts';
 
 export interface AfterView {
   /** `WI-12`, or `<source>:<ref>` for a ticket without an item */
@@ -31,6 +31,8 @@ export interface Ticket {
   url?: string;
   /** WF-38: the source's own words for why it cannot be an item yet: "not merged yet" */
   not_ready?: string;
+  /** WF-41: how it ended, when it is closed */
+  closed?: Ended;
   /** why it was kept out when it was read */
   refused?: string;
   /** UI-51: false keeps it out of the list to pick from */
@@ -78,8 +80,14 @@ export function recognise(store: Store, t: OwnTicket): OwnTicket {
   if (t.seen) return t;
   const { list } = listing(store, t.source);
   const byRef = list.filter((x) => same(x.ref, t.ref));
-  const hits = byRef.length ? byRef : list.filter((x) => same(x.key, t.ref));
+  const hits = byRef.length ? byRef : openFirst(list.filter((x) => same(x.key, t.ref)), (x) => x);
   return hits.length === 1 ? { source: t.source, ref: hits[0].ref, seen: true } : t;
+}
+
+/** A key can come back on a new ticket: one that is closed is meant only when no open one has it. */
+function openFirst<T>(hits: T[], ticket: (x: T) => Ticket): T[] {
+  const open = hits.filter((x) => !ticket(x).closed);
+  return open.length ? open : hits;
 }
 
 const sourceOf = (own: string, a: { source?: string }) => a.source ?? own;
@@ -111,10 +119,15 @@ function viewOf(store: Store, own: string, a: RunAfter, seen: Set<number>): Afte
 
 const NOTHING = { item: null, title: null, status: null, finished: false };
 
-/** A ticket without an item. One that its source no longer lists is finished. */
+/** A ticket without an item. One that its source no longer lists is finished, unless it was closed in another way (WF-41). */
 function ticketView(store: Store, source: string, ref: string): AfterView {
-  const t = listedTicket(store, source, ref);
-  if (!t) return { ...NOTHING, id: `${source}:${ref}`, finished: true, label: ref };
+  const listed = listedTicket(store, source, ref);
+  const last = listed ? undefined : store.ticket(source, ref);
+  const closed = listed ? listed.closed : last?.closed;
+  const t = listed ?? { ref, title: typeof last?.ticket.title === 'string' ? last.ticket.title : undefined };
+  if (closed && closed !== 'finished')
+    return { ...NOTHING, id: `${source}:${ref}`, title: t.title ?? null, status: closed, label: `${nameOf(t)}, which was ${closed === 'dropped' ? 'dropped' : 'closed without saying whether it was finished'}`, ...(t.url ? { url: t.url } : {}) };
+  if (!listed || closed) return { ...NOTHING, id: `${source}:${ref}`, finished: true, label: ref };
   const why = t.not_ready ? `which is ${t.not_ready}` : `which is not in Towercab yet${t.refused ? `: ${t.refused}` : ''}`;
   return { ...NOTHING, id: `${source}:${ref}`, title: t.title ?? null, label: `${nameOf(t)}, ${why}`, ...(t.url ? { url: t.url } : {}) };
 }
@@ -125,14 +138,14 @@ const nameOf = (t: Ticket) => (t.title ? `'${short(t.title)}'` : t.ref);
 export function openTickets(store: Store, sources: string[]): { id: string; key: string | null; title: string; why: string }[] {
   return sources.flatMap((source) =>
     listing(store, source)
-      .list.filter((t) => !t.had && t.offer !== false && !store.itemForRef(source, t.ref))
+      .list.filter((t) => !t.had && !t.closed && t.offer !== false && !store.itemForRef(source, t.ref))
       .map((t) => ({ id: `${source}:${t.ref}`, key: t.key ?? null, title: t.title ?? t.ref, why: t.not_ready ?? t.refused ?? 'not in Towercab yet' })),
   );
 }
 
 /** What the item still waits for; first what will not finish by itself. */
 export function pendingOf(store: Store, item: Pick<Item, 'source' | 'run_after'>): AfterView[] {
-  const stuck = (v: AfterView): number => (v.wrote ? stuck(v.wrote) : Number(v.status === 'cancelled' || v.status === 'dropped'));
+  const stuck = (v: AfterView): number => (v.wrote ? stuck(v.wrote) : Number(['cancelled', 'dropped', 'unknown'].includes(v.status ?? '')));
   return afterOf(store, item)
     .filter((v) => !v.finished)
     .sort((a, b) => stuck(b) - stuck(a));
@@ -170,7 +183,9 @@ function findTicket(store: Store, sources: string[], own: string, s: string): { 
     mine.filter((x) => same(x.t.key, s)),
     all.filter((x) => same(x.t.ref, s)),
     all.filter((x) => same(x.t.key, s)),
-  ].find((x) => x.length);
+  ]
+    .map((x) => openFirst(x, (y) => y.t))
+    .find((x) => x.length);
   if (!hits) return null;
   if (hits.length > 1) throw new Error(`'${s}' fits more than one ticket: ${hits.map((x) => `${nameOf(x.t)} (${x.source}:${x.t.ref})`).join(', ')}. Use the id in brackets`);
   return hits[0];

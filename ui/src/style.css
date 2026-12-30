@@ -630,3 +630,5 @@ button.artifact-img { display: block; width: fit-content; max-width: 100%; paddi
   .tabs a { padding: 8px 5px; margin-bottom: 0; }
   .agent-list { width: 170px; }
 }
+.ticket-line { color: var(--muted); font-size: 13.5px; margin-top: 8px; }
+.ticket-line .why { min-width: 0; overflow-wrap: anywhere; }

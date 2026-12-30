@@ -36,6 +36,7 @@ export const OP_ACTIONS = [
   'set_repo',
   'run_after',
   'start_now',
+  'update_ticket',
 ] as const;
 export type OpAction = (typeof OP_ACTIONS)[number];
 
@@ -73,7 +74,7 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
   if (!OP_ACTIONS.includes(req.action)) throw new OpError(400, `unknown action '${req.action}' (actions: ${OP_ACTIONS.join(', ')})`);
   if (!req.reason?.trim()) throw new OpError(400, 'every action needs a reason');
   if (req.rev !== undefined && req.rev !== item.rev) throw new OpError(409, `WI-${id} changed (revision ${item.rev}, you had ${req.rev}); look again`);
-  if (FINAL.includes(item.status) && !['note', 'name', 'reopen'].includes(req.action)) throw new OpError(409, `WI-${id} is ${item.status}; only note, name and reopen are accepted`);
+  if (FINAL.includes(item.status) && !['note', 'name', 'reopen', 'update_ticket'].includes(req.action)) throw new OpError(409, `WI-${id} is ${item.status}; only note, name, reopen and update_ticket are accepted`);
   if (isWaiting(item) && NEEDS_START.includes(req.action))
     throw new OpError(409, `WI-${id} has not started yet: it ${waitReason(pendingOf(e.store, item))}. Start it now (start_now) or change what it runs after (run_after) first.`);
   const args = req.args ?? [];
@@ -84,6 +85,13 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
   const need = (n: number, usage: string) => {
     if (args.length < n) throw new OpError(400, `usage: ${req.action} ${usage}`);
   };
+
+  const setLevel = (lv: string) =>
+    e.store.tx(() => {
+      e.store.patchItem(id, { autonomy: lv }, now());
+      if (lv !== item.autonomy) e.tickets.note(id, 'level_changed', req.reason);
+      log({ from: item.autonomy, to: lv });
+    });
 
   switch (req.action) {
     case 'note':
@@ -148,16 +156,14 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
         const lost = stepsNoLongerAsked(wf, item, lv);
         if (started && lost.length)
           throw new OpError(409, `Work on WI-${id} has started, so its level can only change to one that asks you at least as much. '${lv}' does not ask before ${joinAnd(lost)}.`);
-        e.store.patchItem(id, { autonomy: lv }, now());
-        log({ from: item.autonomy, to: lv });
+        setLevel(lv);
         // a task waiting for its level to be picked takes this one
         for (const d of e.store.openDecisions(id)) if (d.kind === 'person' && d.ref.startsWith('level:') && d.choices.includes(lv)) e.decide(d.id, lv, 'level changed');
         break;
       }
       if (!item.waits && levels.indexOf(lv) > levels.indexOf(item.autonomy) && e.global().autonomy.raise_after_start === 'refuse')
         throw new OpError(409, 'raising autonomy after start is refused by autonomy.raise_after_start');
-      e.store.patchItem(id, { autonomy: lv }, now());
-      log({ from: item.autonomy, to: lv });
+      setLevel(lv);
       break;
     }
     case 'resume': {
@@ -191,14 +197,21 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
       if (!wf.stages[to]) throw new OpError(400, `unknown stage '${to}'`);
       if (item.waits && !args[0]) {
         // ENG-33: cancelled before it started: it waits again, or starts when its order is through
-        e.store.patchItem(id, { status: 'active', blocked_reason: null }, now());
-        log();
+        e.store.tx(() => {
+          e.store.patchItem(id, { status: 'active', blocked_reason: null }, now());
+          e.tickets.note(id, 'reopened', req.reason);
+          log();
+        });
         e.releaseWaiting();
         break;
       }
-      e.store.patchItem(id, { status: 'active', blocked_reason: null, waits: 0 }, now());
-      e.enterStage(e.mustItem(id), to, `reopen: ${req.reason}`);
-      log();
+      e.store.tx(() => {
+        e.store.patchItem(id, { status: 'active', blocked_reason: null, waits: 0 }, now());
+        e.tickets.note(id, 'reopened', req.reason);
+        e.enterStage(e.mustItem(id), to, `reopen: ${req.reason}`);
+        e.tickets.note(id, 'started', 'Work on it goes on.');
+        log();
+      });
       e.startDriver(id);
       e.changed(id);
       break;
@@ -312,19 +325,31 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
       }
       const loop = circle(e.store, item, run_after);
       if (loop) throw new OpError(409, loop);
-      e.store.patchItem(id, { run_after }, now());
-      log({ names: afterOf(e.store, { source: item.source, run_after }).map((v) => (v.id.startsWith('WI-') || !v.title ? v.id : `'${v.title}'`)) });
+      e.store.tx(() => {
+        e.store.patchItem(id, { run_after }, now());
+        e.tickets.note(id, 'order_changed', req.reason);
+        log({ names: afterOf(e.store, { source: item.source, run_after }).map((v) => (v.id.startsWith('WI-') || !v.title ? v.id : `'${v.title}'`)) });
+      });
       e.releaseWaiting();
       break;
     }
     case 'start_now': {
       if (!isWaiting(item)) throw new OpError(409, `WI-${id} has started already`);
-      // it runs after what is finished; the rest it no longer waits for
-      e.store.patchItem(id, { run_after: item.run_after.filter((a) => !pendingOf(e.store, { source: item.source, run_after: [a] }).length) }, now());
-      log();
+      e.store.tx(() => {
+        // WF-40: its ticket keeps the order
+        e.tickets.keepOrder(item);
+        // it runs after what is finished; the rest it no longer waits for
+        e.store.patchItem(id, { run_after: item.run_after.filter((a) => !pendingOf(e.store, { source: item.source, run_after: [a] }).length) }, now());
+        log();
+      });
       e.begin(id, `start now: ${req.reason}`);
       break;
     }
+    case 'update_ticket':
+      // ENG-45: only the person says to try again
+      e.tickets.again(item);
+      log();
+      break;
     case 'cancel': {
       await e.restartItem(id, () => {
         e.finish(id, 'cancelled', req.reason);
@@ -403,6 +428,8 @@ export const SECTION_TITLES: Record<Section, string> = {
 export function sectionOf(e: Engine, item: Item, coordinatorDown = false): { section: Section; reason: string } {
   if (FINAL.includes(item.status)) return { section: 'done', reason: item.status };
   if (isWaiting(item)) return { section: 'waiting', reason: waitReason(pendingOf(e.store, item)) };
+  // ENG-47: before anything else that waits, because the answer may end the item
+  if (e.store.openDecisions(item.id).some((d) => d.kind === 'ticket')) return { section: 'your_move', reason: 'its ticket was closed' };
   if (item.status === 'blocked') return { section: 'your_move', reason: `blocked: ${item.blocked_reason ?? ''}` };
   const open = e.store.openDecisions(item.id);
   const pick = (k: string) => open.find((d) => d.kind === k);

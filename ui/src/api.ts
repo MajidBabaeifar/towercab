@@ -135,8 +135,18 @@ export type Detail = {
   acceptance: string | null;
   /** UI-29: the schedule that started the item */
   started_by: string | null;
+  /** UI-53: how the item's ticket stands */
+  ticket?: TicketState;
   coordinator: { configured: boolean; started: boolean };
   usage: Usage & { agent_ms: number; known: boolean };
+};
+export type TicketState = {
+  on_cancel: 'closes' | 'stays_open' | 'closed_already';
+  state: 'up_to_date' | 'open' | 'on_its_way' | 'failing' | 'refused' | 'differs' | null;
+  text: string | null;
+  reason: string | null;
+  link: Link | null;
+  retry: boolean;
 };
 export type Brief = {
   waits_for?: After[];

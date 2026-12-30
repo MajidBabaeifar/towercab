@@ -64,6 +64,12 @@ export class Poller {
     }
   }
 
+  /** The next tick checks this source, when it has an interval. */
+  soon(id: string) {
+    const st = this.state.get(id);
+    if (st) st.next = this.e.now();
+  }
+
   private async poll(id: string, st: PollState) {
     try {
       const r = await loadSource(this.e, id, { poll: true });
@@ -76,6 +82,7 @@ export class Poller {
       if (st.error) this.e.changed();
       st.error = null;
     } catch (err) {
+      if (this.e.stopping) return;
       const msg = (err as Error).message;
       console.error(`tcb: polling ${id} failed: ${msg}`);
       if (msg !== st.error) this.e.event(null, 'poll_failed', { source: id, error: msg });
