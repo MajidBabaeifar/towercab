@@ -49,7 +49,7 @@ export function entryContext(store: Store, wf: Workflow, item: Item): EntryConte
   const entry = trail.at(-1);
   const reason = entry?.reason ?? '';
   const m = /^([\w-]+): ([\w@-]+)/.exec(reason);
-  const from = m && wf.stages[m[1]] && m[2] !== 'conflict' ? m[1] : null;
+  const from = m && wf.stages[m[1]] ? m[1] : null;
   const outcome = m ? m[2] : null;
   // the last run of the previous stage visit that ended with this outcome (or any run of it)
   const runs = store.stepRuns(item.id).filter((r) => r.stage === from && r.entry < item.entry && r.status !== 'skipped');
@@ -308,7 +308,7 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
       case 'stage': {
         const title = stageTitle(wf, str('stage'));
         const m = /^([\w-]+): ([\w@-]+)/.exec(str('reason'));
-        const from = m && wf.stages[m[1]] && m[2] !== 'conflict' ? `${stageTitle(wf, m[1])} ended with ${m[2]}` : null;
+        const from = m && wf.stages[m[1]] && !(wf.version === 3 && m[2] === 'conflict') ? `${stageTitle(wf, m[1])} ended with ${m[2]}` : null;
         if (['done', 'dropped', 'blocked'].includes(str('stage'))) break;
         add('tcb', `${Number(d.visit) > 1 ? `Back to ${title} (visit ${String(d.visit)})` : `Started ${title}`}${from ? `: ${from}` : ''}`);
         break;
