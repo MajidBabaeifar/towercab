@@ -269,3 +269,87 @@ test('places: a priority that is not a number does not count, and the source say
     await b.close();
   }
 });
+
+test('places: an item in a check keeps no place, after a restart too', async () => {
+  const yaml = wf(`limits: { max_running_sessions: 1 }
+actors:
+  agent: { adapter: mock }
+stages:
+  - id: a
+    steps: [{ id: build, actor: agent, prompt: prompts/p.md, timeout: P90D, idle_timeout: P90D }]
+    gate: [{ check: "sleep 60", timeout: P90D }]
+`).replace('start: always', 'start: on_demand');
+  const home = tmpHome(yaml);
+  let b = await boot(home);
+  const checking = (id: number) => b.store.sessions(id).some((s) => s.role === 'check' && b.e.sessions.get(s.id));
+  try {
+    const one = b.e.create({ title: 'in a check', fields: { ...QUICK, priority: 9 } });
+    await until(() => checking(one.id), 10_000, 'the check');
+    await b.close();
+    b = await boot(home);
+    const two = b.e.create({ title: 'next', fields: { ...BUSY, priority: 1 } });
+    await until(() => runs(b, two.id), 10_000, 'the next agent');
+    assert.ok(checking(one.id), 'the check still runs');
+    assert.equal(b.e.admission.waits(one.id), false);
+  } finally {
+    await b.close();
+  }
+});
+
+test('places: only the agent a restart cut off goes first, not the ones after it', async () => {
+  const step = (id: string) => `{ id: ${id}, actor: agent, prompt: prompts/p.md, timeout: P90D, idle_timeout: P90D }`;
+  const home = tmpHome(wf(`limits: { max_running_sessions: 1 }
+actors:
+  agent: { adapter: mock }
+stages:
+  - { id: a, steps: [${step('build')}, ${step('polish')}] }
+`).replace('start: always', 'start: on_demand'));
+  let b = await boot(home);
+  try {
+    const one = b.e.create({ title: 'cut off', fields: { priority: 1, mock: { build: [[{ sleep: 9e8 }]], polish: [[{ sleep: 9e8 }]] } } });
+    await until(() => runs(b, one.id), 10_000, 'the first agent');
+    const two = b.e.create({ title: 'important', fields: { ...BUSY, priority: 9 } });
+    await until(() => b.e.admission.queue.length === 1, 10_000, 'the second in line');
+    await b.close();
+    b = await boot(home);
+    await until(() => runs(b, one.id) && b.e.admission.queue.length === 1, 10_000, 'the agent that was cut off');
+    // it finishes; the next agent of the same stage takes its turn after the important item
+    const sid = b.store.activeStepRuns(one.id)[0].session_id as string;
+    assert.equal(b.e.submitters.get(sid)?.({ outputs: {} }).ok, true);
+    await until(() => runs(b, two.id), 10_000, 'the important one');
+    // at that moment the item itself may still be asking, so look once it is in line
+    await until(() => b.e.admission.queue.length === 1, 10_000, 'the next agent in line');
+    assert.equal(b.e.admission.queue[0].turn.item, one.id);
+    assert.equal(b.e.admission.queue[0].turn.begun, false);
+  } finally {
+    await b.close();
+  }
+});
+
+test('places: a script before the first agent does not stop an item from being lined up', async () => {
+  const yaml = wf(`limits: { max_running_sessions: 1 }
+actors:
+  agent: { adapter: mock }
+  s: { run: "true" }
+stages:
+  - { id: prepare, steps: [{ id: script, actor: s }] }
+  - { id: a, steps: [{ id: build, actor: agent, prompt: prompts/p.md, timeout: P90D, idle_timeout: P90D }] }
+`).replace('start: always', 'start: on_demand');
+  const b = await boot(tmpHome(yaml));
+  try {
+    const one = b.e.create({ title: 'first', fields: BUSY });
+    await until(() => runs(b, one.id), 10_000, 'the first agent');
+    const two = b.e.create({ title: 'second', fields: BUSY });
+    await until(() => b.e.admission.queue.length === 1, 10_000, 'the second in line');
+    assert.equal(b.hub.describe(b.e.mustItem(two.id)).can_line_up, true);
+    await op(b, two.id, 'run_after', 'WI-1');
+    assert.equal(reason(b, two.id), 'waits for WI-1: first');
+    await op(b, one.id, 'goto', 'done');
+    await until(() => runs(b, two.id), 10_000, 'the second agent');
+    // it began anew, so the script ran again
+    assert.equal(b.store.stepRuns(two.id).filter((r) => r.step === 'script' && r.status === 'passed').length, 2);
+    await assert.rejects(op(b, two.id, 'run_after', 'WI-1'), /has started/);
+  } finally {
+    await b.close();
+  }
+});

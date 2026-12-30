@@ -295,7 +295,7 @@ export class Engine extends EventEmitter {
   submitters = new Map<string, SubmitHandler>();
   private ajv = new Ajv({ allErrors: true, strict: false });
   stopping = false;
-  /** ENG-50: `<item>:<entry>` of the stages whose agent a restart cut off */
+  /** ENG-50: `<item>:<entry>` of the stages whose agent a restart cut off, until that agent has a place again */
   private cutOff = new Set<string>();
   private lending?: NodeJS.Timeout;
   /** ENG-52: the setups that run now, stopped when their item gives up its turn */
@@ -1300,14 +1300,26 @@ export class Engine extends EventEmitter {
     };
   }
 
-  /** ENG-52: nobody has worked on the item yet: it waits for its first place, or is on its way there. */
+  /** ENG-52: no agent has worked on the item yet: it waits for its first place, or is on its way there. */
   waitsForFirstPlace(item: Item): boolean {
     if (item.status !== 'active' || item.waits || !this.drivers.has(item.id)) return false;
     if (!this.admission.waits(item.id)) return false;
-    return !this.workedOn(item.id);
+    return !this.agentStarted(item);
   }
 
-  /** A step of the item has run, or an agent was started for one; the interview is not work on it. */
+  /** ENG-52: an agent was started for a step, or a GitHub step ran, which others can see. Scripts do not
+   * count: they run again when the item enters its first stage anew. */
+  private agentStarted(item: Item): boolean {
+    const wf = this.flow(item.version_id);
+    const runs = this.store.stepRuns(item.id).filter((r) => r.stage !== INTERVIEW_STAGE);
+    const mine = new Set(runs.map((r) => r.id));
+    return (
+      runs.some((r) => r.status !== 'skipped' && wf.stages[r.stage]?.steps.find((s) => s.id === r.step)?.kind === 'github') ||
+      this.store.sessions(item.id).some((s) => s.role === 'step' && s.step_run !== null && mine.has(s.step_run))
+    );
+  }
+
+  /** ENG-50: a step of the item has run, or an agent was started for one; the interview is not work on it. */
   private workedOn(id: number): boolean {
     return this.store.stepRuns(id).some((r) => r.stage !== INTERVIEW_STAGE && r.status !== 'skipped' && (['passed', 'failed', 'waiting'].includes(r.status) || !!r.session_id || !!r.agent_session));
   }
@@ -1579,6 +1591,7 @@ export class Engine extends EventEmitter {
       if (last.ok) return last;
       this.event(item.id, 'step_failed', { stage: stage.id, step: step.id, attempt, error: last.error });
       // ENG-28: a technical problem is tried again after a pause that doubles each time
+      this.admission.forget(item.id);
       if (step.retry_pause && tries < step.retry) await this.clock.sleep(this.clock.ms(step.retry_pause) * 2 ** tries, signal);
     }
     return last;
@@ -1604,6 +1617,7 @@ export class Engine extends EventEmitter {
       case 'github':
         return this.runGitHub(item, step, run, signal);
       case 'parallel': {
+        if ((step.actors ?? []).every((a) => wf.actors[a].kind === 'script')) this.admission.forget(item.id);
         const results = await Promise.all(
           (step.actors ?? []).map((a) => {
             const actor = wf.actors[a];
@@ -2263,6 +2277,8 @@ export class Engine extends EventEmitter {
     });
     try {
       if (signal.aborted) throw new Aborted();
+      // ENG-50: what the restart cut off goes on now; what comes after it takes its turn
+      this.cutOff.delete(`${item.id}:${item.entry}`);
       this.store.patchStepRun(run.id, { status: 'running' });
       // session context: fresh, continue (this step's last session), or resume another step's
       let resumeId: string | null = resuming ? run.agent_session : null;
@@ -2496,6 +2512,8 @@ export class Engine extends EventEmitter {
   // ------------------------------------------------------------ gates (WF-11)
 
   private async runGate(item: Item, stage: StageDef, visit: number, signal: AbortSignal): Promise<string | 'blocked'> {
+    // ENG-50: a check can take long, and the item does not ask for a place meanwhile
+    this.admission.forget(item.id);
     for (const [i, cond] of stage.gate.entries()) {
       const cur = this.mustItem(item.id);
       let r: string;

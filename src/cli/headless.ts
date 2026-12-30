@@ -143,7 +143,7 @@ the tcb home, and \`--json\` for machine-readable output.
 
 - \`tcb create --line "a2 KEY title"\` creates an item (level, optional key, title).
   \`--after WI-2\` (repeatable) makes it wait until that item is finished; \`tcb op WI-3 run_after WI-2 WI-4
-  --reason r\` changes what an item runs after while no agent has started on it (both also take the id of a ticket that has no item yet), and \`tcb op WI-3 start_now --reason r\` starts it now.
+  --reason r\` changes what an item runs after while it waits for others or for its first place (both also take the id of a ticket that has no item yet), and \`tcb op WI-3 start_now --reason r\` starts it now.
 - \`tcb approve WI-3\`, \`tcb reject WI-3 --comment "why"\`, \`tcb decide WI-3 <choice> [--comment c]\`,
   \`tcb done WI-3\` settle the item's open decision.
 - \`tcb answer WI-3 "text"\` answers the agent that asked (or tells the one working); \`tcb send WI-3 "text"\` types a line into the coordinator (\`--child <step>\` for a step agent).

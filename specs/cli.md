@@ -262,8 +262,8 @@ The command line sets and shows what an item runs after (ENG-32).
 - `tcb create ... --after <item>` may be repeated and works with `--line` too; it prints what the new
   item waits for.
 - Both `--after` and `run_after` also take a ticket that has no item yet (CLI-19).
-- `tcb op <item> run_after [<item> ...] --reason r` sets what an item runs after until its first agent
-  starts (ENG-52), and
+- `tcb op <item> run_after [<item> ...] --reason r` sets what an item runs after while it waits for
+  others or for its first place (ENG-52), and
   `tcb op <item> start_now --reason r` starts it (ENG-34).
 - `tcb items` shows what an item waits for as its reason, `tcb status` lists every waiting item with
   it (`waiting` in `--json`), and `tcb show` lists what the item runs after and what waits for it.

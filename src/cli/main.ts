@@ -83,7 +83,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   send <target> "text" [--child step] [--no-submit]
   approve <item> [--comment c] | reject <item> --comment c | decide <item> <choice> [--comment c] | done <item>
   op <item> <action> [args...] --reason r [--carry n=ref] [--to stage] [--if verdict_pass|always] [--rev n]
-  op <item> run_after [item ...] --reason r               (until its first agent starts; items, or ids of tickets without an item yet; none: it starts)
+  op <item> run_after [item ...] --reason r               (while it waits for others or for its first place; items, or ids of tickets without an item yet; none: it starts)
   op <item> start_now --reason r                          (start a waiting item without waiting any longer)
   op <item> update_ticket --reason r                      (tell its ticket again what was refused)
   op --all upgrade --reason r                             (every active item to the latest flow)
