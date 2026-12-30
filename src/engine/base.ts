@@ -44,7 +44,7 @@ export interface Left {
 /** What Towercab keeps with a step's outputs for itself; the page and the agents do not get it. */
 const OWN_OUTPUTS = ['commit', 'combined', 'conflict'];
 export const shownOutputs = (o: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(o).filter(([k]) => !OWN_OUTPUTS.includes(k)));
-export const shownCarried = ({ base: _, ...rest }: Record<string, unknown>): Record<string, unknown> => rest;
+export const shownCarried = ({ base: _, on_github: __, ...rest }: Record<string, unknown>): Record<string, unknown> => rest;
 
 /** Puts the branch on top of `base` when they combine without a conflict; otherwise it stays as it was. A
  * branch with merges of its own gets one more, because a rebase would drop what they resolved. */
@@ -173,7 +173,7 @@ export class UpToDate {
   }
 
   /** What the GitHub steps recorded about a checkout. */
-  private state(item: Item, name: string) {
+  state(item: Item, name: string) {
     if (name) return this.e.repoStates(item)[name] ?? {};
     const last = (k: string) => this.e.lastOutput(item, k);
     return { pull_request: last('pull_request'), pushed: last('pushed'), checked: last('checked'), merged: last('merged'), combined: last('combined') };

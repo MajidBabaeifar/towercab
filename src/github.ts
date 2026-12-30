@@ -94,7 +94,16 @@ export interface ScanAlert {
 /** at most this many pages of 100 commits are read at once */
 const HISTORY_PAGES = 10;
 
+/** ENG-56: how a pull request stands, with its newest commit */
+export interface PullRequestState {
+  number: number;
+  state: 'OPEN' | 'MERGED' | 'CLOSED';
+  head: string;
+}
+
 export interface GitHubApi {
+  /** ENG-56: how these pull requests stand, in one question; one GitHub no longer has is left out */
+  pullRequestStates(repo: string, numbers: number[], signal?: AbortSignal): Promise<PullRequestState[]>;
   /** ENG-41: what became of pull requests, with the main branch's commits and the deployments */
   whatHappened(repo: string, ask: RepoQuestion, signal?: AbortSignal): Promise<RepoAnswer>;
   /** the pull request whose head is this branch (an open one first), or null when there is none */
@@ -177,8 +186,40 @@ export class GhCli implements GitHubApi {
     await this.run(['pr', 'merge', String(number), '-R', repo, `--${method}`, '--delete-branch', '--match-head-commit', head], signal);
   }
 
-  async whatHappened(repo: string, ask: RepoQuestion, signal?: AbortSignal): Promise<RepoAnswer> {
+  /** One GraphQL question about a repository. */
+  private async query<T>(repo: string, fields: string, signal?: AbortSignal): Promise<T> {
     const [owner, name] = repo.split('/');
+    const q = `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${fields} } }`;
+    const r = JSON.parse(await this.run(['api', 'graphql', '-f', `query=${q}`], signal)) as { data?: { repository?: T | null } };
+    if (!r.data?.repository) throw new Error(`gh api graphql: GitHub knows no repository ${repo}`);
+    return r.data.repository;
+  }
+
+  /** Asks about pull requests, and again without one GitHub no longer has: it must not hide the others. */
+  private async known<T>(numbers: number[], ask: (numbers: number[]) => Promise<T>): Promise<{ numbers: number[]; answer: T }> {
+    for (;;) {
+      try {
+        return { numbers, answer: await ask(numbers) };
+      } catch (e) {
+        const gone = /pull ?request with the number of (\d+)/i.exec((e as Error).message);
+        if (!gone || !numbers.includes(Number(gone[1]))) throw e;
+        numbers = numbers.filter((n) => n !== Number(gone[1]));
+      }
+    }
+  }
+
+  async pullRequestStates(repo: string, numbers: number[], signal?: AbortSignal): Promise<PullRequestState[]> {
+    type Pr = { state: PullRequestState['state']; headRefOid: string } | null;
+    const { numbers: known, answer } = await this.known(numbers, async (ns): Promise<Record<string, Pr>> =>
+      ns.length ? this.query<Record<string, Pr>>(repo, ns.map((n) => `p${n}: pullRequest(number: ${n}) { state headRefOid }`).join(' '), signal) : {},
+    );
+    return known.flatMap((number) => {
+      const p = answer[`p${number}`];
+      return p ? [{ number, state: p.state, head: p.headRefOid }] : [];
+    });
+  }
+
+  async whatHappened(repo: string, ask: RepoQuestion, signal?: AbortSignal): Promise<RepoAnswer> {
     const iso = (ts: number) => JSON.stringify(new Date(ts).toISOString());
     type Commit = { oid: string; committedDate: string; message: string };
     type History = { nodes: Commit[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
@@ -193,19 +234,12 @@ export class GhCli implements GitHubApi {
       files: { nodes: { path: string; changeType: string }[] } | null;
     } | null;
     type Repo = { defaultBranchRef: { target: Record<string, History> } | null; deployments?: { nodes: { databaseId: number; environment: string | null; commitOid: string; createdAt: string; state: string }[] } } & Record<string, unknown>;
-    const query = async (fields: string): Promise<Repo> => {
-      const q = `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${fields} } }`;
-      const r = JSON.parse(await this.run(['api', 'graphql', '-f', `query=${q}`], signal)) as { data?: { repository?: Repo | null } };
-      if (!r.data?.repository) throw new Error(`gh api graphql: GitHub knows no repository ${repo}`);
-      return r.data.repository;
-    };
+    const query = (fields: string) => this.query<Repo>(repo, fields, signal);
     const COMMITS = 'nodes { oid committedDate message } pageInfo { hasNextPage endCursor }';
     const branch = (parts: string[]) => (parts.length ? `defaultBranchRef { target { ... on Commit { ${parts.join(' ')} } } }` : '');
     const time = (s: string | null | undefined) => (s ? Date.parse(s) : null);
 
-    let numbers = ask.numbers;
-    let first: Repo;
-    for (;;) {
+    const { numbers, answer: first } = await this.known(ask.numbers, async (numbers): Promise<Repo | null> => {
       const parts = [
         ...numbers.map(
           (n) =>
@@ -217,17 +251,9 @@ export class GhCli implements GitHubApi {
         ]),
         ask.since === null || ask.after ? '' : 'deployments(first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { databaseId environment commitOid createdAt state } }',
       ].filter(Boolean);
-      if (!parts.length) return { prs: [], commits: [], rest: null, changed: [], deployments: [] };
-      try {
-        first = await query(parts.join(' '));
-        break;
-      } catch (e) {
-        // one pull request GitHub no longer has must not hide the others
-        const gone = /pull ?request with the number of (\d+)/i.exec((e as Error).message);
-        if (!gone || !numbers.includes(Number(gone[1]))) throw e;
-        numbers = numbers.filter((n) => n !== Number(gone[1]));
-      }
-    }
+      return parts.length ? query(parts.join(' ')) : null;
+    });
+    if (!first) return { prs: [], commits: [], rest: null, changed: [], deployments: [] };
     const target = first.defaultBranchRef?.target ?? {};
     const commits: Commit[] = [...(target.history?.nodes ?? [])];
     let page: History['pageInfo'] | undefined = target.history?.pageInfo;

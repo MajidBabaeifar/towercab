@@ -18,6 +18,9 @@ An approval shows what was done, the review's verdict and the changes. Every ite
 what happened since you last looked, its history in plain sentences, how long its agents worked and how
 many tokens they wrote.
 
+Merging the pull request on GitHub, from your phone for example, counts as your approval too: within about a
+minute the card goes away and the item goes on.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/item-dark.png">
   <img src="assets/item-light.png" alt="An item waiting for approval: its stages with plan, build, review and checks done, and a card asking to approve the merge that shows what was done, the review's verdict, the pull request and Approve and Send back buttons.">

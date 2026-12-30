@@ -118,7 +118,7 @@ if (a === 'api' && b === 'graphql') {
     const p = prs.find((x) => x.repo === repo && x.number === Number(n));
     if (!p) fail(`gh: Could not resolve to a PullRequest with the number of ${n}.`);
     r[`p${n}`] = {
-      number: p.number, state: p.state, createdAt: p.createdAt ?? null, mergedAt: p.mergedAt ?? null, closedAt: p.closedAt ?? null, mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null,
+      number: p.number, state: p.state, createdAt: p.createdAt ?? null, mergedAt: p.mergedAt ?? null, closedAt: p.closedAt ?? null, headRefOid: headOf(p), mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null,
       reviews: { nodes: (p.reviews ?? []).map((x) => ({ submittedAt: x.at, author: { __typename: x.by } })) },
       files: { nodes: (p.added ?? []).map((path) => ({ path, changeType: 'ADDED' })) },
     };

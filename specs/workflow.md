@@ -267,7 +267,7 @@ level waits for the person's approval, every time it gets there.
   level is asked before every step. An escalated item (ENG-15) is asked before its next step.
 - The approval is approve, or send back with a required comment (ENG-29 and WF-21 say where a send
   back goes). It opens each time the item reaches the step, including after the work came back. When only
-  the base moved after an approval, ENG-54 says whether it is asked again.
+  the base moved after an approval, ENG-54 says whether it is asked again. A merge on GitHub answers it too (ENG-56).
   Once asked, it is answered: an approval still open when Towercab restarts keeps waiting, and one
   an upgrade closed is asked again, even if the level (or a used-up escalation) would no longer ask.
   An escalation is used up only when the person answers that approval then: an approval answered
