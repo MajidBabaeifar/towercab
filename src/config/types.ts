@@ -153,6 +153,8 @@ export interface StepDef {
   command?: CommandStepDef;
   /** WF-21, ENG-30: a GitHub step Towercab does itself */
   github?: GitHubStepDef;
+  /** WF-42: patterns of the files the step makes for the person; absent when it names none */
+  artifacts?: string[];
 }
 
 /** WF-21: a script that says pass or fail, once or every so often. */
@@ -285,7 +287,13 @@ export interface Workflow {
     default: string;
     raise_after_start: 'allow' | 'refuse';
   };
-  limits: { max_running_sessions: number; max_live_coordinators: number; finishing_slots: number };
+  limits: {
+    max_running_sessions: number;
+    max_live_coordinators: number;
+    finishing_slots: number;
+    /** ENG-48: how many finished items of each flow keep their artifacts; absent when the flow does not say */
+    keep_artifacts_of?: number;
+  };
   security: {
     unsafe_agent_args: 'refuse' | 'allow';
     env_deny: string[];

@@ -215,6 +215,22 @@ export interface OutsideFact {
   resolved_at: number | null;
 }
 
+/** ENG-48: a file a step made for the person. Its copy is run/artifacts/WI-<item>/<id>. */
+export interface ArtifactRow {
+  id: string;
+  item_id: number;
+  step: string;
+  /** the checkout it comes from, when the item has several repositories; else '' */
+  repo: string;
+  /** below the workspace, or below that checkout */
+  path: string;
+  size: number;
+  kind: 'image' | 'markdown' | 'text' | 'file';
+  /** `kept`; why it was not; or `removed` when its copy is gone */
+  state: 'kept' | 'too_big' | 'item_full' | 'unreadable' | 'removed';
+  created_at: number;
+}
+
 const HOUR = 3_600_000;
 /** MET-50: readings by the minute this long, then by the hour, then gone */
 export const MINUTES_KEPT = 48 * HOUR;
@@ -273,6 +289,9 @@ CREATE TABLE IF NOT EXISTS deployments (repo TEXT, id TEXT, environment TEXT, sh
 CREATE TABLE IF NOT EXISTS outside_facts (
   source TEXT, ref TEXT, kind TEXT, ts INTEGER, repo TEXT, task TEXT, fixed_by TEXT, title TEXT, url TEXT, type TEXT, found_by TEXT,
   resolved_at INTEGER, PRIMARY KEY (source, ref));
+CREATE TABLE IF NOT EXISTS artifacts (
+  id TEXT PRIMARY KEY, item_id INTEGER, step TEXT, repo TEXT, path TEXT, size INTEGER, kind TEXT, state TEXT, created_at INTEGER);
+CREATE INDEX IF NOT EXISTS artifacts_item ON artifacts (item_id);
 CREATE INDEX IF NOT EXISTS waits_open ON waits (ended_at) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS items_status ON items (status);
 CREATE INDEX IF NOT EXISTS items_ref ON items (source, source_ref);
@@ -645,6 +664,35 @@ export class Store {
   private put(table: string, row: Record<string, unknown>) {
     const ks = Object.keys(row);
     this.run(`INSERT OR REPLACE INTO ${table} (${ks.join(',')}) VALUES (${ks.map(() => '?').join(',')})`, ...ks.map((k) => this.enc(table, k, row[k])));
+  }
+
+  // artifacts (ENG-48)
+  artifacts(item: number): ArtifactRow[] {
+    return this.sql('SELECT * FROM artifacts WHERE item_id = ? ORDER BY rowid').all(item) as never;
+  }
+  /** What the item's view needs to know; undefined for an item that never had any. */
+  artifactCount(item: number): { kept: number; removed: boolean } | undefined {
+    const n = this.sql("SELECT COUNT(*) AS n, SUM(state = 'kept') AS kept, SUM(state = 'removed') AS removed FROM artifacts WHERE item_id = ?").get(item) as { n: number; kept: number; removed: number };
+    return n.n ? { kept: n.kept, removed: n.removed === n.n } : undefined;
+  }
+  replaceArtifacts(item: number, gone: string[], rows: ArtifactRow[]) {
+    this.tx(() => {
+      for (const id of gone) this.run('DELETE FROM artifacts WHERE id = ?', id);
+      for (const r of rows) this.insert('artifacts', { ...r });
+    });
+    this.touch(item);
+  }
+  artifactsRemoved(item: number) {
+    this.run("UPDATE artifacts SET state = 'removed' WHERE item_id = ?", item);
+    this.touch(item);
+  }
+  /** Finished items that still have artifacts, with their flow, the last to finish first. */
+  finishedWithArtifacts(): { id: number; route: string }[] {
+    return this.sql(
+      `SELECT id, route FROM items WHERE status IN ('done','dropped','cancelled')
+       AND id IN (SELECT item_id FROM artifacts WHERE state = 'kept')
+       ORDER BY (SELECT MAX(t.id) FROM trail t WHERE t.item_id = items.id) DESC`,
+    ).all() as never;
   }
 
   // readings (MET-50)

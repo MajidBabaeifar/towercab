@@ -18,7 +18,7 @@ export interface Route {
 }
 
 const KEYS = ['since', 'flow', 'level', 'repo', 'agent'] as const;
-const TABS = ['overview', 'changes', 'agents', 'history'];
+const TABS = ['overview', 'changes', 'artifacts', 'agents', 'history'];
 
 /** `7d`, `24h`, or `change`; anything else is the usual 30 days */
 const isSince = (s: string) => s === 'change' || /^\d+[hdw]$/.test(s);

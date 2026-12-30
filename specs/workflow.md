@@ -291,7 +291,7 @@ step the flow names, with the reason in words, and without one the item asks the
 - A step has a `name` and exactly one of `agent: <agent>`, `script: <command>` or
   `github: open_pull_request | wait_for_checks | merge` (ENG-30). A script step may have
   `repeat_every` (at least 10s), `give_up_after` (default 1h), `may_push`, `network` and
-  `each_repository` (ENG-26);
+  `each_repository` (ENG-26); an agent or script step may have `artifacts` (WF-42);
   `wait_for_checks` may have `give_up_after` (default 1h); `merge` may have `method`
   (`squash` by default, `merge`, `rebase`). Step names are unique across flows.
 - A "no" is: a read-only agent's `fail`, failed checks, a conflict with the base, a script that says
@@ -387,7 +387,7 @@ name, without a list in the flow.
 `settings.yaml` says how many agents run at once and which commands agents may run without asking,
 and changing any of the three places is a new flow version.
 
-- `limits`: `running_agents` (default 4), `coordinators` (default 8). `allowed_commands` adds to
+- `limits`: `running_agents` (default 4), `coordinators` (default 8), `keep_artifacts_of` (default 5, ENG-48). `allowed_commands` adds to
   what Towercab always allows (SAF-8).
 - A valid load whose `workflow.yaml`, `settings.yaml` or agent files changed is a new version
   (ENG-12); items keep the version they started on.
@@ -534,6 +534,22 @@ after it, and that work says what it waits for.
   kept with the list from the last reading that worked.
 - Verified by: `sources: a ticket that is not ready holds back later work and never becomes an item`,
   `sources: a listed ticket without an item keeps the other waiting`
+
+### WF-42 · A step names its artifacts
+
+An agent or script step of a version 3 flow can say which files it makes for the person, and Towercab
+keeps those (ENG-48).
+
+- `artifacts` on a step: a list of file patterns, for example `artifacts: [social/**]`, read from the top
+  of the workspace; with several repositories, from the top of each checkout.
+- `*` and `?` stand for any characters within one name, `{png,svg}` for one of these words, `**` for any
+  number of folders. A folder's name alone means everything in it. Signs other than these stand for
+  themselves. `*`, `?` and `**` leave out names that start with a dot and `node_modules`, unless the
+  pattern writes the name.
+- A pattern that is absolute or has `..` is an error. A step with `github`, and version 2, do not have the
+  key. A flow without it is the same version as before.
+- Verified by: `v3: agent and script steps name their artifacts, and a pattern stays in the workspace`,
+  `artifacts: patterns find files, and no link leads out of the workspace`
 
 ## Out of scope
 

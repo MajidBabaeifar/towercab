@@ -2,11 +2,13 @@
 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { extname, join, normalize, resolve } from 'node:path';
+import { basename, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { artifactFile, IMAGE_TYPES, leftOutWhy, sizeText } from '../artifacts.ts';
 import type { Engine } from '../engine/engine.ts';
 import { ENTER_AFTER_MS } from '../sessions.ts';
 import { formatDiagnostic, INTERVIEW_STAGE } from '../config/load.ts';
@@ -216,6 +218,8 @@ export class WfServer {
     }
     try {
       if (!url.pathname.startsWith('/api/')) return this.static(url, res);
+      const artifact = req.method === 'GET' && /^\/api\/items\/([^/]+)\/artifacts\/([^/]+)$/.exec(url.pathname);
+      if (artifact) return await this.artifact(artifact[1], artifact[2], url.searchParams.get('download') === '1', res);
       const body = req.method === 'POST' ? await readJson(req) : {};
       const out = await this.route(req.method ?? 'GET', url, body, req);
       json(res, 200, out);
@@ -223,6 +227,27 @@ export class WfServer {
       const status = err instanceof OpError ? err.status : 400;
       json(res, status, { error: (err as Error).message });
     }
+  }
+
+  /** UI-54: one artifact as it is. An agent wrote it, so an answer opened by itself cannot run anything:
+   * no scripts, an origin of its own, no guessing of the type, and HTML is plain text. */
+  private async artifact(item: string, id: string, download: boolean, res: ServerResponse) {
+    const row = this.e.store.artifacts(this.e.mustItem(parseItemId(item)).id).find((a) => a.id === id);
+    const data = row?.state === 'kept' ? await readFile(artifactFile(this.e.runDir, row)).catch(() => null) : null;
+    if (!row || !data) throw new OpError(404, 'This artifact is not there any more.');
+    const type = row.kind === 'image' ? IMAGE_TYPES[extname(row.path).toLowerCase()] : row.kind === 'file' ? undefined : 'text/plain; charset=utf-8';
+    const name = encodeURIComponent(basename(row.path)).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    res
+      .writeHead(200, {
+        'content-type': type ?? 'application/octet-stream',
+        'content-length': data.length,
+        'content-disposition': `${download || !type ? 'attachment' : 'inline'}; filename*=UTF-8''${name}`,
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        'x-content-type-options': 'nosniff',
+        'cross-origin-resource-policy': 'same-origin',
+        'cache-control': 'no-store',
+      })
+      .end(data);
   }
 
   private static(url: URL, res: ServerResponse) {
@@ -316,6 +341,15 @@ export class WfServer {
       }
       if (c === 'log' && method === 'GET') return e.store.events(id, Number(q.get('after') ?? 0));
       if (c === 'diff' && method === 'GET') return this.hub.changesOf(item, q.get('attempt') === '1', q.get('stat') === '1');
+      if (c === 'artifacts' && method === 'GET') {
+        const rows = e.store.artifacts(id);
+        const as = (r: (typeof rows)[number]) => ({ id: r.id, name: r.path, repo: r.repo, step: r.step });
+        return {
+          artifacts: rows.filter((r) => r.state === 'kept').map((r) => ({ ...as(r), kind: r.kind, size: sizeText(r.size) })),
+          left_out: rows.filter((r) => r.state !== 'kept' && r.state !== 'removed').map((r) => ({ ...as(r), why: leftOutWhy(r) })),
+          removed: rows.length > 0 && rows.every((r) => r.state === 'removed'),
+        };
+      }
       if (c === 'purge' && method === 'POST') {
         e.purge(id);
         return { ok: true };

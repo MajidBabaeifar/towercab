@@ -321,6 +321,20 @@ test('v3: an unchanged repository gets no pull request, and files without a comm
   }
 });
 
+test('v3: an artifact without a commit is not a forgotten file', async () => {
+  const h = several({ steps: '        artifacts: [forgotten.txt]\n' });
+  h.change(['shop'], ['web']);
+  const b = await h.boot();
+  try {
+    const end = await settled(b, create(b, ['shop', 'web']).id);
+    assert.equal(end.status, 'done', end.blocked_reason ?? '');
+    assert.equal(b.store.visits(end.id, 'build'), 1);
+    assert.deepEqual(b.store.artifacts(end.id).map((a) => [a.repo, a.path, a.state]), [['web', 'forgotten.txt', 'kept']]);
+  } finally {
+    await b.close();
+  }
+});
+
 test('v3: nothing merges until every pull request is green and GitHub would take it', async () => {
   const h = several({ state: { checksFor: { 'me/web': RED } } });
   const b = await h.boot();

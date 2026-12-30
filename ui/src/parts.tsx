@@ -401,7 +401,7 @@ export function Act({ onAct, children, class: cls, title, disabled }: { onAct: (
   );
 }
 
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
+export function Modal({ title, onClose, children, wide, full }: { title: string; onClose: () => void; children: ComponentChildren; wide?: boolean; full?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const shut = useRef(onClose);
   shut.current = onClose;
@@ -420,7 +420,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   }, []);
   return (
     <div class="scrim" onMouseDown={(e) => e.target === e.currentTarget && !document.querySelector('.pick-list:popover-open') && onClose()}>
-      <div class={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-label={title} ref={ref}>
+      <div class={`modal ${wide ? 'wide' : ''} ${full ? 'full' : ''}`} role="dialog" aria-label={title} ref={ref}>
         <div class="modal-h">
           <h2>{title}</h2>
           <button class="ghost" onClick={onClose} aria-label="Close">

@@ -5,6 +5,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { LineCounter, parseDocument } from 'yaml';
+import { badPattern } from '../artifacts.ts';
 import { V3_ALLOWED } from '../commands.ts';
 import { isDuration, parseDuration, plainDuration } from '../util/duration.ts';
 import { EVERY_FORMS, type PlainTime, readEvery } from '../util/schedule.ts';
@@ -65,7 +66,7 @@ const TOP_KEYS = ['version', 'name', 'description', 'autonomy', 'flows'];
 const SETTINGS_KEYS = ['sources', 'coordinator', 'limits', 'allowed_commands', 'facts', 'numbers', 'offer_metrics'];
 const AGENT_KEYS = ['runs_on', 'model', 'remembers', 'caches', 'read_only', 'talks_to_me', 'network', 'sandbox', 'keep_env', 'allowed_commands', 'may_push'];
 const RUNS_ON = ['claude', 'mock', 'codex', 'opencode'];
-const STEP_KEYS = { agent: ['name', 'agent', 'writes_ticket_for'], script: ['name', 'script', 'repeat_every', 'give_up_after', 'may_push', 'network', 'each_repository'], github: ['name', 'github', 'give_up_after', 'method'] };
+const STEP_KEYS = { agent: ['name', 'agent', 'writes_ticket_for', 'artifacts'], script: ['name', 'script', 'repeat_every', 'give_up_after', 'may_push', 'network', 'each_repository', 'artifacts'], github: ['name', 'github', 'give_up_after', 'method'] };
 const GITHUB_ACTIONS = ['open_pull_request', 'wait_for_checks', 'merge'];
 const MERGE_METHODS = ['squash', 'merge', 'rebase'];
 /** an agent file's settings: a `---` line, the settings, and a closing `---` on a line of its own */
@@ -441,8 +442,8 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
 
   // limits and commands (WF-28, WF-22)
   const lim = isObj(settings.limits) ? settings.limits : {};
-  if (settings.limits !== undefined && !isObj(settings.limits)) s.say(['limits'], 'E103', 'limits must have running_agents and coordinators.');
-  s.keys(['limits'], lim, ['running_agents', 'coordinators'], 'limits');
+  if (settings.limits !== undefined && !isObj(settings.limits)) s.say(['limits'], 'E103', 'limits must have running_agents, coordinators or keep_artifacts_of.');
+  s.keys(['limits'], lim, ['running_agents', 'coordinators', 'keep_artifacts_of'], 'limits');
   const count = (k: string, fallback: number) => {
     const v = lim[k];
     if (v === undefined) return fallback;
@@ -450,6 +451,10 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
     s.say(['limits', k], 'E103', `limits: ${k} must be a whole number above 0.`);
     return fallback;
   };
+  // left out unless set, so an update alone makes no new version of the flow
+  const keepOf = lim.keep_artifacts_of;
+  const keepOk = Number.isInteger(keepOf) && (keepOf as number) >= 0;
+  if (keepOf !== undefined && !keepOk) s.say(['limits', 'keep_artifacts_of'], 'E103', 'limits: keep_artifacts_of must be a whole number, 0 or more: how many finished items of each flow keep their artifacts.');
   const allowed = s.list(['allowed_commands'], settings.allowed_commands, 'allowed_commands');
   const facts = readFacts(s, settings.facts, home);
   const stands_for = readNumbers(s, settings.numbers);
@@ -490,7 +495,7 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
       actors,
       adapters: {},
       autonomy: { levels, defs, default: defaultLevel, raise_after_start: 'allow' },
-      limits: { max_running_sessions: count('running_agents', 4), max_live_coordinators: count('coordinators', 8), finishing_slots: 1 },
+      limits: { max_running_sessions: count('running_agents', 4), max_live_coordinators: count('coordinators', 8), finishing_slots: 1, ...(keepOk ? { keep_artifacts_of: keepOf as number } : {}) },
       security,
       defaults,
       workflows: routes,
@@ -673,6 +678,15 @@ function buildStage(w: Reader, p: Path, st: unknown, n: number, flow: string, ag
       give_up_after: w.duration([...p, 'give_up_after'], st.give_up_after, `give_up_after of '${name}'`) ?? 'PT1H',
     };
     step = { ...base, kind: 'github', on_restart: 'rerun', github };
+  }
+  // WF-42: a github step has no such key, which the check of its keys has said already
+  if (kind !== 'github') {
+    const artifacts = w.list([...p, 'artifacts'], st.artifacts, `artifacts of '${name}'`);
+    artifacts.forEach((a, i) => {
+      const bad = badPattern(a);
+      if (bad) w.say([...p, 'artifacts', i], 'E106', `artifacts of '${name}': '${a}' ${bad}. Name files in the workspace, like social/**.`);
+    });
+    if (artifacts.length) step.artifacts = artifacts;
   }
   return {
     id: name,

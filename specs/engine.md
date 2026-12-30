@@ -733,6 +733,35 @@ ticket's item too.
   `v3: a ticket whose order leads back to it through the item that wrote it is refused`,
   `v3: writes_ticket_for names a plugin source, and the report must then name the ticket`
 
+### ENG-48 · Artifacts are kept with the item
+
+When a step passes, Towercab copies the artifacts it names (WF-42) out of the workspace, so they are
+still there after the item ends.
+
+- The copies are in `run/artifacts/WI-<n>/`, each named by a random id; table `artifacts` holds the
+  step, the repository (when there are several), the path, the size and the kind. They are made before the
+  item moves on, so a restart in between makes them again. A step that said no keeps nothing.
+- When the step passes again, its new files replace all it had. A path that another step kept before
+  belongs to the later step, unless the file is the same.
+- History says how many were kept, which patterns matched nothing (with several repositories: in none of
+  them), which links were skipped and which files were not kept. None of this, nor an error while
+  copying, holds up the item.
+- A link that points outside the workspace is skipped. Each file is resolved again after it was opened,
+  because an agent may still be running.
+- One artifact is at most 20 MB, and all of an item at most 100 MB together, taken in the order of their
+  names. A file over that is not kept, and the view says so (UI-54).
+- Of each flow's finished items (done, dropped or cancelled), the last 5 to finish that have artifacts keep
+  them; `limits: keep_artifacts_of` in `settings.yaml` sets another number, 0 for none. It is applied when an
+  item finishes and when the flow is loaded. An open item always keeps its own. `purge` removes them too.
+- A kept file needs no commit: with several repositories, a new file that is an artifact is not taken for
+  one the agent forgot to commit (REPO-9).
+- Verified by: `v3: an artifact without a commit is not a forgotten file`,
+  `engine: artifacts are kept after the item ends, and a new run of the step replaces them`,
+  `engine: a link out of the workspace and a file over the limit are not kept, and both are said`,
+  `engine: only the last finished items of a flow keep their artifacts`,
+  `engine: an item with several repositories keeps the artifacts of each`,
+  `artifacts: patterns find files, and no link leads out of the workspace`
+
 ### ENG-55 · A failed check without a log brings its findings
 
 When a check that is not a GitHub Actions job fails, such as a code scanner, the agent finds in

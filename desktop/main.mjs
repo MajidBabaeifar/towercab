@@ -43,7 +43,7 @@ function load() {
 }
 
 function open() {
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => done(permission === 'notifications'));
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => done(['notifications', 'clipboard-sanitized-write'].includes(permission)));
   win = new BrowserWindow({
     width: 1440,
     height: 900,

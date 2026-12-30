@@ -555,6 +555,8 @@ export class Hub {
       // UI-19, UI-20: what to show at a glance, and the history in sentences
       repo: item.repo ? item.repo.replace(/\.git$/, '') : null,
       branch: item.branch,
+      // UI-54: only on items that have or had some
+      artifacts: this.e.store.artifactCount(item.id),
       summary: summaryOf(runs, (r) => !!r.actor && wf.actors[r.actor]?.kind === 'agent'),
       ...this.reposAndLinks(item, runs),
       activity: [
