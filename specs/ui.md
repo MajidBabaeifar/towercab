@@ -101,6 +101,7 @@ Keyboard shortcuts move between items and views, also while a terminal has the f
 
 - Ctrl+K search and commands (UI-22); Ctrl+Shift+Y next item that needs you; Ctrl+Shift+Up/Down
   previous or next row; Ctrl+Shift+H Today; Alt+1..4 Overview, Changes, Agents, History;
+  Alt+5 Artifacts, on an item that has them (UI-54);
   Ctrl+Enter sends a reply. When not typing: `N` new item, `?` lists the shortcuts.
 - Verified by: `manual: shortcuts`
 
@@ -108,7 +109,7 @@ Keyboard shortcuts move between items and views, also while a terminal has the f
 
 Links open an item's view directly, and the tab title counts items waiting on you.
 
-- `#/` (Today), `#/<item>`, `#/<item>/overview|changes|agents|history`,
+- `#/` (Today), `#/<item>`, `#/<item>/overview|changes|artifacts|agents|history`,
   `#/<item>/agents/<session>`. Older links (`#/<item>/outputs`, `#/<item>/<session>`) still open
   the matching view. Title `(n) Towercab`.
 - Before the `#`, `?filter=<text>` is the item filter; after it, `#/observability?since=<7d>&flow=<flow>`
@@ -292,7 +293,8 @@ Every decision and question can be answered on its card, without opening a termi
 - An approval, a where-next decision, a proposal or a held agent shows one button per choice,
   labelled with where it leads (`Rework → Build`). A choice that needs a note opens a text field
   first; any choice can carry one. The card also shows what you are deciding on: the last report,
-  the last verdict with its notes, the reported links and a link to the changes.
+  the last verdict with its notes, the reported links, a link to the changes and one to
+  the artifacts when the item has any (UI-54).
 - A question shows a reply field. When the question lists two to five options (`1. …`, `(a) …`),
   each is offered as a button that puts it into the reply. The reply goes to the agent that asked
   (`POST /api/items/<id>/answer`, also `tcb answer`), which closes the question.
@@ -667,6 +669,31 @@ Run after also offers the tickets that have no item yet, each with why.
 - Verified by: `order: the page is offered the tickets that have no item yet, with why`,
   `manual: pick a ticket without an item in New item and in Change what it runs after, and open its link from the reason, at 1280 px and 390 px`
 
+### UI-54 · The artifacts of an item
+
+An item whose steps made files for you (ENG-48) has an Artifacts view, where you can open, copy and
+download each of them.
+
+- It stands next to Changes and only on an item that has or had artifacts; its address is
+  `#/<item>/artifacts`. Each artifact shows its name (its path in the workspace), the step that made it and
+  Download; with several repositories they are grouped by repository.
+- A picture (PNG, JPEG, GIF, WebP, AVIF, SVG) is shown and opens in full size. Text is shown as text, also
+  HTML, and Copy copies the file's text exactly. Markdown is shown formatted, and Copy gives its source:
+  headings, tables (scrolling in their own box), nested lists that keep their numbers, quotes, rules, code,
+  bold, italic, and front matter as code. Only `-`, `*`, `+`, `1.` and `1)` start a list. A picture in it is
+  named, and linked when it has a web address, but never loaded.
+  Anything else shows its size.
+- A file that was not kept is named with the reason. When the artifacts were removed, one sentence says so.
+- Nothing in an artifact can run in the page: a picture is only ever an `<img>`, and Markdown is built without
+  HTML. `GET /api/items/<id>/artifacts` lists them and `/artifacts/<artifact>` gives one (`?download=1` as a
+  download), with the token like everything else (SAF-1), as `text/plain` unless it is a picture or unknown,
+  with `nosniff` and a content security policy that allows no scripts and gives it an origin of its own.
+- Verified by: `server: an artifact is served as it is, and nothing in it can run`,
+  `page: the artifacts have an address, and Copy gives the text exactly`,
+  `page: a Markdown file keeps its tables, lists and quotes, and loses no text`,
+  `engine: only the last finished items of a flow keep their artifacts`,
+  `manual: open, copy and download a picture, a text and a Markdown file at 375 px and at desktop width`
+
 ### UI-33 · The page looks calm
 
 Colour and badges mean that something needs you or went wrong; everything else is plain text.
@@ -702,7 +729,8 @@ A long list starts short, and the address says what you see.
 
 - Lists start with a part and have Show more: a rail section (20), cards, items and schedules on Today
   (8 each), history (30 entries), stages in the results (6), messages (the latest 10), changed files
-  (20), the lines of a file's diff (400), agents (10), the bars of a chart by row (12), reasons (8), the
+  (20), the lines of a file's diff (400), agents (10), artifacts (10 for each
+  repository) and the text of one (60 lines or about 6000 characters), the bars of a chart by row (12), reasons (8), the
   items behind a figure (20), search (40) and the items to run after (40).
   The open item and the chosen agent are always among those shown.
 - The item filter and the filters of Observability (UI-41) are in the address (UI-7), so a reload or a shared

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { execFile } from 'node:child_process';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import AjvMod from 'ajv/dist/2020.js';
+import { KEEP_ARTIFACTS_OF, keepArtifacts, removeArtifacts } from '../artifacts.ts';
 import { buildLaunch, busyPatterns, effectiveActor, promptPatterns } from '../adapters.ts';
 import { canResume, ownedByWf, trustFolder } from '../claude-trust.ts';
 import { numbersOf } from '../facts.ts';
@@ -259,6 +260,7 @@ export class Engine extends EventEmitter {
     this.admission.reserve = r.workflow.limits.finishing_slots;
     this.admission.pump();
     this.admission.pump();
+    this.pruneArtifacts();
     this.changed();
     return { ok: true, version: id, diagnostics: r.diagnostics };
   }
@@ -1125,6 +1127,7 @@ export class Engine extends EventEmitter {
         /* left for purge */
       }
     }
+    this.pruneArtifacts();
     if (status === 'done') this.releaseWaiting();
   }
 
@@ -1235,8 +1238,43 @@ export class Engine extends EventEmitter {
         outcome = g;
       }
       if (signal.aborted) throw new Aborted();
+      // ENG-48: before the item moves on, so a restart in between copies them again
+      if (outcome === 'pass') for (const step of stage.steps) if (step.artifacts) await this.keepStepArtifacts(this.mustItem(id), step, signal);
       const res = this.transition(this.mustItem(id), outcome);
       if (res !== 'entered') return;
+    }
+  }
+
+  /** ENG-48: copies what the step made for the person. Trouble with it never holds up the item. */
+  private async keepStepArtifacts(item: Item, step: StepDef, signal: AbortSignal) {
+    if (!item.workspace) return;
+    const dirs = item.repos.length ? item.repos.flatMap((r) => (r.workspace ? [{ repo: r.name, dir: r.workspace }] : [])) : [{ repo: '', dir: item.workspace }];
+    try {
+      const r = await keepArtifacts({ store: this.store, runDir: this.runDir, item: item.id, step: step.id, workspace: item.workspace, dirs, patterns: step.artifacts ?? [], now: this.now(), signal });
+      if (r.kept) this.event(item.id, 'artifacts_kept', { step: step.id, count: r.kept });
+      if (r.none.length) this.event(item.id, 'artifacts_none', { step: step.id, patterns: r.none });
+      if (r.outside.length) this.event(item.id, 'artifacts_outside', { step: step.id, count: r.outside.length, links: r.outside.slice(0, 20) });
+      if (r.left_out.length) this.event(item.id, 'artifacts_left_out', { step: step.id, count: r.left_out.length, files: r.left_out.slice(0, 20) });
+    } catch (e) {
+      if (signal.aborted) throw new Aborted();
+      this.event(item.id, 'artifacts_failed', { step: step.id, error: (e as Error).message });
+    }
+  }
+
+  /** ENG-48: of each flow's finished items, only the last ones keep their artifacts. */
+  private pruneArtifacts() {
+    if (!this.latest) return;
+    const most = this.latest.wf.limits.keep_artifacts_of ?? KEEP_ARTIFACTS_OF;
+    const seen = new Map<string, number>();
+    for (const { id, route } of this.store.finishedWithArtifacts()) {
+      const n = (seen.get(route) ?? 0) + 1;
+      seen.set(route, n);
+      if (n <= most) continue;
+      try {
+        if (removeArtifacts(this.store, this.runDir, id)) this.event(id, 'artifacts_removed', { most });
+      } catch {
+        /* tried again when the next item finishes */
+      }
     }
   }
 
@@ -1696,6 +1734,7 @@ export class Engine extends EventEmitter {
     const states = this.repoStates(item);
     const notes = new Map<string, string>();
     const parts: Part[] = [];
+    const artifacts = new Set(this.store.artifacts(item.id).map((a) => `${a.repo}/${a.path}`));
     for (const r of item.repos) {
       const at = this.inRepo(item, r);
       const env = this.stepEnv(at, this.githubName(at) ?? '', signal, {
@@ -1718,7 +1757,8 @@ export class Engine extends EventEmitter {
         state: { ...states[r.name] },
         head: (await env.git(['rev-parse', 'HEAD'])).trim(),
         commits: await this.commitsIn(r, signal),
-        dirty: !!(await env.git(['status', '--porcelain'])).trim(),
+        // a new file kept as an artifact (ENG-48) needs no commit, so it is not a forgotten one
+        dirty: (await env.git(['status', '--porcelain', '-z', '--untracked-files=all'])).split('\0').some((l) => l && !(l.startsWith('?? ') && artifacts.has(`${r.name}/${l.slice(3)}`))),
       });
     }
     let r;
@@ -2423,6 +2463,7 @@ export class Engine extends EventEmitter {
       removeWorkspace(it.repo, it.workspace);
       rmSync(it.workspace, { recursive: true, force: true });
     }
+    removeArtifacts(this.store, this.runDir, id);
     this.store.patchItem(id, { workspace: null }, this.now());
     this.event(id, 'purged', {});
   }

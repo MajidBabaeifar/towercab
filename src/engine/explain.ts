@@ -255,6 +255,8 @@ export function relayedText(d: Record<string, unknown>): string | null {
   return !text || (d.from === 'you' && !d.page && menuPick(text)) ? null : text;
 }
 
+const codeList = (v: unknown) => ((v as string[] | undefined) ?? []).map((x) => `- ${x}`).join('\n') || null;
+
 /** UI-20: the item's history as sentences a person can skim; bookkeeping events are left out. */
 export function activityOf(wf: Workflow, events: { id: number; ts: number; type: string; data: unknown }[], names: (session: string) => string): Activity[] {
   const out: Activity[] = [];
@@ -387,6 +389,24 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         break;
       case 'dialog_closed':
         add('tcb', `Closed a dialog in ${str('from')}'s terminal that asked nothing about the work`, 'plain', str('dialog'));
+        break;
+      case 'artifacts_kept':
+        add(str('step'), `made ${str('count')} ${d.count === 1 ? 'artifact' : 'artifacts'}`);
+        break;
+      case 'artifacts_none':
+        add('tcb', `Found no artifacts of ${str('step')}: no file matches ${((d.patterns as string[]) ?? []).join(', ')}`);
+        break;
+      case 'artifacts_outside':
+        add('tcb', `Did not keep ${d.count === 1 ? 'a link' : `${str('count')} links`} of ${str('step')}, because ${d.count === 1 ? 'it points' : 'they point'} outside the workspace`, 'bad', codeList(d.links));
+        break;
+      case 'artifacts_left_out':
+        add('tcb', `Did not keep ${str('count')} ${d.count === 1 ? 'file' : 'files'} of ${str('step')}`, 'bad', codeList(d.files));
+        break;
+      case 'artifacts_failed':
+        add('tcb', `Could not keep the artifacts of ${str('step')}`, 'bad', str('error') || null);
+        break;
+      case 'artifacts_removed':
+        add('tcb', d.most === 0 ? 'Removed its artifacts, because this flow keeps none of finished items' : `Removed its artifacts, because only the last ${d.most === 1 ? 'finished item' : `${str('most')} finished items`} of a flow ${d.most === 1 ? 'keeps' : 'keep'} them`);
         break;
       case 'setup':
         add('tcb', `Prepared the workspace${d.repo ? ` of ${str('repo')}` : ''} (${str('command')})`);

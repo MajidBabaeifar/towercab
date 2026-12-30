@@ -232,6 +232,7 @@ function Help({ onClose }: { onClose: () => void }) {
     ['Ctrl Shift ↑ ↓', 'Previous or next item'],
     ['Ctrl Shift H', 'Today'],
     ['Alt 1 … 4', 'Overview, Changes, Agents, History'],
+    ['Alt 5', 'Artifacts, when the item has any'],
     ['Ctrl Enter', 'Send a reply'],
     ['N', 'New item (when not typing)'],
     ['?', 'This list (when not typing)'],
@@ -383,7 +384,10 @@ function App() {
         const idx = rows.findIndex((r) => r.key === route.item);
         const next = rows[e.key === 'ArrowDown' ? idx + 1 : Math.max(0, idx - 1)];
         if (next) go(`/${next.key}`);
-      } else if (e.altKey && /^Digit[1-4]$/.test(e.code) && route.item) go(`/${route.item}/${ITEM_TABS[Number(e.code.slice(5)) - 1].id}`);
+      } else if (e.altKey && /^Digit[1-5]$/.test(e.code) && route.item) {
+        const tab = ITEM_TABS.find((t) => t.key === Number(e.code.slice(5)));
+        if (tab && (tab.id !== 'artifacts' || detail?.artifacts)) go(`/${route.item}/${tab.id}`);
+      }
       else if (!typing && !dialog && !e.ctrlKey && !e.metaKey && !e.altKey && k === 'n') setDialog('new');
       else if (!typing && !dialog && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '?') setDialog('help');
       else handled = false;
@@ -391,7 +395,7 @@ function App() {
     };
     addEventListener('keydown', onKey, true);
     return () => removeEventListener('keydown', onKey, true);
-  }, [rows, route, dialog, nextNeed]);
+  }, [rows, route, dialog, nextNeed, detail]);
 
   const startResize = (e: MouseEvent) => {
     const x0 = e.clientX;

@@ -2,6 +2,7 @@
 // It builds elements, never HTML strings, so nothing an agent writes can run in the page.
 
 import type { ComponentChildren } from 'preact';
+import { type Block as FileBlock, fileBlocks, type Inline } from './markdown.ts';
 
 function inline(text: string): ComponentChildren[] {
   const out: ComponentChildren[] = [];
@@ -83,7 +84,80 @@ function blocks(src: string): Block[] {
   return out;
 }
 
-export function Md({ text, class: cls }: { text: string; class?: string }) {
+const inlines = (xs: Inline[]): ComponentChildren[] =>
+  xs.map((x) => {
+    if (typeof x === 'string') return x;
+    if (x.t === 'br') return <br />;
+    if (x.t === 'code') return <code>{x.text}</code>;
+    if (x.t === 'b') return <strong>{inlines(x.of)}</strong>;
+    if (x.t === 'i') return <em>{inlines(x.of)}</em>;
+    if (x.t === 's') return <s>{inlines(x.of)}</s>;
+    return (
+      <a href={x.href} target="_blank" rel="noreferrer">
+        {inlines(x.of)}
+      </a>
+    );
+  });
+
+function FileBlocks({ of }: { of: FileBlock[] }) {
+  return (
+    <>
+      {of.map((b) => {
+        if (b.t === 'p') return <p>{inlines(b.of)}</p>;
+        if (b.t === 'h') return <p class="md-h">{inlines(b.of)}</p>;
+        if (b.t === 'code') return <pre>{b.text}</pre>;
+        if (b.t === 'hr') return <hr />;
+        if (b.t === 'quote')
+          return (
+            <blockquote>
+              <FileBlocks of={b.of} />
+            </blockquote>
+          );
+        if (b.t === 'list') {
+          const items = b.items.map((x) => (
+            <li>
+              <FileBlocks of={x} />
+            </li>
+          ));
+          return b.start === null ? <ul>{items}</ul> : <ol start={b.start}>{items}</ol>;
+        }
+        const [head, ...rows] = b.rows;
+        const side = (i: number) => (b.align[i] ? { 'text-align': b.align[i] as string } : undefined);
+        return (
+          <div class="md-table" tabIndex={0} role="group" aria-label="Table">
+            <table>
+              <thead>
+                <tr>
+                  {head.map((c, i) => (
+                    <th style={side(i)}>{inlines(c)}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr>
+                    {r.map((c, i) => (
+                      <td style={side(i)}>{inlines(c)}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** `file`: a whole Markdown file (UI-54), with tables, quotes and nested lists; else what an agent said. */
+export function Md({ text, class: cls, file }: { text: string; class?: string; file?: boolean }) {
+  if (file)
+    return (
+      <div class={`md md-file ${cls ?? ''}`}>
+        <FileBlocks of={fileBlocks(text)} />
+      </div>
+    );
   return (
     <div class={`md ${cls ?? ''}`}>
       {blocks(text).map((b) =>

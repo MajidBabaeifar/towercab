@@ -119,6 +119,7 @@ function Evidence({ d, home }: { d: Detail; home?: boolean }) {
           </a>
         ))}
         <a href={`#/${d.id}/changes`}>See the changes</a>
+        {!!d.artifacts?.kept && <a href={`#/${d.id}/artifacts`}>See the artifacts</a>}
       </div>
     </div>
   );

@@ -1,8 +1,9 @@
 // One item (UI-4, UI-8, UI-19..UI-21): what it is and where it stands, what it needs from you,
-// then four views: Overview (the digest), Changes (the diff), Agents (terminals), History.
+// then its views: Overview (the digest), Changes (the diff), Artifacts (files made for you), Agents (terminals), History.
 
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ago, age, api, besideStage, clock, day, go, repoName, span, tokens, type Activity, type Detail, type ItemRepo, type Message, type SessionView, type State, type StepView } from './api.ts';
+import { ArtifactsView } from './artifacts.tsx';
 import { Md } from './md.tsx';
 import { NeedsCard } from './needs.tsx';
 import { Act, AfterLinks, AfterPicker, Dot, Empty, Fold, Hint, Modal, Reason, sectionDot, Stepper, toast, useMore, words } from './parts.tsx';
@@ -724,10 +725,12 @@ function History({ d, now }: { d: Detail; now: number }) {
 // ------------------------------------------------------------ the item
 
 export const ITEM_TABS = [
-  { id: 'overview', title: 'Overview' },
-  { id: 'changes', title: 'Changes' },
-  { id: 'agents', title: 'Agents' },
-  { id: 'history', title: 'History' },
+  { id: 'overview', title: 'Overview', key: 1 },
+  { id: 'changes', title: 'Changes', key: 2 },
+  // only on an item that has them; its key comes last, so the others keep theirs (UI-6)
+  { id: 'artifacts', title: 'Artifacts', key: 5 },
+  { id: 'agents', title: 'Agents', key: 3 },
+  { id: 'history', title: 'History', key: 4 },
 ];
 
 export function ItemView({ d, state, tab, session, now, since, reload }: { d: Detail; state: State | null; tab: string; session?: string; now: number; since: number; reload: () => void }) {
@@ -736,8 +739,8 @@ export function ItemView({ d, state, tab, session, now, since, reload }: { d: De
     <div class="item">
       <Header d={d} state={state} reload={reload} now={now} />
       <nav class="tabs" role="tablist">
-        {ITEM_TABS.map((t, i) => (
-          <a role="tab" aria-selected={tab === t.id} class={tab === t.id ? 'sel' : ''} href={`#/${d.id}/${t.id}`} title={`Alt+${i + 1}`}>
+        {ITEM_TABS.filter((t) => t.id !== 'artifacts' || d.artifacts).map((t) => (
+          <a role="tab" aria-selected={tab === t.id} class={tab === t.id ? 'sel' : ''} href={`#/${d.id}/${t.id}`} title={`Alt+${t.key}`}>
             {t.title}
             {t.id === 'agents' && live > 0 && <span class="count">{live}</span>}
             {t.id === 'overview' && d.attention && <span class="count you">1</span>}
@@ -745,7 +748,7 @@ export function ItemView({ d, state, tab, session, now, since, reload }: { d: De
         ))}
       </nav>
       <div class="item-body">
-        {tab === 'changes' ? <Changes key={d.id} d={d} /> : tab === 'agents' ? <Agents d={d} session={session} now={now} reload={reload} /> : tab === 'history' ? <History d={d} now={now} /> : <Overview d={d} now={now} since={since} reload={reload} />}
+        {tab === 'changes' ? <Changes key={d.id} d={d} /> : tab === 'artifacts' ? <ArtifactsView key={d.id} d={d} /> : tab === 'agents' ? <Agents d={d} session={session} now={now} reload={reload} /> : tab === 'history' ? <History d={d} now={now} /> : <Overview d={d} now={now} since={since} reload={reload} />}
       </div>
     </div>
   );

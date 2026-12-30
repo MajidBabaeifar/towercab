@@ -33,7 +33,7 @@ The command is `tcb`. Earlier versions: branch `v3` (pipeline with live deploy c
 
 - `src/config/` reads and validates the flow file; `v3.ts` reads a version 3 flow (`workflow.yaml`,
   `settings.yaml`, `agents/*.md`) into the same model. `src/engine/engine.ts` moves items through
-  stages, steps and gates. `src/github.ts` does the GitHub steps of version 3. `src/engine/hub.ts` holds agents' tools, the coordinator, replies and the
+  stages, steps and gates. `src/artifacts.ts` keeps the files a step made for the person. `src/github.ts` does the GitHub steps of version 3. `src/engine/hub.ts` holds agents' tools, the coordinator, replies and the
   item view. `src/engine/explain.ts` writes the plain-language layer (what needs you, history).
 - `src/facts.ts` reads what Towercab recorded; `src/metrics.ts` holds `METRICS`, one definition per metric
   (specs/metrics.md); `src/observe.ts` makes the report that the page (`ui/src/observability.tsx`) and

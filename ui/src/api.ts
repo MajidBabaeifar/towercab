@@ -70,6 +70,9 @@ export type Attention = {
 export type Activity = { id: number; ts: number; who: string; text: string; detail: string | null; tone: 'good' | 'bad' | 'you' | 'ask' | 'plain'; said?: boolean };
 export type Link = { url: string; label: string };
 export type ItemRepo = { name: string; pull_request: string | null; state: 'unchanged' | 'open' | 'merged' | null };
+/** UI-54: a file a step made for you; `repo` is '' unless the item has several repositories */
+export type Artifact = { id: string; name: string; repo: string; step: string; kind: 'image' | 'markdown' | 'text' | 'file'; size: string };
+export type Artifacts = { artifacts: Artifact[]; left_out: { id: string; name: string; repo: string; step: string; why: string }[]; removed: boolean };
 export type Message = { ts: number; kind: 'question' | 'relayed' | 'said'; from: string; to: string; text: string; session: string | null; open: boolean; answer: string | null };
 export type StepView = {
   id: number;
@@ -123,6 +126,8 @@ export type Detail = {
   /** UI-27: each repository of an item with several, in the order they merge */
   repos?: ItemRepo[];
   branch: string | null;
+  /** UI-54: only when the item has or had artifacts */
+  artifacts?: { kept: number; removed: boolean };
   summary: string | null;
   links: Link[];
   activity: Activity[];
