@@ -7,7 +7,7 @@ import { WebSocket } from 'ws';
 import { flowSize, formatDiagnostic, loadWorkflowFile } from '../config/load.ts';
 import { Engine } from '../engine/engine.ts';
 import { Hub } from '../engine/hub.ts';
-import { Uptime } from '../engine/uptime.ts';
+import { offLines, Uptime } from '../engine/uptime.ts';
 import { formatSelf, type SelfReport } from '../footprint.ts';
 import { formatReport, type Report } from '../observe.ts';
 import { parseLine } from '../engine/sources.ts';
@@ -383,7 +383,7 @@ export async function main(argv: string[]): Promise<number> {
           ...Object.entries(s).filter(([k]) => k !== 'waiting' && k !== 'off').map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`),
           ...((s.waiting ?? []) as { item: string; reason: string }[]).map((w) => `${w.item} ${w.reason}`),
           // UI-56
-          ...((s.off ?? []) as { text: string }[]).map((o) => o.text),
+          ...offLines(((s.off ?? []) as { text: string }[]).map((o) => o.text)),
         ].join('\n'),
       );
       await warnIfStale(home, s as { commit?: string | null });

@@ -274,15 +274,15 @@ test('schedule: after an unexpected stop the page says since when Towercab was o
     third.stop();
     clock.t = MON + 4 * HOUR + 20 * 60_000;
     new Uptime(b.e, 4).start();
-    const text = 'Towercab was off unexpectedly from today 05:00 until 13:20. Due in that time: every monday (09:00).';
+    const text = 'today 05:00 until 13:20. Due then: every monday (09:00).';
     const [off] = (await api<Off>(b, 'GET', '/api/state')).off;
     assert.deepEqual(off, { from: MON - 4 * HOUR, until: clock.t, due: [{ source: 'every monday', at: MON }], text });
     assert.equal((await api<Off>(b, 'GET', '/api/status')).off[0].text, text);
-    // killed soon after: both stops are said, and nothing was due in the second
+    // killed soon after: both stops are said, newest first, and nothing was due in the second
     b.e.scheduler.tick();
     clock.t += HOUR;
     new Uptime(b.e, 5).start();
-    assert.deepEqual((await api<Off>(b, 'GET', '/api/state')).off.map((o) => o.due.length), [1, 0]);
+    assert.deepEqual((await api<Off>(b, 'GET', '/api/state')).off.map((o) => o.due.length), [0, 1]);
     await api(b, 'POST', '/api/off/dismiss');
     assert.deepEqual((await api<Off>(b, 'GET', '/api/state')).off, []);
   } finally {
@@ -290,5 +290,5 @@ test('schedule: after an unexpected stop the page says since when Towercab was o
   }
   // over a night, and read the next day
   const o = { from: MON - 10 * HOUR, until: MON + HOUR, due: [{ source: 'signals', at: MON }] };
-  assert.equal(offText(o, MON + HOUR), 'Towercab was off unexpectedly from Sunday 20 December 23:00 until today 10:00. Due in that time: signals (today 09:00).');
+  assert.equal(offText(o, MON + HOUR), 'Sunday 20 December 23:00 until today 10:00. Due then: signals (today 09:00).');
 });

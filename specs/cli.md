@@ -293,8 +293,9 @@ it was started from closes, crashes or is updated, and an agent that runs out of
   started it is stopped.
 - `--own-group` only tells the server that it is in a scope. It keeps that as `own_group` in `run/server.json`.
 - `tcb doctor` (CLI-8) has a line `background`: `ok` when the running server has a group of its own, or, with
-  none running, when this computer can give it one. Otherwise it warns, without failing, that the server
-  stops with the program that started it; where a scope should be possible it says to run `tcb restart`.
+  none running, when a scope can be made here, which it tries the same way. Otherwise it warns, without
+  failing, that the server stops with the program that started it: because no scope can be made here, or, where one
+  can, with `tcb restart` as what to do.
 - When Linux stops an agent or a script for its memory, the server and the other agents go on
   (`OOMPolicy=continue`), and the step fails like that of any crashed agent (ENG-28). A process ended by
   a signal Towercab did not send counts as exit code 128 + the signal (137), never as 0, so a script

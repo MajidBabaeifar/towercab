@@ -76,16 +76,18 @@ export class Uptime {
 
 const stops = (store: Store) => JSON.parse(store.meta('off') ?? '[]') as Off[];
 
-/** The unexpected stops nobody has dismissed, oldest first, each with its sentence. */
+/** The unexpected stops nobody has dismissed, newest first, each with its period in words. */
 export function offView(store: Store, now: number): (Off & { text: string })[] {
-  return stops(store).map((o) => ({ ...o, text: offText(o, now) }));
+  return stops(store)
+    .map((o) => ({ ...o, text: offText(o, now) }))
+    .reverse();
 }
 
 export function dismissOff(store: Store) {
   store.setMeta('off', '[]');
 }
 
-/** `Towercab was off unexpectedly from today 04:26 until 13:20. Due in that time: signals (09:00).` */
+/** `today 04:26 until 13:20. Due then: signals (09:00).`; the page and `tcb status` say what it is about. */
 export function offText(o: Off, now: number): string {
   // the day is said once, and again only where it is another one
   const when = (t: number) => {
@@ -93,5 +95,11 @@ export function offText(o: Off, now: number): string {
     return t !== o.from && localDate(t) === localDate(o.from) ? words.slice(-5) : words;
   };
   const due = o.due.map((d) => `${d.source} (${when(d.at)})`).join(', ');
-  return `Towercab was off unexpectedly from ${when(o.from)} until ${when(o.until)}.${due ? ` Due in that time: ${due}.` : ''}`;
+  return `${when(o.from)} until ${when(o.until)}.${due ? ` Due then: ${due}.` : ''}`;
+}
+
+/** For `tcb status`, as Today says it: one stop is one sentence, several share the opening. */
+export function offLines(periods: string[]): string[] {
+  if (periods.length === 1) return [`Towercab was off unexpectedly from ${periods[0]}`];
+  return periods.length ? ['Towercab was off unexpectedly:', ...periods.map((p) => `  ${p}`)] : [];
 }

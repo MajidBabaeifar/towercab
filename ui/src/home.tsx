@@ -123,6 +123,31 @@ function Away({ list, now, seenAt }: { list: State['feed']; now: number; seenAt:
   );
 }
 
+/** UI-56: one stop is one sentence; several share the opening, newest first. */
+function Off({ list, reload }: { list: State['off']; reload: () => void }) {
+  const { shown, more } = useMore(list, 3);
+  return (
+    <div class="off">
+      <div>
+        {list.length === 1 ? (
+          <p>Towercab was off unexpectedly from {list[0].text}</p>
+        ) : (
+          <>
+            <p>Towercab was off unexpectedly:</p>
+            <ul>
+              {shown.map((o) => (
+                <li key={o.until}>{o.text}</li>
+              ))}
+            </ul>
+            {more}
+          </>
+        )}
+      </div>
+      <Act onAct={() => api('POST', '/api/off/dismiss').then(reload)}>Dismiss</Act>
+    </div>
+  );
+}
+
 export function Home({ state, now, reload, seenAt }: { state: State; now: number; reload: () => void; seenAt: number }) {
   const s = state.system;
   const fresh = seenAt ? state.finished.filter((b) => b.updated_at > seenAt).length : 0;
@@ -143,16 +168,7 @@ export function Home({ state, now, reload, seenAt }: { state: State; now: number
         <a href="#/observability">Observability</a>
       </header>
 
-      {state.off.length > 0 && (
-        <div class="off">
-          <div>
-            {state.off.map((o) => (
-              <p key={o.until}>{o.text}</p>
-            ))}
-          </div>
-          <Act onAct={() => api('POST', '/api/off/dismiss').then(reload)}>Dismiss</Act>
-        </div>
-      )}
+      {state.off.length > 0 && <Off list={state.off} reload={reload} />}
 
       {away.length > 0 && <Away list={away} now={now} seenAt={seenAt} />}
 

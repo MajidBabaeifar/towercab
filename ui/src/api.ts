@@ -156,7 +156,7 @@ export type State = {
   workflow: { name: string; version: number; levels: string[]; default_level: string; level_notes: Record<string, string> } | null;
   invalid: string[] | null;
   stale: string | null;
-  /** UI-56: unexpected stops not dismissed yet, each as a sentence */
+  /** UI-56: unexpected stops not dismissed yet, newest first; `text` is the period and what was due in it */
   off: { from: number; until: number; text: string }[];
   sections: { id: string; title: string; items: Row[] }[];
   your_move: number;
