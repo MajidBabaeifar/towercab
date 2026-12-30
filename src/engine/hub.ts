@@ -12,6 +12,7 @@ import { checkoutNames } from '../repos.ts';
 import { FINAL, type Decision, type Item, type SessionRow, type StepRun } from '../store.ts';
 import { saidOf, usageOf, type Said, type Usage } from '../usage.ts';
 import { cleanTyped, menuPick, newTyping, readTyped, type Typing } from '../util/typed.ts';
+import { shownCarried, shownOutputs } from './base.ts';
 import { coordinatorId, type Engine } from './engine.ts';
 import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, pullRequestIn, relayedText, runMeaning, stageTitle, summaryOf } from './explain.ts';
 import { afterOf, isWaiting, pendingOf, waitedBy } from './order.ts';
@@ -614,7 +615,7 @@ export class Hub {
       section_since: sec.since,
       reason: sec.reason,
       rev: item.rev,
-      carried: item.carried,
+      carried: shownCarried(item.carried),
       progress: this.e.progress(item),
       steps: runs.slice(-60).map((r) => ({
           meaning: runMeaning(wf, item, trail, runs, r),
@@ -630,7 +631,7 @@ export class Hub {
           status: r.status,
           outcome: r.outcome,
           error: r.error,
-          outputs: r.outputs,
+          outputs: shownOutputs(r.outputs),
           session: r.session_id,
           started_at: r.started_at,
           ended_at: r.ended_at,
@@ -813,7 +814,7 @@ export class Hub {
           step: step?.id,
           prompt: step ? e.agentPrompt(item, stage, step) : '',
           inputs: step ? e.inputs(item, step) : {},
-          carried: item.carried,
+          carried: shownCarried(item.carried),
           outputs: Object.fromEntries(Object.entries(step?.output ?? {}).map(([k, p]) => [k, e.outputSchema(p, item)])),
           outcomes: step?.outcomes ?? null,
           workspace: item.workspace,

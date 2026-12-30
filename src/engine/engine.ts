@@ -25,7 +25,7 @@ import { BusyAgents } from './busy.ts';
 import { computeName, exprEnv, fillReason, itemView, levelFrom, renderTemplate, resolveRef } from './context.ts';
 import { FactsPoller } from './facts-poller.ts';
 import { GitHubWatch } from './github-watch.ts';
-import { CHECKS_AGAIN, type Up, UpToDate } from './base.ts';
+import { CHECKS_AGAIN, shownCarried, type Up, UpToDate } from './base.ts';
 import { Meter } from './meter.ts';
 import { Poller } from './poller.ts';
 import type { ReadProcesses, ReadTable } from '../processes.ts';
@@ -1108,13 +1108,13 @@ export class Engine extends EventEmitter {
     if (outcome === 'fail') {
       const no = conflict ? { why: conflict, you: false } : this.whyNo(item, def);
       const conflicts = !!conflict || (!no.you && this.lastRun(item, def)?.outputs.conflict === true);
-      if (conflicts) this.upToDate.conflict(item, def);
+      if (conflicts) this.upToDate.conflict(item, def, no.why);
       else if (this.upToDate.notes(item).ask || this.upToDate.notes(item).approved) this.upToDate.note(item.id, { ask: undefined, approved: undefined });
       item = this.mustItem(item.id);
       if (def.on_fail) {
         const feedback = no.you ? `You sent this back before the step "${def.title}": ${no.why}` : `The step "${def.title}" sent this back: ${no.why}`;
         this.store.patchItem(item.id, { carried: { ...item.carried, feedback } }, this.now());
-        this.event(item.id, 'sent_back', { from: def.id, to: def.on_fail, why: no.why, by: no.you ? 'you' : def.id });
+        this.event(item.id, 'sent_back', { from: def.id, to: def.on_fail, why: no.why, by: no.you ? 'you' : def.id, ...(conflicts ? { conflict: true } : {}) });
         return this.enterStage(this.mustItem(item.id), def.on_fail, `${def.id}: ${conflicts ? 'conflict' : 'sent back'}`);
       }
       return this.askPerson(item, def.id, no.you ? `You sent "${def.title}" back: ${no.why}` : `"${def.title}" said no: ${no.why}`);
@@ -1730,7 +1730,7 @@ export class Engine extends EventEmitter {
             TCB_REPO: item.repo ?? '',
             ...(item.repos.length ? this.reposEnv(item) : {}),
             TCB_ITEM_FIELDS: JSON.stringify({ ...item.fields, labels: item.labels, title: item.title, key: item.key, autonomy: item.autonomy, route: item.route }),
-            TCB_CARRIED: JSON.stringify(item.carried),
+            TCB_CARRIED: JSON.stringify(shownCarried(item.carried)),
           }
         : {}),
     };
@@ -2811,12 +2811,14 @@ export class Engine extends EventEmitter {
 /** git for the GitHub steps: stops with the step, and gives up after 2 minutes (10 for a push or a fetch). */
 export function gitOut(cwd: string, args: string[], signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
+  // without the settings in front of the command
+  const what = `git ${args.filter((a, i) => a !== '-c' && args[i - 1] !== '-c').slice(0, 2).join(' ')}`;
   const long = args.includes('push') || args.includes('fetch');
   return new Promise((ok, fail) => {
     execFile('git', args, { cwd, encoding: 'utf8', signal, timeout: long ? 600_000 : 120_000, killSignal: 'SIGKILL', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
       if (signal?.aborted) fail(signal.reason);
-      else if (err && (err as { killed?: boolean }).killed) fail(new Error(`git ${args.filter((a) => !a.startsWith('credential.') && a !== '-c').slice(0, 2).join(' ')}: no answer within ${long ? 10 : 2} minutes`));
-      else if (err) fail(new Error(`git ${args.filter((a) => !a.startsWith('credential.') && a !== '-c').slice(0, 2).join(' ')}: ${String(stderr || err.message).trim().split('\n').slice(-3).join(' ')}`));
+      else if (err && (err as { killed?: boolean }).killed) fail(new Error(`${what}: no answer within ${long ? 10 : 2} minutes`));
+      else if (err) fail(new Error(`${what}: ${String(stderr || err.message).trim().split('\n').slice(-3).join(' ')}`));
       else ok(stdout);
     });
   });

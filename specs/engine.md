@@ -922,8 +922,10 @@ with what others merged meanwhile. A conflict goes back at once, before a review
   commit Towercab pushed last. A combination cut off by a restart or a failed push is undone and made again.
 - All fetches of a repository take turns (REPO-3). One that fails is a technical problem of the step (ENG-28).
 - The history says each time that the base moved and what Towercab did (event `base_moved` with `did`: `combined`,
-  `conflict`, `fetched` or `left`): "main moved, so Towercab updated the branch with it".
-- `src/engine/base.ts`; what it remembers about an item is in `carried.base`.
+  `conflict`, `fetched` or `left`): "main moved, so Towercab updated the branch with it". A conflict is Towercab's
+  finding there, not the step's. For a branch left as it was it says why and what to do; what git said stays in the event (`git`).
+- `src/engine/base.ts`; what it remembers about an item is in `carried.base`,
+  and with a run in the outputs `commit`, `combined` and `conflict`. The item view and the agents do not get these.
 - Verified by: `base: work is combined with a moved base before the review`,
   `base: a conflict goes back before a review is spent on it, and is not one of the tries`,
   `base: work sent back to the first step finds the base fetched`,

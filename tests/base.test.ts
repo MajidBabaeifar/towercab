@@ -153,6 +153,9 @@ test('base: work is combined with a moved base before the review', async () => {
     assert.equal(mergedHead(h), at);
     assert.deepEqual(visits(b, it.id, 'build', 'review', 'checks'), [1, 1, 1]);
     assert.ok(says(b, it).includes('main moved, so Towercab updated the branch with it"'), says(b, it));
+    const { steps, carried } = b.hub.describe(b.e.mustItem(it.id));
+    assert.deepEqual(Object.keys(steps?.find((s) => s.step === 'review')?.outputs ?? {}).sort(), ['report', 'verdict']);
+    assert.doesNotMatch(JSON.stringify([steps?.filter((s) => s.kind === 'agent'), carried]), /[0-9a-f]{40}/, 'no commit hash on the page');
   } finally {
     await b.close();
   }
@@ -175,6 +178,7 @@ test('base: a conflict goes back before a review is spent on it, and is not one 
     assert.equal(end.status, 'done', JSON.stringify(end.carried.stuck));
     assert.match(git(h.remote('shop'), 'show', `${mergedHead(h)}:list.txt`), /^theirs\nmine\n/);
     assert.ok(says(b, it).includes('main moved and conflicts with this work, so it goes back to build'), says(b, it));
+    assert.doesNotMatch(says(b, it), /sent it back to|ended with conflict/, 'no reviewer said it');
   } finally {
     await b.close();
   }
@@ -403,11 +407,18 @@ test('base: a combination keeps what the branch merged, runs no hooks, and never
   const next = commit('c.txt', 'c\n');
   on('work');
   writeFileSync(join(dir, 'a.txt'), 'unfinished\n');
-  assert.deepEqual(await combine(dir, 'work', next, head), { did: 'left', why: 'the workspace has changes without a commit' });
+  assert.deepEqual(await combine(dir, 'work', next, head), { did: 'left', why: 'the workspace has changes without a commit', todo: 'Commit or undo them.' });
   git(dir, 'checkout', '-q', 'a.txt');
   // a new file of the agent's that the base has too
   writeFileSync(join(dir, 'c.txt'), 'my own\n');
-  assert.equal((await combine(dir, 'work', next, head)).did, 'left');
+  assert.deepEqual(await combine(dir, 'work', next, head), { did: 'left', why: 'the workspace has a file without a commit that the base has too', todo: 'Commit, rename or remove c.txt.' });
   assert.equal(readFileSync(join(dir, 'c.txt'), 'utf8'), 'my own\n');
   assert.equal(git(dir, 'rev-parse', 'HEAD'), head);
+  // anything else git refuses: a plain sentence, and git's own words only for the record
+  git(dir, 'clean', '-fdq');
+  mkdirSync(join(dir, 'c.txt'));
+  writeFileSync(join(dir, 'c.txt/mine.txt'), 'x\n');
+  const refused = await combine(dir, 'work', next, head);
+  assert.ok(refused.did === 'left' && refused.why === 'git could not combine the two', JSON.stringify(refused));
+  assert.match(refused.git ?? '', /^git merge --no-edit: /);
 });

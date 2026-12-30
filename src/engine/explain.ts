@@ -49,7 +49,7 @@ export function entryContext(store: Store, wf: Workflow, item: Item): EntryConte
   const entry = trail.at(-1);
   const reason = entry?.reason ?? '';
   const m = /^([\w-]+): ([\w@-]+)/.exec(reason);
-  const from = m && wf.stages[m[1]] ? m[1] : null;
+  const from = m && wf.stages[m[1]] && m[2] !== 'conflict' ? m[1] : null;
   const outcome = m ? m[2] : null;
   // the last run of the previous stage visit that ended with this outcome (or any run of it)
   const runs = store.stepRuns(item.id).filter((r) => r.stage === from && r.entry < item.entry && r.status !== 'skipped');
@@ -308,7 +308,7 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
       case 'stage': {
         const title = stageTitle(wf, str('stage'));
         const m = /^([\w-]+): ([\w@-]+)/.exec(str('reason'));
-        const from = m && wf.stages[m[1]] ? `${stageTitle(wf, m[1])} ended with ${m[2]}` : null;
+        const from = m && wf.stages[m[1]] && m[2] !== 'conflict' ? `${stageTitle(wf, m[1])} ended with ${m[2]}` : null;
         if (['done', 'dropped', 'blocked'].includes(str('stage'))) break;
         add('tcb', `${Number(d.visit) > 1 ? `Back to ${title} (visit ${String(d.visit)})` : `Started ${title}`}${from ? `: ${from}` : ''}`);
         break;
@@ -335,6 +335,8 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         add(d.choice === 'superseded' ? 'tcb' : 'you', d.kind === 'question' ? 'answered a question' : `chose ${str('choice')}${d.ref ? ` on ${str('ref').replace(/_/g, ' ')}` : ''}`, 'you', typeof d.comment === 'string' ? cleanTyped(d.comment) || null : null);
         break;
       case 'sent_back':
+        // ENG-53: Towercab found it, not the step; the line about the base says it
+        if (d.conflict) break;
         add(d.by === 'you' ? 'you' : str('from'), `sent it back to ${stageTitle(wf, str('to'))}`, d.by === 'you' ? 'you' : 'bad', str('why') || null);
         break;
       case 'asks_you':
@@ -361,9 +363,9 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
       case 'base_moved': {
         const base = `${str('base')} moved${d.repo ? ` in ${str('repo')}` : ''}`;
         if (d.did === 'combined') add('tcb', `${base}, so Towercab updated the branch with it${d.checks ? ' and runs the checks again' : ''}`);
-        else if (d.did === 'conflict') add('tcb', `${base} and conflicts with this work${d.to ? `, so it goes back to ${stageTitle(wf, str('to'))}` : ''}`, 'bad');
+        else if (d.did === 'conflict') add('tcb', `${base} and conflicts with this work${d.to ? `, so it goes back to ${stageTitle(wf, str('to'))}` : ''}`, 'bad', str('why') || null);
         else if (d.did === 'fetched') add('tcb', `${base}, so Towercab fetched it for ${stageTitle(wf, str('stage'))}`);
-        else add('tcb', `${base}, but Towercab left the branch as it was, because ${str('why')}`);
+        else add('tcb', `${base}, but Towercab left the branch as it was, because ${str('why')}`, 'plain', str('todo') || null);
         break;
       }
       case 'merged':
@@ -466,7 +468,11 @@ export function runMeaning(wf: Workflow, item: Item, trail: { id: number; stage:
   const did =
     run.status === 'failed'
       ? `It failed${run.error ? ` (${short(run.error, 120)})` : ''}`
-      : verdict
+      : run.outputs.conflict
+        ? 'The base moved and conflicts with this work'
+        : run.outcome === 'base_moved'
+        ? 'The base moved, so Towercab updated the branch'
+        : verdict
         ? `It gave the verdict ${String(verdict.verdict)}`
         : run.outcome && run.outcome !== 'pass'
           ? `It ended with ${run.outcome}`
@@ -510,6 +516,7 @@ export function informText(e: Engine, item: Item, type: string, data: Record<str
     case 'done':
       return `finished (${short(String(data.reason ?? ''))})`;
     case 'sent_back':
+      if (data.conflict) return `the base moved and conflicts with this work, so it went back to ${stageTitle(wf, String(data.to))}: ${short(String(data.why ?? ''))}`;
       return `${data.by === 'you' ? `the owner sent the work back before ${stageTitle(wf, String(data.from))}` : `${stageTitle(wf, String(data.from))} said no and sent the work back`} to ${stageTitle(wf, String(data.to))}: ${short(String(data.why ?? ''))}`;
     case 'asks_you':
       return `stopped at ${stageTitle(wf, String(data.stage))} and asks the owner to try again, skip the step or drop the item: ${short(String(data.why ?? ''))}`;

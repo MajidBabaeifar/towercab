@@ -32,7 +32,19 @@ export interface BaseNotes {
 /** nothing: go on. conflict: a "no". checks: pushed again, so the checks come first. ask: the approval is asked again. */
 export type Up = { did: 'nothing' | 'checks' | 'ask' } | { did: 'conflict'; why: string };
 
-export type Combined = { did: 'nothing' } | { did: 'combined'; head: string; both: string[] } | { did: 'conflict' } | { did: 'left'; why: string };
+export type Combined = { did: 'nothing' } | { did: 'combined'; head: string; both: string[] } | { did: 'conflict' } | ({ did: 'left' } & Left);
+
+/** Why a branch was left as it was, in words, with what to do about it; `git` is what git said, for the record only. */
+export interface Left {
+  why: string;
+  todo?: string;
+  git?: string;
+}
+
+/** What Towercab keeps with a step's outputs for itself; the page and the agents do not get it. */
+const OWN_OUTPUTS = ['commit', 'combined', 'conflict'];
+export const shownOutputs = (o: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(o).filter(([k]) => !OWN_OUTPUTS.includes(k)));
+export const shownCarried = ({ base: _, ...rest }: Record<string, unknown>): Record<string, unknown> => rest;
 
 /** Puts the branch on top of `base` when they combine without a conflict; otherwise it stays as it was. A
  * branch with merges of its own gets one more, because a rebase would drop what they resolved. */
@@ -40,12 +52,18 @@ export async function combine(dir: string, branch: string, base: string, head: s
   const run = (...args: string[]) => gitOut(dir, args);
   const say = async (...args: string[]) => (await run(...args)).trim();
   if (await run('merge-base', '--is-ancestor', base, head).then(() => true, () => false)) return { did: 'nothing' };
-  if ((await say('symbolic-ref', '--short', '-q', 'HEAD').catch(() => '')) !== branch) return { did: 'left', why: `the workspace is not on the branch ${branch}` };
-  if (await say('status', '--porcelain', '--untracked-files=no')) return { did: 'left', why: 'the workspace has changes without a commit' };
+  if ((await say('symbolic-ref', '--short', '-q', 'HEAD').catch(() => '')) !== branch) return { did: 'left', why: 'the workspace is not on the branch of this item', todo: `Switch the workspace to ${branch}.` };
+  if (await say('status', '--porcelain', '--untracked-files=no')) return { did: 'left', why: 'the workspace has changes without a commit', todo: 'Commit or undo them.' };
   const from = await say('merge-base', base, head).catch(() => '');
   if (!from) return { did: 'left', why: 'they have no history in common' };
   const files = async (to: string) => (await run('diff', '--name-only', '--no-renames', '-z', from, to)).split('\0').filter(Boolean);
   const theirs = new Set(await files(base));
+  // git would refuse to write over them
+  const loose = (await run('ls-files', '--others', '--exclude-standard', '-z')).split('\0').filter((f) => theirs.has(f));
+  if (loose.length) {
+    const one = loose.length === 1;
+    return { did: 'left', why: `the workspace has ${one ? 'a file' : 'files'} without a commit that the base has too`, todo: `Commit, rename or remove ${joinAnd(loose.slice(0, 10))}${loose.length > 10 ? ` and ${loose.length - 10} more` : ''}.` };
+  }
   const both = (await files(head)).filter((f) => theirs.has(f));
   const merges = !!(await say('rev-list', '--merges', '-n', '1', `${base}..${head}`));
   const [name, email] = (await say('log', '-1', '--format=%cn%n%ce', head)).split('\n');
@@ -58,7 +76,7 @@ export async function combine(dir: string, branch: string, base: string, head: s
     const open = await say('diff', '--name-only', '--diff-filter=U').catch(() => '');
     await run(how, '--abort').catch(() => '');
     if ((await say('rev-parse', 'HEAD')) !== head) throw e;
-    return open ? { did: 'conflict' } : { did: 'left', why: (e as Error).message };
+    return open ? { did: 'conflict' } : { did: 'left', why: 'git could not combine the two', todo: 'Rebase the branch in the workspace to see why.', git: (e as Error).message };
   }
   return { did: 'combined', head: await say('rev-parse', 'HEAD'), both };
 }
@@ -286,7 +304,7 @@ export class UpToDate {
       this.tell(item, c, base, 'combined', { checks: how === 'merge' && !!this.checksBefore(item, stage) });
     }
     this.under(item, c.name);
-    if (r.did === 'left') this.tell(item, c, base, 'left', { why: r.why });
+    if (r.did === 'left') this.tell(item, c, base, 'left', { why: r.why, ...(r.todo ? { todo: r.todo } : {}), ...(r.git ? { git: r.git } : {}) });
     if (r.did === 'combined') return { did: 'combined', both: r.both };
     if (r.did === 'conflict') return { did: 'conflict', why: conflictText(s.pull_request ?? 'This branch', c.at.base_branch, c.name) };
     return nothing;
@@ -339,7 +357,7 @@ export class UpToDate {
 
   /** ENG-54: a conflict says nothing about the work, so the round it causes does not count towards `max_tries`:
    * once for each state of the base, or a conflict nobody resolves would go around for ever. */
-  conflict(item: Item, def: StageDef) {
+  conflict(item: Item, def: StageDef, why: string) {
     const cs = this.checkouts(item);
     const told: Record<string, string> = {};
     for (const c of cs) {
@@ -352,7 +370,7 @@ export class UpToDate {
     const conflict = JSON.stringify(told);
     if (this.notes(item).conflict !== conflict) this.free(item, def.on_fail ?? def.id, def.id);
     this.note(item.id, { told, conflict, ask: undefined, approved: undefined });
-    this.e.event(item.id, 'base_moved', { did: 'conflict', base: joinAnd([...new Set(cs.map((c) => c.at.base_branch))]), to: def.on_fail ?? null });
+    this.e.event(item.id, 'base_moved', { did: 'conflict', base: joinAnd([...new Set(cs.map((c) => c.at.base_branch))]), to: def.on_fail ?? null, why });
   }
 
   /** One more run of every step from `from` up to `to` that `max_tries` does not count. */
