@@ -160,7 +160,7 @@ type ItemDetail = {
   sessions: { id: string; role: string; name: string; state: string }[];
   /** only on items with an order (UI-31) */
   waits_for?: unknown[];
-  runs_after?: { label: string; finished: boolean; url?: string }[];
+  runs_after?: { label: string; finished: boolean; url?: string; wrote?: { url?: string } }[];
   waited_by?: { id: string; title: string }[];
 };
 
@@ -404,7 +404,7 @@ export async function main(argv: string[]): Promise<number> {
           `status ${d.status} · autonomy ${d.autonomy} · route ${d.route} · stage ${d.stage} · rev ${d.rev}`,
           `${bar(d.progress)}  ${d.progress.map((p) => p.phase).join(' › ')}`,
           `section: ${d.section} — ${d.reason}`,
-          ...(d.runs_after ? ['runs after:', ...d.runs_after.map((x) => `  ${x.label}${x.finished ? ' (finished)' : x.url ? ` (${x.url})` : ''}`)] : []),
+          ...(d.runs_after ? ['runs after:', ...d.runs_after.map((x) => `  ${x.label}${x.finished ? ' (finished)' : (x.url ?? x.wrote?.url) ? ` (${x.url ?? x.wrote?.url})` : ''}`)] : []),
           ...(d.waited_by ? ['waits for this:', ...d.waited_by.map((x) => `  ${x.id}: ${x.title}`)] : []),
           'steps:',
           ...d.steps.slice(-10).map((s) => `  ${s.stage}#${s.visit} ${s.step} try ${s.attempt}: ${s.status}${s.outcome ? ` (${s.outcome})` : ''}${s.error ? ` — ${s.error}` : ''}`),

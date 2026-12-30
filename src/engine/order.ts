@@ -5,7 +5,6 @@ import { FINAL, type Item, type OwnTicket, type RunAfter, type Store } from '../
 export interface AfterView {
   /** `WI-12`, or `<source>:<ref>` for a ticket without an item */
   id: string;
-  /** the item to look at: this one, or the one that came out of it (ENG-44) */
   item: number | null;
   title: string | null;
   status: string | null;
@@ -14,6 +13,8 @@ export interface AfterView {
   label: string;
   /** WF-38: the page about a ticket without an item */
   url?: string;
+  /** ENG-44: what is still to come of the ticket this item wrote; `label` is then `<id>, which wrote <its label>` */
+  wrote?: AfterView;
 }
 
 /** Made with an order that is not through yet, and not cancelled. */
@@ -98,9 +99,10 @@ function viewOf(store: Store, own: string, a: RunAfter, seen: Set<number>): Afte
     seen.add(it.id);
     const t = it.ticket;
     const has = t.seen || !!store.itemForRef(t.source, t.ref);
-    if (!has) return { ...NOTHING, id, label: `${id}, which wrote a ticket that ${t.source} does not list yet` };
+    const own = { id, item: it.id, title: it.title, status: it.status, finished: false };
+    if (!has) return { ...own, label: `${id}, which wrote a ticket that ${t.source} does not list yet` };
     const next = viewOf(store, t.source, t, seen);
-    if (!next.finished) return { ...next, id, label: `${id}, which wrote ${next.label}` };
+    if (!next.finished) return { ...own, label: `${id}, which wrote ${next.label}`, wrote: next };
   }
   // only the end of its flow counts: a cancelled or dropped item never got there
   const ended = FINAL.includes(it.status) && it.status !== 'done';
@@ -130,7 +132,7 @@ export function openTickets(store: Store, sources: string[]): { id: string; key:
 
 /** What the item still waits for; first what will not finish by itself. */
 export function pendingOf(store: Store, item: Pick<Item, 'source' | 'run_after'>): AfterView[] {
-  const stuck = (v: AfterView) => Number(v.status === 'cancelled' || v.status === 'dropped');
+  const stuck = (v: AfterView): number => (v.wrote ? stuck(v.wrote) : Number(v.status === 'cancelled' || v.status === 'dropped'));
   return afterOf(store, item)
     .filter((v) => !v.finished)
     .sort((a, b) => stuck(b) - stuck(a));

@@ -85,33 +85,52 @@ export function Stepper({ progress, compact }: { progress: Progress[]; compact?:
   );
 }
 
-/** UI-31, WF-38: why a row is where it is; what it waits for links to that item, or to the ticket's page. The row may be a link
- * itself, so these are not `<a>`. */
+/** UI-31, WF-38: one thing an item runs after. An item links to itself and a ticket without one to its page;
+ * an item that wrote a ticket is two links. `inRow`: inside a row that may be a link itself, so no `<a>`. */
+export function AfterLinks({ a, inRow }: { a: After; inRow?: boolean }) {
+  const text = a.wrote ? a.id : a.label;
+  const open = (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (a.item !== null) go(`/WI-${a.item}`);
+    else window.open(a.url, '_blank', 'noreferrer');
+  };
+  return (
+    <>
+      {a.item === null && !a.url ? (
+        text
+      ) : inRow ? (
+        <span class="to-item" role="link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open(e)}>
+          {text}
+        </span>
+      ) : a.item !== null ? (
+        <a href={`#/WI-${a.item}`}>{text}</a>
+      ) : (
+        <a href={a.url} target="_blank" rel="noreferrer">
+          {text}
+        </a>
+      )}
+      {a.wrote && (
+        <>
+          , which wrote <AfterLinks a={a.wrote} inRow={inRow} />
+        </>
+      )}
+    </>
+  );
+}
+
+/** UI-31: why a row is where it is, with links to what it waits for. */
 export function Reason({ reason, waits, start }: { reason: string; waits?: After[]; start?: boolean }) {
   if (!waits?.length) return <>{reason}</>;
   return (
     <>
       {start ? 'Waits' : 'waits'} for{' '}
-      {waits.map((w, i) => {
-        const open = (e: Event) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (w.item !== null) go(`/WI-${w.item}`);
-          else window.open(w.url, '_blank', 'noreferrer');
-        };
-        return (
-          <>
-            {i > 0 && '; '}
-            {w.item === null && !w.url ? (
-              w.label
-            ) : (
-              <span class="to-item" role="link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open(e)}>
-                {w.label}
-              </span>
-            )}
-          </>
-        );
-      })}
+      {waits.map((w, i) => (
+        <>
+          {i > 0 && '; '}
+          <AfterLinks a={w} inRow />
+        </>
+      ))}
     </>
   );
 }

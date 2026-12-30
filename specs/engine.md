@@ -726,6 +726,7 @@ ticket's item too.
 - Until the source has listed the ticket once, it is unfinished: `waits for WI-5, which wrote a ticket
   that intents does not list yet`. From then on it is finished as any other ticket (WF-34), and the
   reason names it: `waits for WI-5, which wrote 'Export orders', which is not merged yet`.
+  In `waits_for` and `runs_after` the entry is the item, with what is to come of the ticket as `wrote`.
 - The ticket's item shows what waits for it (UI-31), and an order that goes in a circle through the
   item that wrote a ticket is refused (ENG-34).
 - Verified by: `v3: work that runs after an item also waits for the ticket it wrote`,

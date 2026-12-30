@@ -486,11 +486,14 @@ Removed: replaced by the Observability tab (UI-40..UI-49).
 The page says what an item waits for, and what waits for it.
 
 - A waiting item sits under Waiting (ENG-33); in the rail, on Today and in its header, each item in
-  its reason links to that item, and a ticket without an item to its own page (WF-38).
+  its reason links to that item, and a ticket without an item to its own page (WF-38). In `WI-5, which
+  wrote 'Export orders', which is not merged yet` (ENG-44), `WI-5` links to that item and the rest to the
+  ticket's item or page. Runs after links the same way.
 - Its Overview has a block Order: Runs after (each item with how it stands) and Waits for this (the
   items that still wait for it). An item without an order has no such block. The server sends
   `waits_for`, `runs_after` and `waited_by` only when there is something in them.
 - Verified by: `order: the page is told what an item runs after and what waits for it`,
+  `order: an item that wrote a ticket links to itself, and the ticket to its item or page`,
   `manual: the reason of a waiting item opens the item it waits for`
 
 ### UI-32 · Setting the order on the page

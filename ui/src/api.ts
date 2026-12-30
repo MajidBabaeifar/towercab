@@ -4,8 +4,8 @@ import { readHash } from './address.ts';
 
 export type Progress = { phase: string; state: 'done' | 'current' | 'todo'; gate: boolean };
 export type Glyph = 'working' | 'needs_you' | 'idle' | 'done' | 'asleep' | 'crashed';
-/** UI-31: something an item runs after; `item` is the one to open, `url` the page about a ticket without one */
-export type After = { id: string; item: number | null; title: string | null; status: string | null; finished: boolean; label: string; url?: string };
+/** UI-31: something an item runs after; `url` is the page about a ticket without an item, `wrote` the ticket the item wrote */
+export type After = { id: string; item: number | null; title: string | null; status: string | null; finished: boolean; label: string; url?: string; wrote?: After };
 /** UI-51: a ticket that has no item yet, and why */
 export type Ticket = { id: string; key: string | null; title: string; why: string };
 export type Row = {

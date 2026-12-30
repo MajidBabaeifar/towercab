@@ -270,6 +270,40 @@ test('order: any item waits for a ticket that has no item yet', async () => {
   }
 });
 
+test('order: an item that wrote a ticket links to itself, and the ticket to its item or page', async () => {
+  const pr = 'https://github.com/me/intents/pull/7';
+  const home = tmpHome(TICKETS, { 'fx/1.yaml': `- { ref: A, title: Export, not_ready: not merged yet, url: "${pr}" }\n- { ref: B, title: Parked, not_ready: parked }\n- { ref: C, title: Merged }\n` });
+  const b = await boot(home);
+  try {
+    for (const [i, ref] of ['A', 'B', 'C', 'new'].entries()) {
+      const it = b.e.create({ title: `Idea ${i + 1}`, source: 'manual' });
+      await b.e.stopDriver(it.id);
+      b.store.patchItem(it.id, { status: 'done', ticket: { source: 'fx', ref } }, b.e.now());
+    }
+    const made = (await loadSource(b.e, 'fx')).created[0].id;
+    const last = b.e.create({ title: 'Last', source: 'manual', after: ['WI-1', 'WI-2', 'WI-3', 'WI-4'] });
+    const { waits_for, runs_after } = b.hub.describe(b.e.mustItem(last.id));
+    assert.deepEqual(waits_for, runs_after);
+    assert.deepEqual(
+      waits_for?.map((w) => [w.id, w.item, w.url, w.wrote && [w.wrote.item, w.wrote.url], w.label]),
+      [
+        ['WI-1', 1, undefined, [null, pr], "WI-1, which wrote 'Export', which is not merged yet"],
+        ['WI-2', 2, undefined, [null, undefined], "WI-2, which wrote 'Parked', which is parked"],
+        ['WI-3', 3, undefined, [made, undefined], `WI-3, which wrote WI-${made}: Merged`],
+        ['WI-4', 4, undefined, undefined, 'WI-4, which wrote a ticket that fx does not list yet'],
+      ],
+    );
+    // the page cuts the label after the id, so the parts must make up the whole
+    for (const w of waits_for ?? []) if (w.wrote) assert.equal(w.label, `${w.id}, which wrote ${w.wrote.label}`);
+    // one that will not finish by itself still comes first
+    await b.e.stopDriver(made);
+    b.e.finish(made, 'cancelled', 'test');
+    assert.match(section(b, last.id).reason, new RegExp(`^waits for WI-3, which wrote WI-${made}, which was cancelled; WI-1`));
+  } finally {
+    await b.close();
+  }
+});
+
 test('order: an id that fits several tickets is refused with their names', async () => {
   const b = await boot(tmpHome(TICKETS, { 'fx/1.yaml': '- { ref: T-1, title: A, not_ready: parked }\n', 'other/1.yaml': '- { ref: T-1, title: B, not_ready: parked }\n' }));
   try {
