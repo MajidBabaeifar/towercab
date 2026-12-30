@@ -30,6 +30,11 @@ many tokens they wrote.
   <img src="assets/question-light.png" alt="An agent's question on its item: three numbered options offered as quick replies, a reply field, and a link to the agent's terminal.">
 </picture>
 
+## Files made for you
+
+When a step [names its artifacts](flow-file.md#files-a-step-makes-for-you), the item has an Artifacts view next to Changes:
+pictures, texts and formatted Markdown to look at, copy or download. An approval links to them.
+
 ## From a shell, or a Claude session
 
 Everything the page does is a command: `tcb items`, `tcb show WI-3`, `tcb answer WI-3 "text"`,

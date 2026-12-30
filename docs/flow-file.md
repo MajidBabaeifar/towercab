@@ -89,6 +89,21 @@ conditions on steps and a person as a step are not in this format; a flow that n
 version 2, which keeps working (see [`examples/delivery`](../examples/delivery/workflow.yaml) and
 [specs/workflow.md](../specs/workflow.md)).
 
+## Files a step makes for you
+
+Not every item ends in code. A step can name the files it makes for you, its artifacts:
+
+```yaml
+      - name: write
+        agent: writer
+        artifacts: [social/**, "*.pdf"]
+```
+
+When the step passes, Towercab copies the matching files out of the workspace, and you open, copy or
+download them on [the item's page](page.md#files-made-for-you), also after the item has ended. One file can be at most
+20 MB, and all files of an item 100 MB. The last 5 finished items of each flow keep theirs; `keep_artifacts_of`
+under `limits` in `settings.yaml` sets another number.
+
 ## Change it in a few lines
 
 Take the smallest factory: a builder does the work, then Towercab opens the pull request, waits for its
@@ -244,4 +259,5 @@ flowchart LR
 | Source | Where items come from: New item, a plugin that brings in tickets, or a schedule. |
 | Item | One piece of work (`WI-<n>`): active, blocked, done, dropped or cancelled. |
 | Run | One time an item goes through a step. Observability counts how runs ended: yes, sent back or no. |
+| Artifact | A file that a step made for you, kept with the item. |
 | Coordinator | An agent that knows one item. It runs only when you start it, to talk an item through or act on your word. |
