@@ -979,6 +979,44 @@ When a check that is not a GitHub Actions job fails, such as a code scanner, the
   `v3: at most 50 findings of a check are written, with how many were left out`,
   `v3: a check whose findings are missing or may not be read says so with its address`
 
+### ENG-56 · A merge on GitHub is your approval
+
+When the person merges an item's pull request on GitHub, Towercab takes that as their approval, and the item goes
+on by itself.
+
+- While an item waits for an approval, or in a script with `repeat_every`, before a `merge` step still to come,
+  Towercab asks GitHub every minute how its pull request stands: one GraphQL question per repository for all its
+  waiting items (state and newest commit, up to 100 pull requests a question). After an error the pause doubles, up to
+  15 minutes, and nothing else changes. When no item waits, nothing is asked. With mock agents nothing is asked.
+- Merged at the commit Towercab pushed: the open approval is answered, and so are those of the later steps up to and
+  including the merge. The merge step passes as ENG-30 says. An approval of a step after the merge still waits
+  for the person, and a review or a comment on GitHub approves nothing. The history says once: "The pull request was merged on
+  GitHub, which counts as your approval" (event `decided` with `on_github`, the addresses).
+- A script with `repeat_every` between the step that opens the pull request and the merge, such as one that waits for a publishing
+  day, runs at least once. After the merge on GitHub, its "not yet" counts as a pass. A `fail` or a
+  problem stays one. When no approval was open, the history says that the step does not wait any longer (event `merged_on_github`).
+- Merged with other commits: the item stays with the person. The card names both commits. Approve takes the merge as it
+  is, and the item goes on after its merge step; send back works as always. While another repository's pull request
+  of the item is still open or closed, there is no Approve, because the merge step could not pass: the card says to
+  merge the rest on GitHub too, after which Approve is back, or to send the work back.
+- Closed without merging: nothing is approved or cancelled. The card says so and to reopen it before approving, and offers
+  `drop` as well. Once it is reopened, the card is as it was.
+- Merged while the item is at or before its step `open_pull_request` again, because work came back: the merge does not hold
+  the work that is still to come, so it approves nothing. The card says so, and offers `drop` as well.
+- An item with several repositories goes on once all its pull requests are merged. Until then the card says which ones are, by the name of the repository.
+- When the card changes, the item's `rev` does too, so an answer to the old card is refused (ENG-15).
+- `src/engine/merged.ts`; what GitHub said is kept in `carried.on_github` with the address and the pushed commit it is
+  about, so it survives a restart and does not count for a later push.
+- Verified by: `merged: a merge on GitHub at the pushed commit approves the steps up to the merge, and no later one`,
+  `merged: the card says that other commits were merged, and approving goes on after the merge`,
+  `merged: a pull request closed on GitHub approves nothing, and the card offers to drop the item`,
+  `merged: a merge of work that came back does not approve the new work`,
+  `merged: an item with several repositories goes on once all its pull requests are merged`,
+  `merged: with other commits in one repository, approving waits until the rest is merged`,
+  `merged: a wait before the merge ends when the pull request is merged on GitHub`,
+  `merged: one question per repository, fewer after errors, and none when nothing waits`,
+  `merged: Towercab looks by itself while an item waits`, `merged: what GitHub said survives a restart`
+
 ## Out of scope
 
 - Several people; items move between workflow versions.

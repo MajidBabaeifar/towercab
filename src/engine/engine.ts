@@ -26,6 +26,7 @@ import { computeName, exprEnv, fillReason, itemView, levelFrom, renderTemplate, 
 import { FactsPoller } from './facts-poller.ts';
 import { GitHubWatch } from './github-watch.ts';
 import { CHECKS_AGAIN, shownCarried, type Up, UpToDate } from './base.ts';
+import { MergedOnGitHub } from './merged.ts';
 import { Meter } from './meter.ts';
 import { Poller } from './poller.ts';
 import type { ReadProcesses, ReadTable } from '../processes.ts';
@@ -295,6 +296,8 @@ export class Engine extends EventEmitter {
   busy: BusyAgents;
   /** ENG-41: what became of the pull requests Towercab opened */
   watch: GitHubWatch;
+  /** ENG-56: pull requests merged or closed on GitHub while their items wait */
+  merged: MergedOnGitHub;
   upToDate: UpToDate;
   /** ENG-42: facts the flow's plugins bring in */
   facts: FactsPoller;
@@ -332,6 +335,7 @@ export class Engine extends EventEmitter {
     this.meter = new Meter(this, o.readProcesses);
     this.busy = new BusyAgents(this, o.readTable);
     this.watch = new GitHubWatch(this);
+    this.merged = new MergedOnGitHub(this);
     this.upToDate = new UpToDate(this);
     this.facts = new FactsPoller(this);
     mkdirSync(this.runDir, { recursive: true });
@@ -1099,6 +1103,13 @@ export class Engine extends EventEmitter {
       const n = next(item.stage);
       return n ? this.enterStage(item, n, `${item.stage}: pass`) : this.goTo(item, 'done', `${item.stage}: pass`);
     }
+    // ENG-56: the person approved a card that said so
+    if (outcome === 'dropped') return this.goTo(item, 'dropped', 'you dropped it');
+    if (outcome === 'merged') {
+      const n = next(this.merged.mergeOf(item, def.id) ?? def.id);
+      const why = 'you accepted the merge on GitHub';
+      return n ? this.enterStage(item, n, why) : this.goTo(item, 'done', why);
+    }
     if (outcome === 'base_moved') {
       // ENG-54: the branch was combined with its base and pushed, so only the checks run again
       const checks = this.upToDate.checksBefore(item, def.id) as string;
@@ -1185,7 +1196,7 @@ export class Engine extends EventEmitter {
   }
 
   /** What the approval before a step says; for a merge in several repositories, which and in what order. */
-  private aboutTo(item: Item, stage: StageDef): string {
+  aboutTo(item: Item, stage: StageDef): string {
     const states = this.repoStates(item);
     const open = stage.steps[0]?.github?.action === 'merge' ? item.repos.filter((r) => states[r.name]?.pushed && states[r.name].merged !== states[r.name].pushed) : [];
     if (open.length > 1) return `Towercab is about to merge the pull requests of ${joinAnd(open.map((r) => r.name))}, in this order.`;
@@ -1193,10 +1204,16 @@ export class Engine extends EventEmitter {
   }
 
   /** WF-20: approve, or send back with a comment; each time the item gets to the step. */
-  private async approveBefore(item: Item, stage: StageDef, signal: AbortSignal): Promise<'pass' | 'fail'> {
+  private async approveBefore(item: Item, stage: StageDef, signal: AbortSignal): Promise<'pass' | 'fail' | 'dropped' | 'merged'> {
     // an approval asked for on this visit is answered, whatever the level says now: one still open
     // after a restart, or one an upgrade closed unanswered, is asked again (WF-20)
     const asked = this.store.findDecision(item.id, 'approval', item.entry, stage.id);
+    // ENG-56: merged on GitHub, which is the person's approval of every step up to the merge
+    if ((asked?.choice == null || this.upToDate.asksAgain(item, stage.id)) && this.merged.settled(item.id)) {
+      if (asked?.status === 'open') this.merged.approve(item, asked);
+      if (this.upToDate.asksAgain(item, stage.id)) this.upToDate.note(item.id, { ask: undefined });
+      return 'pass';
+    }
     // ENG-54: the base changed files of the item after the person approved it
     const again = this.upToDate.asksAgain(item, stage.id);
     if (!again && !asked && !this.asksBefore(item, stage.id)) return 'pass';
@@ -1218,11 +1235,14 @@ export class Engine extends EventEmitter {
       null,
       !!asked && again?.decision === asked.id,
     );
+    this.merged.tell(item, d);
     const closed = await this.waitDecision(d, signal);
     if (again) this.upToDate.note(item.id, { ask: undefined });
     // an escalation is used up only by the person answering now
     if (waits && this.mustItem(item.id).escalate > 0) this.store.patchItem(item.id, { escalate: 0 }, this.now());
-    return closed.choice === 'approve' ? 'pass' : 'fail';
+    if (closed.choice === 'drop') return 'dropped';
+    if (closed.choice !== 'approve') return 'fail';
+    return closed.data.merged ? 'merged' : 'pass';
   }
 
   /** ENG-29: an item naming a level the flow does not have waits for the person to pick one. */
@@ -1468,7 +1488,8 @@ export class Engine extends EventEmitter {
           } else if (up.did === 'checks') outcome = 'base_moved';
           item = this.mustItem(id);
         }
-        if (!outcome && (await this.approveBefore(item, stage, signal)) === 'fail') outcome = 'fail';
+        const answer = outcome ? 'pass' : await this.approveBefore(item, stage, signal);
+        if (answer !== 'pass') outcome = answer;
       }
       let again = false;
       for (let i = item.step_idx; !outcome && i < stage.steps.length; i++) {
@@ -1922,8 +1943,10 @@ export class Engine extends EventEmitter {
       if (m || !c.repeat_every) return { ok: true, outcome: 'pass' };
       this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, last: `${repo ? `${repo}: ` : ''}${said}`.slice(0, 80) } });
       this.changed(item.id);
+      // ENG-56: what it waits for before the merge no longer matters
+      if (this.merged.endsWait(item.id)) return { ok: true, outcome: 'pass' };
       if (this.now() - start >= limit) return { ok: false, error: `no answer within ${c.give_up_after}` };
-      await this.clock.sleep(Math.min(this.clock.ms(c.repeat_every), Math.max(0, limit - (this.now() - start))), signal);
+      await this.merged.sleep(item.id, Math.min(this.clock.ms(c.repeat_every), Math.max(0, limit - (this.now() - start))), signal);
     }
   }
 
@@ -2074,7 +2097,7 @@ export class Engine extends EventEmitter {
         const skipped = (item.carried.checks_skipped ?? {}) as Record<string, string>;
         const approved = this.store.findDecision(item.id, 'approval', item.entry, item.stage)?.choice === 'approve';
         const refuse = (p: Part) =>
-          !this.hasChecks(item) || p.state.checked === p.state.pushed || (approved && this.mergesUnchecked(p.state, skipped[p.name]))
+          !this.hasChecks(item) || p.state.checked === p.state.pushed || this.merged.settled(item.id) || (approved && this.mergesUnchecked(p.state, skipped[p.name]))
             ? null
             : `The checks have not passed on ${p.state.pushed?.slice(0, 7)}, the commit Towercab pushed last in ${p.name}, and nobody skipped them. Send the item through its checks again (\`tcb op WI-${item.id} goto <checks step> --reason "<why>"\`), or drop it.`;
         r = await mergeAll(parts, gh.method, refuse, (p) => this.event(item.id, 'merged', { url: p.state.pull_request, repo: p.name }));
@@ -2522,7 +2545,7 @@ export class Engine extends EventEmitter {
   }
 
   /** Settle an open decision. */
-  decide(decisionId: number, choice: string, comment?: string | null): Decision {
+  decide(decisionId: number, choice: string, comment?: string | null, more: Record<string, unknown> = {}): Decision {
     const d = this.store.decision(decisionId);
     if (!d) throw new Error(`no decision ${decisionId}`);
     if (d.status !== 'open') throw new Error(`decision ${decisionId} is already settled`);
@@ -2532,7 +2555,7 @@ export class Engine extends EventEmitter {
     if (needComment && !comment?.trim()) throw new Error(`a comment is required for '${choice}'`);
     this.store.closeDecision(d.id, choice, comment ?? null, this.now());
     const closed = this.store.decision(d.id) as Decision;
-    this.event(d.item_id, 'decided', { decision: d.id, kind: d.kind, ref: d.ref, choice, comment: comment ?? null });
+    this.event(d.item_id, 'decided', { decision: d.id, kind: d.kind, ref: d.ref, choice, comment: comment ?? null, ...more });
     this.waiters.get(d.id)?.(closed);
     this.waiters.delete(d.id);
     if (d.kind === 'ticket') void this.tickets.answer(d.item_id, choice, d.data.closed as Ended).catch((e: unknown) => this.block(d.item_id, `internal error: ${(e as Error).message}`));
@@ -2706,6 +2729,7 @@ export class Engine extends EventEmitter {
     this.scheduler.start();
     this.meter.start();
     this.watch.start();
+    this.merged.start();
     this.facts.start();
   }
 
@@ -2722,7 +2746,7 @@ export class Engine extends EventEmitter {
     clearInterval(this.lending);
     this.store.closeWaits(this.now());
     this.meter.stop();
-    await Promise.all([this.tickets.stop(), this.poller.stop(), this.facts.stop(), this.watch.stop()]);
+    await Promise.all([this.tickets.stop(), this.poller.stop(), this.facts.stop(), this.watch.stop(), this.merged.stop()]);
     this.scheduler.stop();
     const ds = [...this.drivers.values()];
     for (const d of ds) d.ac.abort(new Aborted());

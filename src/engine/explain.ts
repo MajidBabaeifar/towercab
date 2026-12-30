@@ -266,6 +266,9 @@ export function relayedText(d: Record<string, unknown>): string | null {
   return !text || (d.from === 'you' && !d.page && menuPick(text)) ? null : text;
 }
 
+/** ENG-56 */
+const mergedText = (urls: unknown) => (((urls as string[] | undefined) ?? []).length > 1 ? 'The pull requests were merged on GitHub' : 'The pull request was merged on GitHub');
+
 const codeList = (v: unknown) => ((v as string[] | undefined) ?? []).map((x) => `- ${x}`).join('\n') || null;
 
 /** UI-20: the item's history as sentences a person can skim; bookkeeping events are left out. */
@@ -327,6 +330,10 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         break;
       case 'decided':
         if (d.kind === 'wait') break;
+        if (d.on_github) {
+          add('tcb', `${mergedText(d.on_github)}, which counts as your approval`, 'good', (d.on_github as string[]).join('\n'));
+          break;
+        }
         if (d.kind === 'ticket') {
           add('you', d.choice === 'close_item' ? 'closed it, because its ticket was closed' : 'kept working, although its ticket was closed', 'you');
           break;
@@ -368,6 +375,9 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         else add('tcb', `${base}, but Towercab left the branch as it was, because ${str('why')}`, 'plain', str('todo') || null);
         break;
       }
+      case 'merged_on_github':
+        add('tcb', `${mergedText(d.on_github)}, so ${stageTitle(wf, str('stage'))} does not wait any longer`, 'good', ((d.on_github as string[]) ?? []).join('\n'));
+        break;
       case 'merged':
         add('tcb', `Merged the pull request in ${str('repo')}`, 'good', str('url'));
         break;
