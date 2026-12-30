@@ -99,6 +99,8 @@ export interface Attention {
   comment_for: string[];
   /** a written reply is taken (and sent to `session`, or settles `decision`) */
   reply: boolean;
+  /** UI-57: the last thing a quiet agent said, in its own words */
+  said?: string | null;
   /** ENG-16: the fields of the interview form */
   fields: InterviewField[];
 }
@@ -128,6 +130,8 @@ export interface AttentionInput {
   interview_note?: string | null;
   /** the steps running now, with their sessions */
   running: { step: string; session: string | null; talk: boolean }[];
+  /** UI-57: the last thing the agent of a session said, when that is known */
+  last_said?: (session: string) => string | null;
 }
 
 const POSITIVE = ['approve', 'confirm', 'pass', 'yes', 'done', 'release'];
@@ -175,9 +179,13 @@ export function attentionOf(a: AttentionInput): Attention | null {
     return { ...base, kind: 'interview', what: 'A few details before work starts', who: 'the flow', why: a.interview_note ?? null, session: coord?.id ?? null, fields: a.interview };
   const talk = a.running.find((r) => r.talk);
   if (talk && a.reason.startsWith('talk to')) return { ...base, kind: 'talk', what: a.reason.includes('waits for your reply') ? `${talk.step} waits for your reply` : `${talk.step} wants to talk it through with you`, who: talk.step, why: null, session: talk.session };
-  if (a.reason.endsWith('has gone quiet')) {
-    const r = a.running.find((x) => a.reason.startsWith(x.step)) ?? a.running[0];
-    return { ...base, kind: 'idle', what: `${r?.step ?? 'An agent'} has gone quiet`, who: r?.step ?? 'an agent', why: 'It is running but has not written anything for a while.', session: r?.session ?? null, reply: true };
+  const quiet = / has gone quiet(?:: (.+))?$/.exec(a.reason);
+  if (quiet) {
+    const r = a.running.find((x) => a.reason.startsWith(`${x.step} `)) ?? a.running[0];
+    const said = r?.session ? (a.last_said?.(r.session) ?? null) : null;
+    // AGT-16: a command that hangs is worth knowing; else what the agent said is enough
+    const why = quiet[1] ? `${quiet[1].charAt(0).toUpperCase()}${quiet[1].slice(1)}.` : said ? null : 'It is running but has not written anything for a while.';
+    return { ...base, kind: 'idle', what: `${r?.step ?? 'An agent'} has gone quiet`, who: r?.step ?? 'an agent', why, session: r?.session ?? null, reply: true, said };
   }
   return { ...base, kind: 'other', what: a.reason.charAt(0).toUpperCase() + a.reason.slice(1), who: a.running[0]?.step ?? 'the item', why: null };
 }

@@ -233,6 +233,39 @@ and takes little memory, so the computer's time goes to the agents.
   `light: the hook allows, refuses and asks, and lets Claude Code decide when no server answers`,
   `mcp: tools listed by role`
 
+### AGT-16 · An agent that waits for its command is working
+
+An agent that writes nothing because a command it started is still running counts as working; one
+without such a command, or whose command hangs, has gone quiet and needs you.
+
+- Towercab looks only once an agent has written nothing for longer than its `idle_timeout`, and reads
+  the computer's processes at most every 10 seconds, once for all quiet agents together: `/proc` on
+  Linux, one `ps` elsewhere (`commandsOf`, `src/engine/busy.ts`). Where they cannot be read, the agent
+  has gone quiet.
+- A command is a process below the agent's first process, inside or outside the sandbox, that leads or
+  belongs to another process group than the agent: Claude Code gives every command it starts, also in the
+  background, a group of its own. The agent itself, its sandbox, its MCP servers and its hooks share the
+  agent's group and do not count, nor does Towercab's MCP helper in any group. For adapters other
+  than `claude`, a process in the agent's own group counts too when it started a minute or more after
+  the agent. Outside the sandbox, a command that was detached from the agent (`nohup … &`) is not found.
+- The item stays under Working with the reason `build waits for a command it started 20 min ago`
+  (ENG-14). With several commands it is the one started last.
+- A command hangs when it has run for two hours and wrote nothing for that long, to the files its
+  output goes to or, when it writes there, to the agent's terminal. Output that goes elsewhere (a pipe,
+  or any output where there is no `/proc`) cannot be seen, so then only the time since it started
+  counts. When all of an agent's commands hang, the reason is `build has gone quiet: a command it started 3 h ago
+  writes nothing`.
+- A permission prompt, a question and an agent that must talk with you (ENG-24) need you whatever runs.
+- The page hears within a second when an item's reason changes by itself.
+- Verified by: `busy: an agent with a command still running counts as working and says since when`,
+  `busy: a command silent for two hours counts as quiet, one that writes does not`,
+  `busy: helpers and the sandbox are no commands`,
+  `busy: processes are read only for an agent past its limit, and once for all`,
+  `busy: where processes cannot be read, a quiet agent needs you`,
+  `busy: a prompt needs you whatever runs`,
+  `busy: a real command is found, and is gone once it ends`,
+  `busy: ps stands in where there is no /proc`
+
 ## Decisions
 
 - The coordinator is on call (2026-12-22). One coordinator per item, started with the item, meant

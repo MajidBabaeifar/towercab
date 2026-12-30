@@ -1,9 +1,10 @@
 // MET-49: what the computer says about processes, read once per reading: `/proc` on Linux, one `ps`
 // elsewhere. It says which processes belong to the server, the helpers and each agent, and how much
 // CPU time and memory they have; src/engine/meter.ts turns two readings into a share of one core.
+// AGT-16: the same places say which commands a quiet agent still has running (src/engine/busy.ts).
 
-import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -34,11 +35,15 @@ export interface Snapshot {
 /** `agents`: the first process of each running agent, by session id. */
 export type ReadProcesses = (server: number, agents: Map<string, number>) => Promise<Snapshot>;
 
-interface Row {
+/** Where a process stands among the others. */
+interface Place {
   pid: number;
   ppid: number;
   /** the terminal session: the pid of the process that opened it */
   sid: number;
+}
+
+interface Row extends Place {
   key: string;
   /** its own CPU time, and with the children it has collected */
   own: number;
@@ -54,12 +59,12 @@ export function isHelper(args: string[]): boolean {
 }
 
 /** The agent each process belongs to: by its parents, else by the terminal session it stayed in. */
-function owners(rows: Map<number, Row>, agents: Map<string, number>): Map<number, string> {
+function owners(rows: Map<number, Place>, agents: Map<string, number>): Map<number, string> {
   const roots = new Map([...agents].map(([id, pid]) => [pid, id]));
   const out = new Map<number, string>();
   for (const r of rows.values()) {
     const seen = new Set<number>();
-    let at: Row | undefined = r;
+    let at: Place | undefined = r;
     let id: string | undefined;
     while (at && !seen.has(at.pid)) {
       id = roots.get(at.pid);
@@ -199,4 +204,139 @@ export function processReader(platform: string = process.platform): ReadProcesse
   if (existsSync('/proc/self/stat')) return procReader();
   if (platform === 'win32') return () => Promise.reject(new Error('Towercab cannot read processes on Windows yet'));
   return psReader();
+}
+
+// ------------------------------------------------------------ commands of an agent (AGT-16)
+
+/** A command an agent started that is still running, with everything below it. */
+export interface Command {
+  started: number;
+  /** when it last wrote to a file its output goes to; null when that cannot be seen */
+  output: number | null;
+  /** its output goes straight to a terminal, the agent's own */
+  terminal: boolean;
+}
+
+/** One process of the table that commands are found in. */
+export interface Task extends Place {
+  /** the process group: a command an agent starts on its own leads a new one */
+  group: number;
+  started: number;
+  ended: boolean;
+}
+
+/** All processes at one moment, with what is looked up only for those of an agent. */
+export interface Table {
+  tasks: Map<number, Task>;
+  args(pid: number): string[];
+  output(pid: number): Pick<Command, 'output' | 'terminal'>;
+}
+
+/** Throws when the processes cannot be read. */
+export type ReadTable = () => Table;
+
+/** Helpers that run beside an agent start with it, within this time. */
+const BESIDE_MS = 60_000;
+
+/** The commands below an agent whose first process is `root`. The agent's own processes, its sandbox and
+ * the helpers that start with it share its process group; Claude Code gives each command (and nothing
+ * else) a group of its own (`ownGroups`). For other agents, what started later counts as well. */
+export function commandsOf(t: Table, root: number, ownGroups: boolean): Command[] {
+  const agent = t.tasks.get(root);
+  if (!agent) return [];
+  const mine = owners(t.tasks, new Map([['agent', root]]));
+  const started = new Map<number, Task>();
+  for (const pid of mine.keys()) {
+    const p = t.tasks.get(pid) as Task;
+    if (p === agent || p.ended) continue;
+    if (p.group === agent.group && (ownGroups || p.started - agent.started < BESIDE_MS)) continue;
+    started.set(pid, p);
+  }
+  for (const pid of [...started.keys()]) if (isHelper(t.args(pid))) started.delete(pid);
+  const out = new Map<number, Command>();
+  for (const p of started.values()) {
+    let top = p;
+    for (let up = started.get(top.ppid); up && up !== p; up = started.get(top.ppid)) top = up;
+    const c = out.get(top.pid) ?? { started: top.started, output: null, terminal: false };
+    const o = t.output(p.pid);
+    if (o.output != null) c.output = Math.max(c.output ?? 0, o.output);
+    c.terminal ||= o.terminal;
+    out.set(top.pid, c);
+  }
+  return [...out.values()];
+}
+
+/** The table from a folder like `/proc`. */
+export function procTable(root = '/proc'): ReadTable {
+  return () => {
+    const up = Number(readFileSync(join(root, 'uptime'), 'utf8').split(' ')[0]) * 1000;
+    if (!Number.isFinite(up)) throw new Error(`${root}/uptime cannot be read`);
+    const boot = Date.now() - up;
+    const tasks = new Map<number, Task>();
+    for (const name of readdirSync(root)) {
+      if (!/^\d+$/.test(name)) continue;
+      let text: string;
+      try {
+        text = readFileSync(join(root, name, 'stat'), 'utf8');
+      } catch {
+        continue; // it ended meanwhile
+      }
+      const f = text.slice(text.lastIndexOf(')') + 2).split(' ');
+      const pid = Number(name);
+      tasks.set(pid, { pid, ppid: Number(f[1]), group: Number(f[2]), sid: Number(f[3]), started: boot + Number(f[19]) * TICK_MS, ended: 'ZX'.includes(f[0]) });
+    }
+    return {
+      tasks,
+      args: (pid) => {
+        try {
+          return readFileSync(join(root, String(pid), 'cmdline'), 'utf8').split('\0');
+        } catch {
+          return [];
+        }
+      },
+      output: (pid) => {
+        const o: ReturnType<Table['output']> = { output: null, terminal: false };
+        for (const fd of ['1', '2']) {
+          const file = join(root, String(pid), 'fd', fd);
+          try {
+            const st = statSync(file);
+            if (st.isFile()) o.output = Math.max(o.output ?? 0, st.mtimeMs);
+            else if (/^\/dev\/(pts\/|tty)/.test(readlinkSync(file))) o.terminal = true;
+          } catch {
+            // closed, or not ours to look at
+          }
+        }
+        return o;
+      },
+    };
+  };
+}
+
+const PS_TABLE = ['-axo', 'pid=,ppid=,pgid=,stat=,etime=,command='];
+
+/** The table from what one `ps` prints. It does not say where output goes. */
+export function psTable(ps: () => string = () => execFileSync('ps', PS_TABLE, { encoding: 'utf8', timeout: 5000, maxBuffer: 16 << 20, env: { ...process.env, LC_ALL: 'C' } })): ReadTable {
+  return () => {
+    const now = Date.now();
+    const tasks = new Map<number, Task>();
+    const args = new Map<number, string[]>();
+    for (const line of ps().split('\n')) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+([\d:.-]+)\s+(.*)$/.exec(line);
+      if (!m) continue;
+      const pid = Number(m[1]);
+      tasks.set(pid, { pid, ppid: Number(m[2]), group: Number(m[3]), sid: 0, started: now - psTime(m[5]), ended: m[4].startsWith('Z') });
+      args.set(pid, m[6].split(/\s+/));
+    }
+    return { tasks, args: (pid) => args.get(pid) ?? [], output: () => ({ output: null, terminal: false }) };
+  };
+}
+
+/** The way to read the table on this computer. */
+export function processTable(platform: string = process.platform): ReadTable {
+  if (existsSync('/proc/self/stat')) return procTable();
+  if (platform === 'win32')
+    return () => {
+      throw new Error('Towercab cannot read processes on Windows yet');
+    };
+  return psTable();
 }

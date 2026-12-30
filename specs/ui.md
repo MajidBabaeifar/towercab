@@ -301,7 +301,7 @@ Every decision and question can be answered on its card, without opening a termi
   (`POST /api/items/<id>/answer`, also `tcb answer`), which closes the question.
 - An interview shows a form with one field per missing detail and Start work; the coordinator
   can ask instead.
-- An agent that has gone quiet offers `Tell it to carry on`; a blocked item offers `Try again`.
+- An agent that has gone quiet shows what it said last (UI-57) and offers `Tell it to carry on`; a blocked item offers `Try again`.
 - A permission prompt is never answered from the card: it links to the agent's terminal, where
   only the person answers it.
 - Verified by: `coordinator: on demand, an item starts without one and its question reaches the person at once`,
@@ -786,6 +786,21 @@ when, and which schedules were due in that time.
   with the row as `text`; `POST /api/off/dismiss` clears it. `tcb status` prints the same.
 - Verified by: `schedule: after an unexpected stop the page says since when Towercab was off and what was due`,
   `cli: status says when Towercab was off unexpectedly`, `manual: kill the server, start it, dismiss the line on Today`
+
+### UI-57 · A quiet agent's card shows what it said last
+
+The card of an agent that has gone quiet shows the last thing the agent said, in full, above the reply
+field, so you can answer without opening its terminal.
+
+- `attention.said` is the text of the agent's last message, without its thinking and tool calls, from
+  the conversation file Claude Code keeps (AGT-11). The card shows it as formatted text under `It said last`,
+  folded with Show all when it is long.
+- When a command of the agent hangs (AGT-16), the card says so above that: `A command it started 3 h ago
+  writes nothing.`
+- For other adapters, or before the first message, the card says that the agent is running but has not
+  written anything for a while.
+- Verified by: `busy: the card of a quiet agent shows the last thing it said`,
+  `manual: open Today with a quiet agent, phone and desktop width, light and dark`
 
 ## Out of scope
 

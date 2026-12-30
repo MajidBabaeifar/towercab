@@ -134,14 +134,17 @@ State lives in SQLite, and a restart picks up where it left off without repeatin
 Every item sits in exactly one section that says who has to act.
 
 - Needs you (`your_move`): blocked, approval or person step open, agent asks, agent waits for permission or
-  an agent gone quiet, held finished agent, coordinator stopped, proposal waiting, talk required.
-  Working (`agent_working`): agent, gate check, system wait or coordinator working.
+  an agent gone quiet without a command it waits for (AGT-16), held finished agent, coordinator stopped, proposal waiting, talk required.
+  Working (`agent_working`): agent (also one that waits for a command it started), gate check, system wait
+  or coordinator working.
   Waiting: a person-side poll, queued, or an item that waits for others (ENG-33). Done: done, dropped or cancelled.
   Each row has a short reason that does not repeat the stage: `waits for your approval (G1)`,
-  `Build asks: which VAT table?`, `verify hit its visit cap`, `make running`, `coordinator waits for
+  `Build asks: which VAT table?`, `verify hit its visit cap`, `make running`,
+  `build waits for a command it started 20 min ago`, `coordinator waits for
   a permission: run git status --short | head; ls… (shell operators)` (ENG-22),
   `the coordinator interviews you before work starts`.
-- Verified by: `sections: one section per item with a reason`
+- Verified by: `sections: one section per item with a reason`,
+  `busy: an agent with a command still running counts as working and says since when`
 
 ### ENG-15 · Operator actions
 
