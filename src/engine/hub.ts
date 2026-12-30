@@ -13,7 +13,7 @@ import { FINAL, type Decision, type Item, type SessionRow, type StepRun } from '
 import { saidOf, usageOf, type Said, type Usage } from '../usage.ts';
 import { cleanTyped, menuPick, newTyping, readTyped, type Typing } from '../util/typed.ts';
 import { coordinatorId, type Engine } from './engine.ts';
-import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, relayedText, runMeaning, stageTitle, summaryOf } from './explain.ts';
+import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, pullRequestIn, relayedText, runMeaning, stageTitle, summaryOf } from './explain.ts';
 import { afterOf, isWaiting, pendingOf, waitedBy } from './order.ts';
 import { atPrompt, bottomRows, OpError, runOp, sectionOf, stepsNoLongerAsked, type OpAction, type Section } from './ops.ts';
 import { repoStates } from './together.ts';
@@ -638,6 +638,18 @@ export class Hub {
     });
     const own = repos.flatMap((r) => (r.pull_request ? [{ url: r.pull_request, label: `${r.name} #${r.pull_request.split('/').at(-1)}` }] : []));
     return { repos, links: [...own, ...links.filter((l) => !own.some((o) => o.url === l.url))] };
+  }
+
+  /** UI-23, UI-52: what the item changed, whole and per repository, each with its pull request. */
+  changesOf(item: Item, attempt: boolean, stat: boolean): { diff: string; repos: { name: string; diff: string; pull_request: string | null }[] } {
+    const diff = this.e.diffOf(item, attempt, stat);
+    if (item.repos.length) {
+      const states = this.e.repoStates(item);
+      return { diff, repos: this.e.diffsOf(item, attempt, stat).map((r) => ({ ...r, pull_request: states[r.name]?.pull_request ?? null })) };
+    }
+    if (!item.repo) return { diff, repos: [] };
+    const name = checkoutNames([item.repo])[0];
+    return { diff, repos: [{ name, diff, pull_request: this.e.lastOutput(item, 'pull_request') ?? pullRequestIn(linksOf(this.e.store.stepRuns(item.id)), name) }] };
   }
 
   /** ENG-16: the interview's form: what is missing, and the choices where there are only so many. */

@@ -308,7 +308,7 @@ export class WfServer {
         return { ok: true, session: this.hub.coordId(id) };
       }
       if (c === 'log' && method === 'GET') return e.store.events(id, Number(q.get('after') ?? 0));
-      if (c === 'diff' && method === 'GET') return { diff: e.diffOf(item, q.get('attempt') === '1', q.get('stat') === '1'), ...(item.repos.length ? { repos: e.diffsOf(item, q.get('attempt') === '1', q.get('stat') === '1') } : {}) };
+      if (c === 'diff' && method === 'GET') return this.hub.changesOf(item, q.get('attempt') === '1', q.get('stat') === '1');
       if (c === 'purge' && method === 'POST') {
         e.purge(id);
         return { ok: true };

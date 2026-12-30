@@ -395,7 +395,7 @@ Ctrl+K opens one field that jumps to any item or runs a command.
 
 ### UI-23 · Changes
 
-The Changes view shows what the item changed, file by file.
+The Changes view shows what the item changed, file by file, grouped by repository (UI-52).
 
 - The files that differ from the base branch, each with lines added and removed and its diff,
   folded when there are more than twelve. The first 20 files and 400 lines of a file show at once. An item whose workspace is gone points to its links.
@@ -432,16 +432,33 @@ some of its pull requests are merged.
 
 - The header lists the repositories in merge order, each with its pull request and "Merged" or "No
   changes". Once one is merged, every pull request that is not shows a red "Not merged".
-- Changes has a group per repository with its pull request; an unchanged one says "No changes".
+- Changes has a group per repository (UI-52), in merge order.
 - Today and the sidebar's search know an item by each of its repositories. Its row on Today links
   their pull requests only, and in a narrow window puts them under the title and summary. The card that needs you
   names the repository on each link (`shop #12`), and history on each merge.
-- `GET /api/items/<id>/diff` adds `repos: [{name, diff}]`, and the item `repos: [{name, pull_request,
-  state}]` (`open`, `merged`, `unchanged`, or null before the pull requests are opened). `tcb diff`
-  starts each repository's part with `# <name>`. An item with one repository has neither and looks as before.
+- `GET /api/items/<id>` adds `repos: [{name, pull_request, state}]` (`open`, `merged`, `unchanged`, or
+  null before the pull requests are opened), and `tcb diff` starts each repository's part with
+  `# <name>`. An item with one repository has neither.
 - Where a repository is asked for, a line says how to name several.
 - Verified by: `server: the changes and links of an item are kept apart per repository`,
   `manual: open an item with several repositories, half merged, at phone and desktop width`
+
+### UI-52 · Which repository each change is in
+
+Changes groups the files by repository, also when the item has only one, and says how much changed in each.
+
+- Each group starts with the repository's name, a link to its pull request once there is one, the number
+  of files, and the lines added and removed. A repository without changes says "No changes" in place of
+  the numbers. The total of the item is on top only when it has several repositories.
+- A click anywhere on that line but the link folds the whole repository and opens it again; which files
+  were open stays as it was. "Open all files" also opens the folded repositories.
+- `GET /api/items/<id>/diff` answers `{diff, repos: [{name, diff, pull_request}]}`, worked out when asked, so
+  items from before this have it too. With one repository, `pull_request` is the one Towercab opened, else
+  the newest pull or merge request in a repository of that name among the item's links (UI-19). An item
+  without a repository has an empty `repos`.
+- Verified by: `server: the changes of an item name their repository and its pull request`,
+  `server: the changes and links of an item are kept apart per repository`,
+  `manual: open Changes with one and with several repositories, one unchanged, fold one, at phone and desktop width`
 
 ### UI-29 · Schedules on the page
 

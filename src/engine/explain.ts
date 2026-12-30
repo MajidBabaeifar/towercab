@@ -226,6 +226,13 @@ export function linksOf(runs: StepRun[]): { url: string; label: string }[] {
   return [...out.keys()].slice(0, 6).map((url) => ({ url, label: label(url) }));
 }
 
+/** UI-52: the newest pull or merge request among an item's links that is in the repository with this
+ * name. A flow's own script may have opened it, and a report may also link one of another repository. */
+export function pullRequestIn(links: { url: string }[], name: string): string | null {
+  const repoIn = (url: string) => /\/([^/]+)\/(?:pull|(?:-\/)?merge_requests)\/\d+$/.exec(url)?.[1];
+  return links.find((l) => repoIn(l.url)?.toLowerCase() === name.toLowerCase())?.url ?? null;
+}
+
 export interface Activity {
   id: number;
   ts: number;

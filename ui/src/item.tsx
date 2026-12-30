@@ -119,7 +119,7 @@ function Repos({ repos }: { repos: ItemRepo[] }) {
       {repos.map((r) => (
         <li>
           <b>{r.name}</b>
-          <RepoLink r={r} />
+          <RepoLink url={r.pull_request} />
           {r.state === 'merged' && <span class="muted">Merged</span>}
           {r.state === 'open' && some && <span class="badge bad">Not merged</span>}
           {r.state === 'unchanged' && <span class="muted">No changes</span>}
@@ -129,11 +129,11 @@ function Repos({ repos }: { repos: ItemRepo[] }) {
   );
 }
 
-function RepoLink({ r }: { r: ItemRepo }) {
-  if (!r.pull_request) return null;
+function RepoLink({ url }: { url: string | null }) {
+  if (!url) return null;
   return (
-    <a href={r.pull_request} target="_blank" rel="noreferrer">
-      Pull request #{r.pull_request.split('/').at(-1)} ↗
+    <a class="nowrap" href={url} target="_blank" rel="noreferrer">
+      {url.includes('/merge_requests/') ? 'Merge request !' : 'Pull request #'}{url.split('/').at(-1)} ↗
     </a>
   );
 }
@@ -529,15 +529,30 @@ function Files({ files, isOpen, toggle }: { files: FileDiff[]; isOpen: (f: FileD
   );
 }
 
+type RepoDiff = { name: string; pull_request: string | null; files: FileDiff[] };
+
+/** How much changed: files, and lines added and removed. */
+function Amount({ files, total }: { files: FileDiff[]; total?: boolean }) {
+  const n = `${files.length} ${files.length === 1 ? 'file' : 'files'}`;
+  return (
+    <>
+      {total ? <b>{n} changed</b> : <span class="muted nowrap">{n}</span>}
+      <span class="add">+{sum(files, 'add')}</span>
+      <span class="del">−{sum(files, 'del')}</span>
+    </>
+  );
+}
+
 function Changes({ d }: { d: Detail }) {
-  // UI-27: one group per repository; an item with one repository has one group without a name
-  const [groups, setGroups] = useState<{ name: string; files: FileDiff[] }[] | null>(null);
+  // UI-52: one group per repository, also when the item has only one
+  const [groups, setGroups] = useState<RepoDiff[] | null>(null);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
   useEffect(() => {
     setGroups(null);
-    api<{ diff: string; repos?: { name: string; diff: string }[] }>('GET', `/api/items/${d.id}/diff`).then(
-      (r) => setGroups((r.repos ?? [{ name: '', diff: r.diff }]).map((x) => ({ name: x.name, files: splitDiff(x.diff) }))),
+    api<{ repos: { name: string; diff: string; pull_request: string | null }[] }>('GET', `/api/items/${d.id}/diff`).then(
+      (r) => setGroups(r.repos.map((x) => ({ name: x.name, pull_request: x.pull_request, files: splitDiff(x.diff) }))),
       (e) => setErr((e as Error).message),
     );
   }, [d.id, d.rev]);
@@ -556,34 +571,47 @@ function Changes({ d }: { d: Detail }) {
       </div>
     );
   const big = files.length > 12;
-  const id = (g: string, f: FileDiff) => `${g}:${f.path}`;
+  const id = (g: RepoDiff, f: FileDiff) => `${g.name}:${f.path}`;
+  const isOpen = (g: RepoDiff, f: FileDiff) => open[id(g, f)] ?? !big;
+  const anyOpen = groups.some((g) => !folded[g.name] && g.files.some((f) => isOpen(g, f)));
+  const all = (to: boolean) => {
+    setOpen(Object.fromEntries(groups.flatMap((g) => g.files.map((f) => [id(g, f), to]))));
+    if (to) setFolded({});
+  };
   return (
     <div class="page wide">
       <div class="changes-h facts">
-        <b>{files.length} {files.length === 1 ? 'file' : 'files'} changed</b>
-        <span class="add">+{sum(files, 'add')}</span>
-        <span class="del">−{sum(files, 'del')}</span>
+        {/* with one repository its own line says how much changed */}
+        {groups.length > 1 && <Amount files={files} total />}
         {d.branch && <code>{d.branch}</code>}
         <span class="spacer" />
-        <button class="small" onClick={() => setOpen(Object.fromEntries(groups.flatMap((g) => g.files.map((f) => [id(g.name, f), !Object.values(open).some(Boolean)]))))}>
-          {Object.values(open).some(Boolean) ? 'Fold all' : 'Open all'}
+        <button class="small" onClick={() => all(!anyOpen)}>
+          {anyOpen ? 'Fold all files' : 'Open all files'}
         </button>
       </div>
-      {groups.map((g) => {
-        const repo = d.repos?.find((r) => r.name === g.name);
-        return (
-          <section class={g.name ? 'repo-changes' : ''}>
-            {g.name && (
-              <div class="repo-h">
-                <h2>{g.name}</h2>
-                {repo && <RepoLink r={repo} />}
-                {g.files.length === 0 && <span class="muted">No changes</span>}
-              </div>
-            )}
-            <Files files={g.files} isOpen={(f) => open[id(g.name, f)] ?? !big} toggle={(f, to) => setOpen({ ...open, [id(g.name, f)]: to })} />
-          </section>
-        );
-      })}
+      {groups.map((g) => (
+        <section class="repo-changes" key={g.name}>
+          {g.files.length ? (
+            <div class="repo-h folds" onClick={(e) => !(e.target as HTMLElement).closest('a') && setFolded({ ...folded, [g.name]: !folded[g.name] })}>
+              <h2>
+                <button aria-expanded={!folded[g.name]}>
+                  <span class="caret">{folded[g.name] ? '▸' : '▾'}</span>
+                  <span>{g.name}</span>
+                </button>
+              </h2>
+              <RepoLink url={g.pull_request} />
+              <Amount files={g.files} />
+            </div>
+          ) : (
+            <div class="repo-h">
+              <h2>{g.name}</h2>
+              <RepoLink url={g.pull_request} />
+              <span class="muted">No changes</span>
+            </div>
+          )}
+          {!folded[g.name] && <Files files={g.files} isOpen={(f) => isOpen(g, f)} toggle={(f, to) => setOpen({ ...open, [id(g, f)]: to })} />}
+        </section>
+      ))}
     </div>
   );
 }
@@ -717,7 +745,7 @@ export function ItemView({ d, state, tab, session, now, since, reload }: { d: De
         ))}
       </nav>
       <div class="item-body">
-        {tab === 'changes' ? <Changes d={d} /> : tab === 'agents' ? <Agents d={d} session={session} now={now} reload={reload} /> : tab === 'history' ? <History d={d} now={now} /> : <Overview d={d} now={now} since={since} reload={reload} />}
+        {tab === 'changes' ? <Changes key={d.id} d={d} /> : tab === 'agents' ? <Agents d={d} session={session} now={now} reload={reload} /> : tab === 'history' ? <History d={d} now={now} /> : <Overview d={d} now={now} since={since} reload={reload} />}
       </div>
     </div>
   );
