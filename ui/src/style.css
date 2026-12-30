@@ -195,6 +195,9 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: a
 .page-h { margin-bottom: 26px; }
 .page-h h1 { font-size: 26px; font-weight: 680; letter-spacing: -0.02em; }
 .lede { color: var(--muted); font-size: 15px; margin-top: 4px; }
+.off { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 16px; margin-bottom: 26px; }
+.off ul { list-style: none; margin: 4px 0 0; padding: 0; color: var(--muted); }
+.off li + li { margin-top: 4px; }
 .block { margin-bottom: 30px; }
 .block > h2 { font-size: 15px; font-weight: 620; margin-bottom: 10px; display: flex; align-items: baseline; gap: 10px; }
 .block > h2 .muted { font-size: 13px; font-weight: 400; }

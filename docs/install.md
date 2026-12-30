@@ -20,6 +20,9 @@ call no model. `tcb app` opens the page in its own window; running it again brin
 front. Use `tcb start` instead to run without a window: it prints the address to open in a browser.
 `TCB_HOME` can stand in for `--home`.
 
+On Linux with systemd the server runs in a group of its own, so it keeps running when the terminal or app you
+started it from closes or crashes. `tcb doctor` says when that is not possible on your computer.
+
 ## Real agents
 
 To put real agents to work, set `runs_on: claude` in each agent's file (or leave the line out) and

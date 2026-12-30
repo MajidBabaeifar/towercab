@@ -714,6 +714,28 @@ A long list starts short, and the address says what you see.
   `page: the time range and the filters are part of the address, and old links still work`,
   `manual: filter the items, open one, reload, go back; show more of a long history`
 
+### UI-56 · After an unexpected stop
+
+When Towercab starts again after it stopped without you asking, Today says since when it was off, until
+when, and which schedules were due in that time.
+
+- One line under the summary, for example `Towercab was off unexpectedly from today 04:26 until 13:20. Due
+  then: signals (09:00).`, with Dismiss beside it. It stays until you dismiss it. If Towercab stopped more
+  than once before that, `Towercab was off unexpectedly:` is said once, with a short row per stop under it, newest
+  first (`today 04:26 until 13:20. Due then: signals (09:00).`): three, then Show more (UI-35). The latest
+  five are kept, and Dismiss clears them all.
+- The stop was asked for when it came from `tcb stop`, `tcb restart` or Ctrl+C in the terminal of `tcb serve`.
+  The first two write the server's pid to `run/stop` before they send the signal. A signal from elsewhere, a crash, a
+  kill or a power cut is unexpected. The desktop app never stops the server.
+- The server notes that it is alive every 15 seconds and when it stops (`meta.alive`), so the time it went
+  off is at most 15 seconds early. The first start with this version says nothing.
+- A schedule is listed once, with its latest due time in that period. Paused schedules, and those new or changed
+  since, are left out. Towercab catches up on them as after any start (ENG-23, ENG-31).
+- `GET /api/state` and `GET /api/status` carry `off: [{ from, until, due: [{ source, at }], text }]`, newest first,
+  with the row as `text`; `POST /api/off/dismiss` clears it. `tcb status` prints the same.
+- Verified by: `schedule: after an unexpected stop the page says since when Towercab was off and what was due`,
+  `cli: status says when Towercab was off unexpectedly`, `manual: kill the server, start it, dismiss the line on Today`
+
 ## Out of scope
 
 - Several people on one tcb, sign-in, roles: one person runs it on their own machine (SAF-1).

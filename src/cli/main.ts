@@ -1,4 +1,4 @@
-// The tcb command (CLI-1..CLI-4, CLI-7, CLI-8, CLI-11, CLI-12, CLI-14, CLI-18). Exit codes: 0 ok, 1 server error, 2 usage, 3 no server running, 4 wait timed out.
+// The tcb command (CLI-1..CLI-4, CLI-7, CLI-8, CLI-11, CLI-12, CLI-14, CLI-18, CLI-21). Exit codes: 0 ok, 1 server error, 2 usage, 3 no server running, 4 wait timed out.
 
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -7,6 +7,7 @@ import { WebSocket } from 'ws';
 import { flowSize, formatDiagnostic, loadWorkflowFile } from '../config/load.ts';
 import { Engine } from '../engine/engine.ts';
 import { Hub } from '../engine/hub.ts';
+import { offLines, Uptime } from '../engine/uptime.ts';
 import { formatSelf, type SelfReport } from '../footprint.ts';
 import { formatReport, type Report } from '../observe.ts';
 import { parseLine } from '../engine/sources.ts';
@@ -31,7 +32,7 @@ interface Args {
   multi: Record<string, string[]>;
 }
 
-const BOOL_FLAGS = new Set(['json', 'change', 'all', 'open', 'yes', 'ro', 'no-submit', 'attempt', 'stat', 'f', 'follow', 'help', 'h']);
+const BOOL_FLAGS = new Set(['json', 'change', 'all', 'open', 'yes', 'ro', 'no-submit', 'attempt', 'stat', 'f', 'follow', 'own-group', 'help', 'h']);
 
 export function parseArgs(argv: string[]): Args {
   const out: Args = { pos: [], flags: {}, multi: {} };
@@ -247,22 +248,26 @@ async function serve(a: Args, home: string) {
   const hub = new Hub(e);
   const server = new WfServer(e, hub);
   const kept = (['time-scale', 'adapter-override', 'workflow'] as const).flatMap((k) => (a.multi[k] ?? []).flatMap((v) => [`--${k}`, v]));
-  const port = await server.listen(Number(a.flags.port ?? 7420), kept);
+  const port = await server.listen(Number(a.flags.port ?? 7420), kept, !!a.flags['own-group']);
+  // UI-56: before the scheduler catches up on what was due
+  const uptime = new Uptime(e);
+  uptime.start();
   if (e.latest) {
     e.start();
     hub.start();
   }
   console.log(server.url);
   if (a.flags.open) spawn('xdg-open', [server.url], { stdio: 'ignore', detached: true }).unref();
-  const stop = async () => {
+  const stop = async (byPerson: boolean) => {
+    uptime.stop(byPerson);
     hub.stop();
     await e.shutdown();
     await server.close();
     store.close();
     process.exit(0);
   };
-  process.on('SIGINT', () => void stop());
-  process.on('SIGTERM', () => void stop());
+  process.on('SIGINT', () => void stop(true));
+  process.on('SIGTERM', () => void stop(false));
   return port;
 }
 
@@ -373,7 +378,14 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'status': {
       const s = (await api(home, 'GET', '/api/status')) as Record<string, unknown>;
-      print(a, s, () => Object.entries(s).filter(([k]) => k !== 'waiting').map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`).concat(((s.waiting ?? []) as { item: string; reason: string }[]).map((w) => `${w.item} ${w.reason}`)).join('\n'));
+      print(a, s, () =>
+        [
+          ...Object.entries(s).filter(([k]) => k !== 'waiting' && k !== 'off').map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`),
+          ...((s.waiting ?? []) as { item: string; reason: string }[]).map((w) => `${w.item} ${w.reason}`),
+          // UI-56
+          ...offLines(((s.off ?? []) as { text: string }[]).map((o) => o.text)),
+        ].join('\n'),
+      );
       await warnIfStale(home, s as { commit?: string | null });
       return 0;
     }

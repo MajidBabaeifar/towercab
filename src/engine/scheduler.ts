@@ -84,6 +84,15 @@ export class Scheduler {
     });
   }
 
+  /** UI-56: the schedules that were due after `from` and up to `to` and have not run for it, each with its latest such time. */
+  dueBetween(from: number, to: number): { source: string; at: number }[] {
+    if (!this.e.latest) return [];
+    return this.sources().flatMap((s) => {
+      const at = s.schedule?.paused ? null : this.pending(s, this.saved(s, to), to);
+      return at !== null && at > from ? [{ source: s.id, at }] : [];
+    });
+  }
+
   /** ENG-31: Start now: the schedule's task at once, outside its times, also when it is paused. */
   startNow(id: string): Item {
     const s = this.e.global().sources[id];

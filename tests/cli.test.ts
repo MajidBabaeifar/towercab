@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { parse } from 'yaml';
 import { appArmorFix, appArmorProfile } from '../src/cli/app.ts';
 import { appCheck } from '../src/cli/doctor.ts';
+import { canScope, hasUserSession, serverCommand } from '../src/cli/scope.ts';
 import { parseLine } from '../src/engine/sources.ts';
 import { codeCommit, staleNotice } from '../src/util/commit.ts';
 import { formatAge } from '../src/util/duration.ts';
@@ -238,7 +239,7 @@ test('cli: doctor says ready when every check passes', () => {
     assert.match(r.stdout, /\nready\n$/);
     const j = JSON.parse(runWith(path, home, '--json', 'doctor').stdout);
     assert.equal(j.ok, true);
-    assert.deepEqual(j.checks.map((c: { name: string }) => c.name), ['node', 'git', 'claude', 'gh', 'tcb', 'flow', 'server', 'app']);
+    assert.deepEqual(j.checks.map((c: { name: string }) => c.name), ['node', 'git', 'claude', 'gh', 'tcb', 'flow', 'server', 'background', 'app']);
     assert.match(r.stdout, /^(ok|warn)\s+app\s/m);
   } finally {
     run(home, 'stop');
@@ -621,5 +622,106 @@ test('cli: --after and run_after take a ticket that has no item yet', async () =
     assert.match(bad.stderr, /'T-9' is not an item like WI-3, nor the id of a ticket that Towercab knows/);
   } finally {
     await b.close();
+  }
+});
+
+/** A made-up systemd user session: its folder, and a `systemd-run` that notes its options and runs the rest, or fails. */
+function fakeSystemd(works: boolean) {
+  const runtime = mkdtempSync(join(tmpdir(), 'tcb-xdg-'));
+  mkdirSync(join(runtime, 'systemd'));
+  writeFileSync(join(runtime, 'systemd', 'private'), '');
+  const noted = join(runtime, 'noted');
+  const bin = stubPath({ 'systemd-run': works ? `echo "$@" >> '${noted}'\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"` : 'echo "Failed to start transient scope unit" >&2\nexit 1' });
+  const env = { ...process.env, XDG_RUNTIME_DIR: runtime, PATH: `${bin}:${process.env.PATH}` };
+  return { env, noted, run: (home: string, ...args: string[]) => spawnSync(process.execPath, [...WF, '--home', home, ...args], { encoding: 'utf8', env }) };
+}
+const QUIET = wf(`actors:
+  agent: { adapter: mock }
+stages:
+  - { id: review, gate: [{ approval: { id: G3 } }] }
+`);
+const serverFile = (home: string) => JSON.parse(readFileSync(join(home, 'run', 'server.json'), 'utf8'));
+
+test('cli: the server starts in a systemd scope of its own', async () => {
+  assert.deepEqual(serverCommand(['node', 'tcb.ts', 'serve'], true), ['systemd-run', '--user', '--scope', '--quiet', '--collect', '-p', 'OOMPolicy=continue', '--', 'node', 'tcb.ts', 'serve', '--own-group']);
+  assert.deepEqual(serverCommand(['node', 'tcb.ts', 'serve'], false), ['node', 'tcb.ts', 'serve']);
+
+  const sd = fakeSystemd(true);
+  const [home, other] = [tmpHome(QUIET), tmpHome(QUIET)];
+  try {
+    const s = sd.run(home, '--json', 'start', '--port', '0', '--adapter-override', '*=mock');
+    assert.equal(s.status, 0, s.stderr);
+    assert.match(readFileSync(sd.noted, 'utf8'), /^--user --scope --quiet --collect -p OOMPolicy=continue -- \S*node .* serve --port 0 .*--own-group$/m);
+    const before = serverFile(home);
+    assert.equal(before.own_group, true);
+    assert.equal(before.pid, JSON.parse(s.stdout).pid);
+    // another home's server runs beside it, and a restart gives the new one a group of its own too
+    assert.equal(sd.run(other, 'start', '--port', '0', '--adapter-override', '*=mock').status, 0);
+    assert.equal(sd.run(home, 'restart').status, 0);
+    const after = serverFile(home);
+    assert.deepEqual([after.own_group, after.port, after.args], [true, before.port, before.args]);
+    assert.match(sd.run(home, 'doctor').stdout, /^ok\s+background\s+the server keeps running when the program that started it closes$/m);
+  } finally {
+    assert.match(sd.run(home, 'stop').stdout, /stopped/);
+    sd.run(other, 'stop');
+  }
+});
+
+test('cli: without a scope the server starts as before and doctor says so', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tcb-xdg-'));
+  assert.equal(hasUserSession({ XDG_RUNTIME_DIR: dir }, 'linux'), false);
+  assert.equal(hasUserSession({}, 'linux'), false);
+  const sd = fakeSystemd(false);
+  assert.equal(hasUserSession(sd.env, 'linux'), true);
+  assert.equal(hasUserSession(sd.env, 'darwin'), false);
+  assert.equal(await canScope(sd.env, 'linux'), false);
+
+  const home = tmpHome(QUIET);
+  // `warn` when a scope cannot be made, whether a server runs or not
+  const cannot = /^warn\s+background\s+the server stops with the program that started it, because it can't get a systemd scope of its own on this computer$/m;
+  const fine = /^ok\s+background\s+the server keeps running when the program that started it closes$/m;
+  assert.match(sd.run(home, 'doctor').stdout, cannot);
+  assert.match(run(home, 'doctor').stdout, cannot);
+  assert.match(fakeSystemd(true).run(home, 'doctor').stdout, fine);
+  try {
+    const s = sd.run(home, 'start', '--port', '0', '--adapter-override', '*=mock');
+    assert.equal(s.status, 0, s.stderr);
+    assert.equal(serverFile(home).own_group, false);
+    assert.match(sd.run(home, 'doctor').stdout, cannot);
+    // started without a scope, where one can be made now
+    assert.match(fakeSystemd(true).run(home, 'doctor').stdout, /^warn\s+background\s+the server stops with the program that started it → run `tcb restart`$/m);
+  } finally {
+    sd.run(home, 'stop');
+  }
+});
+
+test('cli: status says when Towercab was off unexpectedly', async () => {
+  const home = tmpHome(QUIET);
+  const start = () => assert.equal(run(home, 'start', '--port', '0', '--adapter-override', '*=mock').status, 0);
+  start();
+  try {
+    // stopped and restarted by the person: nothing to say
+    assert.equal(run(home, 'restart').status, 0);
+    run(home, 'stop');
+    start();
+    assert.doesNotMatch(run(home, 'status').stdout, /off unexpectedly/);
+    // killed, then ended by a signal that did not come from `tcb stop`
+    for (const [signal, said] of [['SIGKILL', /^Towercab was off unexpectedly from \S.* until .*\.$/m], ['SIGTERM', /^Towercab was off unexpectedly:\n  \S.* until .*\.\n  \S.* until .*\.$/m]] as const) {
+      const { pid } = serverFile(home);
+      process.kill(pid, signal);
+      await until(() => {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      start();
+      assert.match(run(home, 'status').stdout, said, signal);
+    }
+    assert.equal(JSON.parse(run(home, '--json', 'status').stdout).off.length, 2);
+  } finally {
+    run(home, 'stop');
   }
 });
