@@ -753,7 +753,7 @@ ticket closes too.
   (WF-39): `The ticket is up to date`, `The ticket update is on its way` (with a link to where),
   `The ticket is not updated yet` (with the last error), `The ticket was not updated` (with the
   reason), `The ticket and this item differ in level`, `The ticket was closed as dropped, unlike this
-  item`, `The ticket is still open` for an item that ended before (CLI-20), or `The ticket is closed`
+  item` (or `…, but WI-1 finished` when an older item did), `The ticket is still open` for an item that ended before (CLI-20), or `The ticket is closed`
   for an item that kept working. The line is left out while the card about a closed ticket is open (ENG-47). Only a refusal and a difference are badges.
 - Try again is there after an error, a refusal or a conflict, and sends the change again (ENG-45).
 - The form of Cancel this item ends with `Its ticket closes too.`, `Its ticket stays open.` or `Its

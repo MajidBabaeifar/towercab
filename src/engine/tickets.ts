@@ -45,6 +45,23 @@ export interface TicketView {
   retry: boolean;
 }
 
+/** How the items of a ticket ended together, and the item that decided it. */
+interface End {
+  item: Item;
+  change: 'finished' | 'closed';
+}
+
+/** ENG-47: one finished item makes the ticket finished, otherwise it is closed; null while an item is still at work.
+ * Takes every item of the ticket, the oldest first. */
+function endOf(items: Item[]): End | null {
+  if (!items.length || items.some((i) => !FINAL.includes(i.status))) return null;
+  const done = items.findLast((i) => i.status === 'done');
+  return done ? { item: done, change: 'finished' } : { item: items.at(-1) as Item, change: 'closed' };
+}
+
+/** ENG-47: a ticket closed without saying how agrees with any end. */
+const sameEnd = (closed: Ended, end: End) => closed === 'unknown' || (closed === 'finished') === (end.change === 'finished');
+
 /** CLI-20: a ticket that is still open though its item ended. */
 export interface SyncRow {
   ref: string;
@@ -176,18 +193,17 @@ export class Tickets {
     const handles = this.handles(item.source);
     const t = ref === null ? undefined : store.ticket(item.source, ref);
     if (ref === null || !handles || !t) return;
-    const others = store.itemsForRef(item.source, ref).filter((i) => i.id !== id);
+    let end: End | null = null;
     if (what === 'finished' || what === 'closed') {
-      // the ticket stays open for an item that is still at it, and one finished item makes it finished
-      if (others.some((i) => !FINAL.includes(i.status))) return;
-      if (others.some((i) => i.status === 'done')) what = 'finished';
+      end = endOf(store.itemsForRef(item.source, ref));
+      if (!end) return;
+      what = end.change;
     }
     const part = PART[what];
-    const theirs = (what === 'finished' || what === 'closed') && this.closedByOther(t);
     for (const c of store.ticketChanges(item.source, ref)) if (c.part === part || (part === 'end' && c.part === 'work')) store.dropTicketChange(c.id);
-    if (theirs) {
+    if (end && this.closedByOther(t)) {
       // ENG-47: how somebody else closed it stays, and the item says so when it ended in another way
-      const same = t.closed === 'unknown' || t.closed === what || (t.closed === 'dropped' && what === 'closed');
+      const same = sameEnd(t.closed as Ended, end);
       this.differ(item.source, ref, (d) => (same ? d.filter((x) => x !== 'end') : [...d, 'end']));
       return;
     }
@@ -389,13 +405,18 @@ export class Tickets {
     const { store } = this.e;
     const before = store.ticket(source, ref);
     const closed = endedOf(f, updates);
-    if (before && before.closed === closed && JSON.stringify(before.ticket) === JSON.stringify(f)) return;
+    if (before && before.closed === closed && JSON.stringify(before.ticket) === JSON.stringify(f)) {
+      // a remark goes also when only the items changed since
+      const end = closed && before.differs.includes('end') ? endOf(store.itemsForRef(source, ref)) : null;
+      if (!end || !sameEnd(closed as Ended, end)) return;
+    }
     store.tx(() => {
       const item = store.openItemForRef(source, ref) ?? store.itemForRef(source, ref);
       store.putTicket({ source, ref, ticket: f, closed, differs: before?.differs ?? [], told: before && (before.closed === closed || before.told === (closed ?? 'open')) ? before.told : null, kept_order: before?.kept_order ?? null });
       if (!item) return;
       const differs = new Set(before?.differs ?? []);
-      if (FINAL.includes(item.status)) this.compareEnd(item, before, closed, differs);
+      const end = endOf(store.itemsForRef(source, ref));
+      if (end) this.compareEnd(end, before, closed, differs);
       else {
         if (updates && before) this.follow(item, before.ticket as Fixture, f, differs);
         this.openness(item, before, closed, differs);
@@ -423,11 +444,12 @@ export class Tickets {
     if (c && (c.state === 'conflict' || c.state === 'refused')) this.e.store.patchTicketChange(c.id, { state: 'done', why: null });
   }
 
-  /** The ticket of an item that ended. */
-  private compareEnd(item: Item, before: TicketRow | undefined, closed: Ended | null, differs: Set<string>) {
+  /** The ticket of items that all ended. */
+  private compareEnd(end: End, before: TicketRow | undefined, closed: Ended | null, differs: Set<string>) {
     const news = before && before.closed !== closed && before.told !== (closed ?? 'open');
+    const { item } = end;
     if (closed) {
-      if (closed === 'unknown' || (closed === 'finished') === (item.status === 'done')) this.agree(item, 'end', differs);
+      if (sameEnd(closed, end)) this.agree(item, 'end', differs);
       else if (news) this.both(item, 'end', differs);
       // open again, which is what an own change that is still to come expects
     } else if (news && !this.own(item, 'end')) differs.add('end');
@@ -558,10 +580,9 @@ export class Tickets {
       for (const f of fixtures) {
         if (endedOf(f, true)) continue;
         const ref = refOf(f);
-        const items = store.itemsForRef(source, ref);
-        if (!items.length || items.some((i) => !FINAL.includes(i.status))) continue;
-        const item = items.filter((i) => i.status === 'done').at(-1) ?? (items.at(-1) as Item);
-        const change = item.status === 'done' ? 'finished' : 'closed';
+        const end = endOf(store.itemsForRef(source, ref));
+        if (!end) continue;
+        const { item, change } = end;
         if (!handles.includes(change) || store.unsettledChanges(source).some((c) => c.ref === ref && c.part === 'end')) continue;
         const reason = store.trail(item.id).at(-1)?.reason || `it was ${item.status}`;
         rows.push({ ref, item: `WI-${item.id}`, title: item.title, change, reason });
@@ -596,7 +617,7 @@ export class Tickets {
     if (refused) return say('refused', 'The ticket was not updated', { reason: refused.why, link: link(refused.link), retry: true });
     const conflict = is('conflict');
     const parts = [...new Set([...t.differs, ...(conflict ? [conflict.part] : [])])];
-    if (parts.length) return say('differs', differText(parts, t.closed, item), { reason: conflict?.why ?? null, retry: !!conflict });
+    if (parts.length) return say('differs', differText(parts, t.closed, item, endOf(store.itemsForRef(item.source, ref))), { reason: conflict?.why ?? null, retry: !!conflict });
     const failing = all.find((c) => c.state === 'waiting' && c.why);
     if (failing) return say('failing', 'The ticket is not updated yet', { reason: failing.why, retry: true });
     const way = is('on_its_way') ?? is('waiting');
@@ -632,8 +653,9 @@ function linkLabel(url: string): string {
   return n ? `${url.includes('/pull/') ? 'Pull request #' : 'Merge request !'}${n[1]}` : new URL(url).host;
 }
 
-function differText(parts: string[], closed: Ended | null, item: Item): string {
+function differText(parts: string[], closed: Ended | null, item: Item, end: End | null): string {
   if (parts.includes('end')) {
+    if (closed === 'dropped' && end && end.item.id !== item.id) return `The ticket was closed as dropped, but WI-${end.item.id} finished`;
     if (closed) return closed === 'unknown' ? 'The ticket was closed by someone else' : `The ticket was closed as ${closed}, unlike this item`;
     if (FINAL.includes(item.status)) return 'The ticket is open, unlike this item';
   }
