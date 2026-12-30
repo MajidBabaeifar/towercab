@@ -11,6 +11,7 @@ import { activityOf } from '../src/engine/explain.ts';
 import { FINAL } from '../src/store.ts';
 import { readHash } from '../ui/src/address.ts';
 import { exactText, startOf } from '../ui/src/exact.ts';
+import { type Block, fileBlocks, type Inline } from '../ui/src/markdown.ts';
 import { boot, gitRepo, until, type Booted } from './helpers.ts';
 
 /** A version 3 flow of these steps; `limits` is a line of settings.yaml. */
@@ -233,4 +234,41 @@ test('page: the artifacts have an address, and Copy gives the text exactly', () 
   assert.equal(startOf('ab😀cd', 3), 'ab');
   // no picture, text or Markdown of an agent becomes part of the page
   assert.doesNotMatch(readFileSync('ui/src/artifacts.tsx', 'utf8'), /dangerouslySetInnerHTML|innerHTML|<iframe|<object|<embed/);
+});
+
+/** The blocks as short text: easy to compare, and nothing can hide in them. */
+const said = (xs: Inline[]): string => xs.map((x) => (typeof x === 'string' ? x : x.t === 'br' ? '/' : x.t === 'code' ? `code(${x.text})` : x.t === 'a' ? `a(${x.href} ${said(x.of)})` : `${x.t}(${said(x.of)})`)).join('');
+const seen = (bs: Block[]): unknown[] =>
+  bs.map((b) => {
+    if (b.t === 'p') return said(b.of);
+    if (b.t === 'h') return `# ${said(b.of)}`;
+    if (b.t === 'code') return { code: b.text };
+    if (b.t === 'hr') return '---';
+    if (b.t === 'quote') return { quote: seen(b.of) };
+    if (b.t === 'list') return { [b.start === null ? 'ul' : `ol${b.start}`]: b.items.map(seen) };
+    return { table: b.rows.map((r) => r.map(said)), align: b.align };
+  });
+
+test('page: a Markdown file keeps its tables, lists and quotes, and loses no text', () => {
+  const md = (s: string) => seen(fileBlocks(s));
+  assert.deepEqual(md('Before\n| Name | Count |\n|:-----|------:|\n| a \\| b | **1** |\n| c | 2 |\n\nAfter'), ['Before', { table: [['Name', 'Count'], ['a | b', 'b(1)'], ['c', '2']], align: ['left', 'right'] }, 'After']);
+  // one list across blank lines; one that text interrupts goes on with its number
+  assert.deepEqual(md('1. one\n\n2. two\n\n   more\n\n3. three\n\nText\n\n4. four'), [{ ol1: [['one'], ['two', 'more'], ['three']] }, 'Text', { ol4: [['four']] }]);
+  // a wrapped line that starts with a short word, a letter or a year is text
+  for (const s of ['We had to\ngo. We then left.', 'It was\nso. Next', 'Plan\nb) was better', 'It began in\n2019. It ended']) assert.deepEqual(md(s), [s.replace('\n', ' ')]);
+  assert.deepEqual(md('go. We left.'), ['go. We left.']);
+  assert.deepEqual(md('- a\n  - b\n    1. c\n- d\nwrapped\n+ e'), [{ ul: [['a', { ul: [['b', { ol1: [['c']] }]] }], ['d wrapped'], ['e']] }]);
+  assert.deepEqual(md('1. a\n  - b\n2) c\n\n   ```\n   x\n\n   y\n   ```'), [{ ol1: [['a', { ul: [['b']] }], ['c', { code: 'x\n\ny' }]] }]);
+  assert.deepEqual(md('\uFEFF---\r\ntitle: T\r\ndate: D\r\n---\r\n# Hi #\r\n***\r\n> quoted\r\n> *line*\r\n>\r\n> - x'), [{ code: 'title: T\ndate: D' }, '# Hi', '---', { quote: ['quoted i(line)', { ul: [['x']] }] }]);
+  assert.deepEqual(md('Title\n=====\nText  \nnext\n\n---\n\nEnd'), ['# Title', 'Text/next', '---', 'End']);
+  assert.deepEqual(md('*i* **b *bi*** ***x*** snake_case_name 2 * 3 * 4 \\*no\\* ~~old~~ `a*b*`'), ['i(i) b(b i(bi)) b(i(x)) snake_case_name 2 * 3 * 4 *no* s(old) code(a*b*)']);
+  // a picture is named and never loaded; only web addresses become links
+  assert.deepEqual(md('![chart](card.png) ![far](https://x.test/p.png) [run](javascript:alert) [on](https://x.test/a_(b)) <img src=x>'), [
+    'chart (card.png) a(https://x.test/p.png far) run (javascript:alert) a(https://x.test/a_(b) on) <img src=x>',
+  ]);
+  assert.doesNotMatch(readFileSync('ui/src/md.tsx', 'utf8'), /innerHTML|<img|<iframe/i);
+  // nesting without end, and signs without a partner, do not hang the page
+  const t0 = Date.now();
+  for (const s of ['>', '- ', '*', '_', '[', '`', '**a ', '|', '1. ', '<https://', '![](']) assert.ok(md(s.repeat(8000)).length > 0, s);
+  assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
 });

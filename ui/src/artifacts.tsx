@@ -38,7 +38,7 @@ function Text({ text, formatted }: { text: string; formatted: boolean }) {
   if (!text) return <p class="muted">This file is empty.</p>;
   return (
     <>
-      {formatted ? <Md text={shown} /> : <pre class="artifact-text">{shown}</pre>}
+      {formatted ? <Md file text={shown} /> : <pre class="artifact-text">{shown}</pre>}
       {shown.length < text.length && (
         <button class="link more" onClick={() => setPart({ most: part.most * 4, lines: part.lines * 4 })}>
           Show more

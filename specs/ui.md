@@ -678,7 +678,10 @@ download each of them.
   `#/<item>/artifacts`. Each artifact shows its name (its path in the workspace), the step that made it and
   Download; with several repositories they are grouped by repository.
 - A picture (PNG, JPEG, GIF, WebP, AVIF, SVG) is shown and opens in full size. Text is shown as text, also
-  HTML, and Copy copies the file's text exactly. Markdown is shown formatted, and Copy gives its source.
+  HTML, and Copy copies the file's text exactly. Markdown is shown formatted, and Copy gives its source:
+  headings, tables (scrolling in their own box), nested lists that keep their numbers, quotes, rules, code,
+  bold, italic, and front matter as code. Only `-`, `*`, `+`, `1.` and `1)` start a list. A picture in it is
+  named, and linked when it has a web address, but never loaded.
   Anything else shows its size.
 - A file that was not kept is named with the reason. When the artifacts were removed, one sentence says so.
 - Nothing in an artifact can run in the page: a picture is only ever an `<img>`, and Markdown is built without
@@ -687,6 +690,7 @@ download each of them.
   with `nosniff` and a content security policy that allows no scripts and gives it an origin of its own.
 - Verified by: `server: an artifact is served as it is, and nothing in it can run`,
   `page: the artifacts have an address, and Copy gives the text exactly`,
+  `page: a Markdown file keeps its tables, lists and quotes, and loses no text`,
   `engine: only the last finished items of a flow keep their artifacts`,
   `manual: open, copy and download a picture, a text and a Markdown file at 375 px and at desktop width`
 
