@@ -21,12 +21,13 @@ import type { Clock } from '../util/clock.ts';
 import { baseRef, checkoutNames, DEFAULT_HOSTS, isCached, repoNames, resolveRepo, syncRepo, type RepoConfig } from '../repos.ts';
 import { findBwrap, planSandbox, type Probe, probeSandbox, sandboxArgv } from '../sandbox.ts';
 import { branchName, createWorkspace, diff, git, headCommit, isGitRepo, mergeBase, noPushEnv, removeWorkspace } from '../workspace.ts';
+import { BusyAgents } from './busy.ts';
 import { computeName, exprEnv, fillReason, itemView, levelFrom, renderTemplate, resolveRef } from './context.ts';
 import { FactsPoller } from './facts-poller.ts';
 import { GitHubWatch } from './github-watch.ts';
 import { Meter } from './meter.ts';
 import { Poller } from './poller.ts';
-import type { ReadProcesses } from '../processes.ts';
+import type { ReadProcesses, ReadTable } from '../processes.ts';
 import { Scheduler } from './scheduler.ts';
 import { circle, isWaiting, parseAfter, pendingOf, recognise } from './order.ts';
 import { reasonOf, Tickets } from './tickets.ts';
@@ -72,6 +73,8 @@ export interface EngineOpts {
   gitTimeoutMs?: number;
   /** MET-49: how processes are read (default: this computer's; tests make them up) */
   readProcesses?: ReadProcesses;
+  /** AGT-16: how the commands of a quiet agent are found (default: this computer's processes) */
+  readTable?: ReadTable;
 }
 
 export interface CreateInput {
@@ -285,6 +288,8 @@ export class Engine extends EventEmitter {
   scheduler: Scheduler;
   /** MET-49 */
   meter: Meter;
+  /** AGT-16 */
+  busy: BusyAgents;
   /** ENG-41: what became of the pull requests Towercab opened */
   watch: GitHubWatch;
   /** ENG-42: facts the flow's plugins bring in */
@@ -321,6 +326,7 @@ export class Engine extends EventEmitter {
     this.tickets = new Tickets(this);
     this.scheduler = new Scheduler(this);
     this.meter = new Meter(this, o.readProcesses);
+    this.busy = new BusyAgents(this, o.readTable);
     this.watch = new GitHubWatch(this);
     this.facts = new FactsPoller(this);
     mkdirSync(this.runDir, { recursive: true });

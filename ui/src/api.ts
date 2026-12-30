@@ -65,6 +65,8 @@ export type Attention = {
   choices: { id: string; label: string; primary: boolean }[];
   comment_for: string[];
   reply: boolean;
+  /** UI-57: the last thing a quiet agent said */
+  said?: string | null;
   fields: { id: string; what: string; options: { id: string; label: string }[]; free: boolean }[];
 };
 export type Activity = { id: number; ts: number; who: string; text: string; detail: string | null; tone: 'good' | 'bad' | 'you' | 'ask' | 'plain'; said?: boolean };

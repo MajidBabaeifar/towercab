@@ -87,6 +87,8 @@ export class Hub {
   private dismissed = new Map<string, number>();
   private timer?: NodeJS.Timeout;
   private sectionsAt = 0;
+  /** each open item's reason a second ago */
+  reasons = new Map<number, string>();
   private finalTimers = new Map<number, NodeJS.Timeout>();
 
   constructor(e: Engine) {
@@ -373,7 +375,15 @@ export class Hub {
     // when each open item entered its section, noticed within a second even if nobody looks (CLI-9)
     if (now - this.sectionsAt >= 1000) {
       this.sectionsAt = now;
-      for (const it of [...this.e.store.openItems(), ...this.e.store.finishedUnseen()]) this.section(it);
+      const reasons = new Map<number, string>();
+      for (const it of [...this.e.store.openItems(), ...this.e.store.finishedUnseen()]) {
+        const { reason } = this.section(it);
+        reasons.set(it.id, reason);
+        // an agent goes quiet, or waits on, without anything being written: tell the page (AGT-16)
+        const was = this.reasons.get(it.id);
+        if (was !== undefined && was !== reason) this.e.changed(it.id);
+      }
+      this.reasons = reasons;
     }
     // a session that stops at a prompt in its terminal, or leaves one: the page hears it at once, and
     // the coordinator is told once about a child's (UI-13)
@@ -544,6 +554,7 @@ export class Hub {
         running: runs
           .filter((r) => r.status === 'running' && r.entry === item.entry)
           .map((r) => ({ step: r.step, session: r.session_id, talk: wf.stages[r.stage]?.steps.find((x) => x.id === r.step)?.session?.talk === 'required' })),
+        last_said: (sid) => this.lastSaid(sid),
       }),
       // ENG-18: how freely agents may run commands on this item
       commands: {
@@ -667,6 +678,13 @@ export class Hub {
       if (id === 'repo') return { id, what, options: Object.keys(wf.repos).map((k) => ({ id: k, label: k })), free: true };
       return { id, what, options: [], free: true };
     });
+  }
+
+  /** UI-57: the last thing an agent said, from its conversation file; only Claude Code keeps one. */
+  private lastSaid(sid: string): string | null {
+    const s = this.e.store.session(sid);
+    if (s?.adapter !== 'claude' || !s.agent_session || typeof s.flags.cwd !== 'string') return null;
+    return saidOf(s.flags.cwd, s.agent_session)?.at(-1)?.text ?? null;
   }
 
   /** UI-17: what agents that talk with the person said to them, from the conversation file while it is

@@ -181,6 +181,14 @@ export function NeedsCard({ d, now, home, main = true, onDone }: { d: Detail; no
           <Md text={a.why} />
         </Fold>
       )}
+      {a.said && (
+        <div class="ev">
+          <span class="ev-k">It said last</span>
+          <Fold lines={home ? 12 : 18}>
+            <Md text={a.said} />
+          </Fold>
+        </div>
+      )}
       {deciding && <Evidence d={d} home={home} />}
 
       {a.choices.length > 0 && pending === null && (

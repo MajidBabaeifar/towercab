@@ -5,6 +5,7 @@ import type { Workflow } from '../config/types.ts';
 import { joinAnd } from '../config/v3.ts';
 import type { Live } from '../sessions.ts';
 import { FINAL, type Item } from '../store.ts';
+import { span } from '../util/span.ts';
 import { coordinatorId, type Engine } from './engine.ts';
 import { entryContext } from './explain.ts';
 import { afterOf, circle, isWaiting, parseAfter, pendingOf, waitReason } from './order.ts';
@@ -426,6 +427,9 @@ export async function upgradeAll(e: Engine, reason: string, by = 'owner'): Promi
 /** ENG-24: how long a talking agent's terminal is still before it counts as your turn (real time). */
 export const TALK_QUIET_MS = 5000;
 
+/** How the reason of a quiet agent reads after its name (UI-57 finds it by these words). */
+export const GONE_QUIET = 'has gone quiet';
+
 export type Section = 'your_move' | 'agent_working' | 'waiting' | 'done';
 export const SECTION_TITLES: Record<Section, string> = {
   your_move: 'Needs you',
@@ -458,6 +462,7 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?:
   if (item.ask) return { section: 'your_move', reason: `asks: ${item.ask.slice(0, 60)}` };
   const runs = e.store.activeStepRuns(item.id).filter((r) => !only || r.session_id === only);
   const wf = e.flow(item.version_id);
+  let command: string | null = null;
   for (const r of runs) {
     const s = r.session_id ? e.store.session(r.session_id) : undefined;
     const live = r.session_id ? e.sessions.get(r.session_id) : undefined;
@@ -471,7 +476,13 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?:
     if (step?.session?.talk === 'required' && r.status === 'running' && (!s?.last_input_at || (live && Date.now() - live.lastOutputAt > TALK_QUIET_MS)))
       return { section: 'your_move', reason: `talk to ${r.step}: ${s?.last_input_at ? 'it waits for your reply in its terminal' : 'it wants to go through this with you'}` };
     const idle = e.clock.ms(step?.idle_timeout ?? e.global().defaults.idle_timeout);
-    if (live && r.status === 'running' && step?.kind === 'agent' && e.now() - live.lastOutputAt > idle) return { section: 'your_move', reason: `${r.step} has gone quiet` };
+    if (live && r.status === 'running' && step?.kind === 'agent' && e.now() - live.lastOutputAt > idle) {
+      // AGT-16: it may only wait for a command; one that hangs does not count
+      const busy = e.busy.of(live, s?.adapter ?? null);
+      const ago = busy && span(e.now() - busy.since);
+      if (!busy || busy.silent) return { section: 'your_move', reason: `${r.step} ${GONE_QUIET}${busy ? `: a command it started ${ago} ago writes nothing` : ''}` };
+      command ??= `${r.step} waits for a command it started ${ago} ago`;
+    }
   }
   if (coordinatorDown) return { section: 'your_move', reason: 'the coordinator stopped' };
   const coord = only ? undefined : e.store.sessions(item.id).find((s) => s.role === 'coordinator');
@@ -483,7 +494,7 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?:
   const queued = runs.find((r) => r.status === 'queued');
   if (queued) return { section: 'waiting', reason: `${queued.step} waits for a free slot${inLine(e.admission.ahead(item.id))}` };
   const running = runs.find((r) => r.status === 'running');
-  if (running) return { section: 'agent_working', reason: `${running.step} running` };
+  if (running) return { section: 'agent_working', reason: command ?? `${running.step} running` };
   return { section: 'agent_working', reason: 'starting' };
 }
 
