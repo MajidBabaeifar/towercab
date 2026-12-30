@@ -11,8 +11,8 @@ import { cleanTyped } from './util/typed.ts';
 const FINALS = new Set(['done', 'dropped', 'cancelled']);
 /** trail rows that record a cap, not an entry into the stage */
 const CAP = /^(max_tries|visit cap) \d+ reached$/;
-/** trail reasons of someone moving a task by hand (ENG-15) */
-const MOVED = /^(goto |reopen: |reroute |repository set$)/;
+/** trail reasons of someone moving a task by hand (ENG-15), or of a moved base that only runs checks again (ENG-54) */
+const MOVED = /^(goto |reopen: |reroute |repository set$|the base moved, so the checks run again$)/;
 /** decisions closed without the person (WF-16, ENG-17, ENG-15) */
 const AUTO = /^(autonomy |remembered answer$|standing order$)/;
 /** what the person answers that goes beyond an approval (MET-40) */
