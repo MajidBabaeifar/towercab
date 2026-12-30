@@ -187,7 +187,7 @@ const production = once((f: Facts) => {
 const worked = (state: string) => ['SUCCESS', 'ACTIVE', 'INACTIVE'].includes(state);
 
 const lacksPlugin = (what: string) => (f: Facts) =>
-  f.outside.length ? null : `Nothing brings in ${what}. Add a plugin under \`facts\` in the flow's settings that says what happened (the README shows one).`;
+  f.outside.length ? null : `Nothing brings in ${what}. Add a plugin under \`facts\` in the flow's settings that says what happened (docs/observability.md in Towercab's repository shows one).`;
 const lacksLink = (f: Facts) =>
   f.links.length ? null : 'No item is known to build on the result of another. Towercab sees it when the pull request of one item adds a file and the ticket of a later item points to that file.';
 

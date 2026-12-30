@@ -27,6 +27,18 @@ npm run check
 the delivery example. Towercab runs TypeScript straight from the checkout on Node 24, so only the
 page has a build step (`npm run build`).
 
+`npm run typecheck`, `npm test` (unit and integration tests) and `npm run test:e2e` (the delivery example driven
+to its end with mock agents) run parts of it.
+
+## Where things are
+
+- `src/config/` reads and validates the flow file.
+- `src/engine/` is the engine, the operator actions and the agents' tools.
+- `src/metrics.ts` measures how flows do.
+- `src/server/` is the local HTTP and WebSocket API.
+- `src/cli/` is the `tcb` command.
+- `ui/` is the page (Preact), and `desktop/` is the window of `tcb app`.
+
 ## Tests
 
 Tests are hermetic: temporary folders, local git repositories and mock agents. A test never uses

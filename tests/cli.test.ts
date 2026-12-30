@@ -562,9 +562,9 @@ test('cli: the validate action pins its actions and runs tcb validate', () => {
   assert.equal(steps.at(-1)?.run, 'node "$TCB" --home "$FLOW" validate --format github');
   for (const s of steps) assert.doesNotMatch(s.run ?? '', /\$\{\{/, 'inputs reach the shell as variables, never as text in the script');
 
-  const readme = readFileSync('README.md', 'utf8');
-  const block = /## Check your flow on every pull request[\s\S]*?```yaml\n([\s\S]*?)```/.exec(readme)?.[1];
-  assert.ok(block, 'the README shows the workflow to copy');
+  const page = readFileSync('docs/check-on-pull-requests.md', 'utf8');
+  const block = /^# Checking a flow on pull requests\n[\s\S]*?```yaml\n([\s\S]*?)```/.exec(page)?.[1];
+  assert.ok(block, 'the documentation shows the workflow to copy');
   const flow = parse(block) as { permissions: unknown; jobs: Record<string, { name: string; steps: { uses?: string }[] }> };
   assert.deepEqual(flow.permissions, { contents: 'read' });
   const job = Object.values(flow.jobs)[0];
