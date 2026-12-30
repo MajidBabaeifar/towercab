@@ -329,7 +329,7 @@ test('v3: nothing merges until every pull request is green and GitHub would take
     const back = await sentBack(b, it.id);
     // green from now on, but web misses an approval on GitHub: shop, which could merge, does not either
     h.set({ checksFor: {}, mergeState: { 'me/web': 'BLOCKED' } });
-    assert.match(back.carried.feedback as string, /These checks failed on https:\/\/github\.com\/me\/web\/pull\/\d+: CI \/ test\. The failing jobs' log tails are in web\/\.tcb\/ci-failure\.txt/);
+    assert.match(back.carried.feedback as string, /These checks failed on https:\/\/github\.com\/me\/web\/pull\/\d+: CI \/ test\. What GitHub knows about them \(log tails, findings\) is in web\/\.tcb\/ci-failure\.txt/);
     await settled(b, it.id);
     assert.match(stuck(b, it.id), /me\/web\/pull\/\d+ be merged yet: a review or a check it requires is missing.* Nothing is merged\./);
     assert.equal(h.state().mergeOrder, undefined);
