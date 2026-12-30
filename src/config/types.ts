@@ -147,6 +147,8 @@ export interface StepDef {
   /** outcome enum: the step may end the stage with one of these */
   outcomes?: string[];
   inputs: Record<string, string>;
+  /** ENG-44: the step's report names the ticket it wrote, which this source will list */
+  ticket_source?: string;
   /** WF-21: a version 3 script step */
   command?: CommandStepDef;
   /** WF-21, ENG-30: a GitHub step Towercab does itself */

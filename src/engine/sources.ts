@@ -8,12 +8,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { repoNames, resolveRepo } from '../repos.ts';
 import type { CreateInput, Engine } from './engine.ts';
-import { setListed } from './order.ts';
+import { listedTicket, setListed, type Ticket } from './order.ts';
 
 export interface LoadReport {
   created: { id: number; name: string }[];
   refused: { ref: string; reason: string }[];
   skipped: { ref: string; reason: string }[];
+  /** WF-38: tickets that cannot be an item yet, and only hold back later work */
+  not_ready: { ref: string; reason: string }[];
   /** Tickets left out because they are for another repo than `--repo` (CLI-6). */
   other_repos: number;
 }
@@ -40,6 +42,28 @@ function afterTickets(after: unknown): string[] {
   if (!Array.isArray(after)) return [];
   if (after.some((x) => typeof x !== 'string' && typeof x !== 'number')) throw new Error("the ticket's `after` must be a list of ticket ids");
   return after.map((x) => String(x).trim()).filter(Boolean);
+}
+
+/** WF-38: what Towercab keeps of a ticket, for the items that wait for it. */
+function ticketOf(f: Fixture): Ticket {
+  const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
+  const [key, title, url, not_ready] = [text(f.key), text(f.title), text(f.url), typeof f.not_ready === 'string' ? f.not_ready.trim() : ''];
+  return {
+    ref: String(f.ref ?? f.key ?? f.title),
+    ...(key ? { key } : {}),
+    ...(title ? { title } : {}),
+    ...(/^https?:\/\//.test(url) ? { url } : {}),
+    ...(not_ready ? { not_ready, ...(f.offer === false ? { offer: false as const } : {}) } : {}),
+  };
+}
+
+// two readings of a source can overlap (`tcb load` during a check): the one that began last counts
+let readings = 0;
+const newestReading = new WeakMap<Engine, Map<string, number>>();
+function newestOf(e: Engine): Map<string, number> {
+  let m = newestReading.get(e);
+  if (!m) newestReading.set(e, (m = new Map()));
+  return m;
 }
 
 /** CLI-6: the same repo as written, or both resolve to the same repository. */
@@ -117,12 +141,13 @@ export async function loadSource(e: Engine, sourceId: string, opts: { repo?: str
   const src = e.global().sources[sourceId];
   if (!src) throw new Error(`unknown source '${sourceId}'`);
   let fixtures: Fixture[] = [];
+  const reading = ++readings;
   if (src.kind === 'manual') throw new Error(`${sourceId} is a manual source; create items with tcb create`);
   if (src.kind === 'schedule') {
     // ENG-31: a version 3 schedule starts its task now; a version 2 one keeps to its times
     if (!src.schedule?.plain) throw new Error(`${sourceId} is a schedule source; it creates its items on its own (tcb status shows the next run)`);
     const it = e.scheduler.startNow(sourceId);
-    return { created: [{ id: it.id, name: it.name }], refused: [], skipped: [], other_repos: 0 };
+    return { created: [{ id: it.id, name: it.name }], refused: [], skipped: [], not_ready: [], other_repos: 0 };
   }
   if (src.kind === 'mock') {
     const files = globSync(src.path as string, { cwd: e.home }).sort();
@@ -135,12 +160,24 @@ export async function loadSource(e: Engine, sourceId: string, opts: { repo?: str
     if (typeof mod.load !== 'function') throw new Error(`plugin ${src.module} has no load(options, ctx) export`);
     fixtures = await mod.load(src.options ?? {}, { home: e.home, mode: e.mode });
   }
-  const report: LoadReport = { created: [], refused: [], skipped: [], other_repos: 0 };
+  const report: LoadReport = { created: [], refused: [], skipped: [], not_ready: [], other_repos: 0 };
   const wf = e.global();
   // WF-34: known before the first item is made, so a ticket can wait for one further down the list
-  setListed(e.store, sourceId, fixtures.map((f) => String(f.ref ?? f.key ?? f.title)));
-  for (const f of fixtures) {
-    const ref = String(f.ref ?? f.key ?? f.title);
+  const tickets = fixtures.map((f): Ticket => {
+    const t = ticketOf(f);
+    if (e.store.itemForRef(sourceId, t.ref)) return { ...t, had: true };
+    // until it is looked at again below, so the same answer writes nothing
+    const refused = t.not_ready ? undefined : listedTicket(e.store, sourceId, t.ref)?.refused;
+    return refused ? { ...t, refused } : t;
+  });
+  // a reading that began before the one that counts now could miss a ticket that something waits for
+  const newest = newestOf(e);
+  const counts = reading > (newest.get(sourceId) ?? 0);
+  if (counts) newest.set(sourceId, reading);
+  let changed = counts && setListed(e.store, sourceId, tickets);
+  for (const [i, f] of fixtures.entries()) {
+    const t = tickets[i];
+    const ref = t.ref;
     if (opts.repo) {
       const repo = f.repo ?? src.defaults.repo ?? wf.defaults.repo;
       if (!repoNames(repo).some((r) => sameRepo(e, r, opts.repo as string))) {
@@ -157,15 +194,28 @@ export async function loadSource(e: Engine, sourceId: string, opts: { repo?: str
       report.skipped.push({ ref, reason: 'had an item' });
       continue;
     }
+    if (t.not_ready) {
+      report.not_ready.push({ ref, reason: t.not_ready });
+      continue;
+    }
     try {
+      if (f.not_ready && typeof f.not_ready !== 'string') throw new Error("the ticket's `not_ready` must be words that say why, like: not merged yet");
       const it = e.create(toInput(f, sourceId));
+      t.had = true;
+      delete t.refused;
       report.created.push({ id: it.id, name: it.name });
     } catch (err) {
-      report.refused.push({ ref, reason: (err as Error).message.replace(/^refused: /, '') });
+      t.refused = (err as Error).message.replace(/^refused: /, '');
+      report.refused.push({ ref, reason: t.refused });
     }
   }
-  // a ticket the source no longer lists counts as finished
-  e.releaseWaiting();
+  if (counts) {
+    // now also with why a ticket was kept out
+    changed = setListed(e.store, sourceId, tickets) || changed;
+    if (changed) e.changed();
+    // a ticket the source no longer lists counts as finished
+    e.releaseWaiting();
+  }
   if (!opts.poll) e.event(null, 'loaded', { source: sourceId, created: report.created.length, refused: report.refused.length });
   return report;
 }

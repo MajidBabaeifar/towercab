@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ago, age, api, besideStage, clock, day, go, repoName, span, tokens, type Activity, type Detail, type ItemRepo, type Message, type SessionView, type State, type StepView } from './api.ts';
 import { Md } from './md.tsx';
 import { NeedsCard } from './needs.tsx';
-import { Act, AfterPicker, Dot, Empty, Fold, Hint, Modal, Reason, sectionDot, Stepper, toast, useMore, words } from './parts.tsx';
+import { Act, AfterLinks, AfterPicker, Dot, Empty, Fold, Hint, Modal, Reason, sectionDot, Stepper, toast, useMore, words } from './parts.tsx';
 import { Term } from './term.tsx';
 
 const FINAL = ['done', 'dropped', 'cancelled'];
@@ -398,7 +398,7 @@ function Overview({ d, now, since, reload }: { d: Detail; now: number; since: nu
                 <ul class="order">
                   {d.runs_after.map((a) => (
                     <li>
-                      {a.item === null ? a.label : <a href={`#/${a.id}`}>{a.label}</a>}
+                      <AfterLinks a={a} />
                       {a.finished && <span class="muted">, finished</span>}
                     </li>
                   ))}

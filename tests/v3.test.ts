@@ -14,6 +14,7 @@ import { loadWorkflowFile } from '../src/config/load.ts';
 import type { AgentActor } from '../src/config/types.ts';
 import { ASK_STAGE } from '../src/config/v3.ts';
 import { runOp } from '../src/engine/ops.ts';
+import { loadSource } from '../src/engine/sources.ts';
 import { GhCli } from '../src/github.ts';
 import { FINAL, type Item } from '../src/store.ts';
 import { boot, gitRepo, until, type Booted } from './helpers.ts';
@@ -401,6 +402,76 @@ test('v3: a task that runs after another starts at its merge, not at its pull re
       return it.workspace ? it : null;
     }, 30_000, 'the later task to start');
     execFileSync('git', ['merge-base', '--is-ancestor', main, started.branch as string], { cwd: started.repo as string });
+  } finally {
+    await b.close();
+  }
+});
+
+const LISTED = `import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+export const load = (_o, ctx) => JSON.parse(readFileSync(join(ctx.home, 'tickets.json'), 'utf8'));
+`;
+const WRITES = readFileSync(join(FIXTURE, 'workflow.yaml'), 'utf8').replace('agent: intent-writer', 'agent: intent-writer\n        writes_ticket_for: intents');
+
+test('v3: work that runs after an item also waits for the ticket it wrote', async () => {
+  const h = v3Home({ 'workflow.yaml': WRITES, 'sources/intents.mjs': LISTED, 'tickets.json': '[]', 'agents/intent-writer.md': '---\nsandbox: false\n---\nWrite {{item.title}}.\n' });
+  const list = (...tickets: Record<string, unknown>[]) => writeFileSync(join(h.home, 'tickets.json'), JSON.stringify(tickets));
+  const reason = (b: Booted, id: number) => b.hub.section(b.e.mustItem(id)).reason;
+  let b = await start(h);
+  try {
+    // it names the ticket by its key, in capitals; the source lists it later, under another ref
+    const idea = b.e.create({ title: 'An idea', source: 'brainstorm', fields: { mock: { 'shape the intent': { outputs: { report: { summary: 's', title: 'intent: x', body: 'b', ticket: 'ABC-1' } } } } } });
+    const later = b.e.create({ title: 'Later', source: 'build now', repo: 'shop', autonomy: 'careful', after: [`WI-${idea.id}`], fields: { acceptance: 'x' } });
+    assert.equal((await drive(b, idea.id)).item.status, 'done');
+    assert.equal(reason(b, later.id), 'waits for WI-1, which wrote a ticket that intents does not list yet');
+    await loadSource(b.e, 'intents');
+    assert.equal(b.e.mustItem(later.id).waits, 1, 'a reading without it starts nothing');
+    list({ ref: 'uuid-1', key: 'abc-1', title: 'Export', not_ready: 'not merged yet', url: 'https://github.com/me/intents/pull/1' });
+    await loadSource(b.e, 'intents');
+    assert.equal(reason(b, later.id), "waits for WI-1, which wrote 'Export', which is not merged yet");
+    await b.close();
+    b = await start(h);
+    assert.equal(b.e.mustItem(later.id).waits, 1);
+    // merged: its item is waited for in turn, and an item that would wait for itself is refused
+    list({ ref: 'uuid-1', key: 'abc-1', title: 'Export', repo: 'shop', acceptance: 'x', autonomy: 'careful' });
+    const r = await loadSource(b.e, 'intents');
+    const made = r.created[0].id;
+    assert.equal(reason(b, later.id), `waits for WI-1, which wrote WI-${made}: Export`);
+    assert.deepEqual(b.hub.describe(b.e.mustItem(made)).waited_by, [{ id: `WI-${later.id}`, title: 'Later' }]);
+    await b.e.stopDriver(made);
+    b.e.finish(made, 'done', 'test');
+    assert.equal(b.e.mustItem(later.id).waits, 0);
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: a ticket whose order leads back to it through the item that wrote it is refused', async () => {
+  const h = v3Home({ 'workflow.yaml': WRITES, 'sources/intents.mjs': LISTED, 'tickets.json': '[]' });
+  const b = await start(h);
+  try {
+    const idea = b.e.create({ title: 'An idea', source: 'brainstorm' });
+    await b.e.stopDriver(idea.id);
+    writeFileSync(join(h.home, 'tickets.json'), JSON.stringify([{ ref: 'B', title: 'Second', acceptance: 'x', repo: 'shop', after: ['A'] }, { ref: 'A', title: 'First', acceptance: 'x', repo: 'shop', not_ready: 'not merged yet' }]));
+    const second = (await loadSource(b.e, 'intents')).created[0].id;
+    b.store.patchItem(idea.id, { ticket: { source: 'intents', ref: 'A' } }, b.e.now());
+    await runOp(b.e, second, { action: 'run_after', args: [`WI-${idea.id}`], reason: 'r' });
+    writeFileSync(join(h.home, 'tickets.json'), JSON.stringify([{ ref: 'A', title: 'First', acceptance: 'x', repo: 'shop', after: ['B'] }]));
+    assert.deepEqual((await loadSource(b.e, 'intents')).refused, [{ ref: 'A', reason: `this order goes in a circle: A would run after WI-${second}, which runs after WI-${idea.id}, which wrote A` }]);
+  } finally {
+    await b.close();
+  }
+});
+
+test('v3: writes_ticket_for names a plugin source, and the report must then name the ticket', async () => {
+  const bad = loadWorkflowFile(v3Home({ 'workflow.yaml': WRITES.replace('writes_ticket_for: intents', 'writes_ticket_for: brainstorm') }).home).diagnostics.map((d) => d.message);
+  assert.deepEqual(bad, ["The step 'shape the intent' writes a ticket for 'brainstorm', but settings.yaml has no source with a plugin called that."]);
+  const b = await start(v3Home({ 'workflow.yaml': WRITES }));
+  try {
+    const step = b.e.wf.stages['shape the intent'].steps[0];
+    const report = { summary: 's', title: 't', body: 'b' };
+    assert.deepEqual(b.e.validateOutputs(step, { report: { ...report, ticket: 'A' } }), []);
+    assert.match(b.e.validateOutputs(step, { report }).join(), /must have required property 'ticket'/);
   } finally {
     await b.close();
   }
@@ -1521,7 +1592,7 @@ test('v3: parallel agents, conditions and person steps stay in version 2', () =>
     '      - name: review\n        agents: [reviewer, builder]\n      - name: decide\n        person: true\n      - name: docs\n        agent: builder\n        when: "item.docs"',
   );
   const msgs = loadWorkflowFile(v3Home({ 'workflow.yaml': flow }).home).diagnostics.map((d) => d.message);
-  assert.ok(msgs.includes("The step 'review' has 'agents', which Towercab does not know. Use one of: name, agent, script, repeat_every, give_up_after, may_push, network, each_repository, github, method."), msgs.join('\n'));
+  assert.ok(msgs.includes("The step 'review' has 'agents', which Towercab does not know. Use one of: name, agent, writes_ticket_for, script, repeat_every, give_up_after, may_push, network, each_repository, github, method."), msgs.join('\n'));
   assert.ok(msgs.some((m) => m.startsWith("The step 'decide' needs exactly one of agent, script or github")), msgs.join('\n'));
   assert.ok(msgs.some((m) => m.startsWith("The step 'docs' has 'when', which Towercab does not know.")), msgs.join('\n'));
 });

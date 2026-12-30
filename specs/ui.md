@@ -486,19 +486,22 @@ Removed: replaced by the Observability tab (UI-40..UI-49).
 The page says what an item waits for, and what waits for it.
 
 - A waiting item sits under Waiting (ENG-33); in the rail, on Today and in its header, each item in
-  its reason links to that item.
+  its reason links to that item, and a ticket without an item to its own page (WF-38). In `WI-5, which
+  wrote 'Export orders', which is not merged yet` (ENG-44), `WI-5` links to that item and the rest to the
+  ticket's item or page. Runs after links the same way.
 - Its Overview has a block Order: Runs after (each item with how it stands) and Waits for this (the
   items that still wait for it). An item without an order has no such block. The server sends
   `waits_for`, `runs_after` and `waited_by` only when there is something in them.
 - Verified by: `order: the page is told what an item runs after and what waits for it`,
+  `order: an item that wrote a ticket links to itself, and the ticket to its item or page`,
   `manual: the reason of a waiting item opens the item it waits for`
 
 ### UI-32 · Setting the order on the page
 
 You can say what an item runs after when you make it, and change it while it waits.
 
-- New item has an optional field Run after, with the unfinished items to pick from; several can be
-  picked and removed again. Without unfinished items there is no such field.
+- New item has an optional field Run after, with the unfinished items to pick from, and tickets without
+  an item (UI-51); several can be picked and removed again. With nothing to pick there is no such field.
 - The field opens a list that is exactly as wide as itself, over the page and inside the window. Typing
   narrows it by title or item number; an item whose number is what you typed comes first.
 - A title in the list takes at most two lines. The row under the mouse or reached by keyboard shows its
@@ -650,6 +653,19 @@ the flow's figures, and says that no filter but the time range applies to it.
 - Verified by: `footprint: the charts have hours or days on the axis and one point per stretch`,
   `footprint: the section comes with no tasks and no readings, from the server and in tcb stats`,
   `manual: open Observability in light, dark and at 400 px wide`
+
+### UI-51 · Waiting for work that has no item yet
+
+Run after also offers the tickets that have no item yet, each with why.
+
+- They come after the unfinished items, in New item and in Change what it runs after (UI-32), with the
+  title and under it the reason in grey: `not merged yet`, `parked (priority 3)`. Typing finds them by
+  title or id. A picked one keeps its reason.
+- `GET /api/state` has them as `tickets: [{id, key, title, why}]`, only when there are any: what the
+  flow's sources listed when last read, without the tickets that have an item and those with
+  `offer: false` (WF-38). `id` is `<source>:<ref>` (ENG-43).
+- Verified by: `order: the page is offered the tickets that have no item yet, with why`,
+  `manual: pick a ticket without an item in New item and in Change what it runs after, and open its link from the reason, at 1280 px and 390 px`
 
 ### UI-33 · The page looks calm
 

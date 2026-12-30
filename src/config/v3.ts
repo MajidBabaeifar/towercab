@@ -55,6 +55,9 @@ export const BUILTIN_SCHEMAS: Record<string, Record<string, unknown>> = {
   },
 };
 
+/** ENG-44: after a built-in output's name: its report also names the ticket the agent wrote */
+export const WITH_TICKET = '+ticket';
+
 /** WF-26: what the coordinator hears of: approvals, problems, results, questions, work sent back, a stop at "Your call", and the end */
 export const V3_INFORM = ['gate_opened', 'blocked', 'step_failed', 'verdict', 'child_question', 'talk_required', 'done', 'sent_back', 'asks_you', 'dropped', 'cancelled'];
 
@@ -62,7 +65,7 @@ const TOP_KEYS = ['version', 'name', 'description', 'autonomy', 'flows'];
 const SETTINGS_KEYS = ['sources', 'coordinator', 'limits', 'allowed_commands', 'facts', 'numbers', 'offer_metrics'];
 const AGENT_KEYS = ['runs_on', 'model', 'remembers', 'caches', 'read_only', 'talks_to_me', 'network', 'sandbox', 'keep_env', 'allowed_commands', 'may_push'];
 const RUNS_ON = ['claude', 'mock', 'codex', 'opencode'];
-const STEP_KEYS = { agent: ['name', 'agent'], script: ['name', 'script', 'repeat_every', 'give_up_after', 'may_push', 'network', 'each_repository'], github: ['name', 'github', 'give_up_after', 'method'] };
+const STEP_KEYS = { agent: ['name', 'agent', 'writes_ticket_for'], script: ['name', 'script', 'repeat_every', 'give_up_after', 'may_push', 'network', 'each_repository'], github: ['name', 'github', 'give_up_after', 'method'] };
 const GITHUB_ACTIONS = ['open_pull_request', 'wait_for_checks', 'merge'];
 const MERGE_METHODS = ['squash', 'merge', 'rebase'];
 /** an agent file's settings: a `---` line, the settings, and a closing `---` on a line of its own */
@@ -338,6 +341,23 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
   for (const [lv, d] of Object.entries(defs))
     (d.ask_before ?? []).forEach((n, i) => {
       if (!stages[n]) w.say(['autonomy', lv, 'ask_me_before', i], 'E104', `The level '${lv}' asks before '${n}', but no flow has a step called '${n}'. Steps: ${stepNames.join(', ') || 'none yet'}.`);
+    });
+
+  // ENG-44: a step that writes a ticket names it in its report, and the source that will list it
+  for (const [fname, f] of Object.entries(isObj(flows) ? flows : {}))
+    (isObj(f) && Array.isArray(f.steps) ? f.steps : []).forEach((st, i) => {
+      const step = isObj(st) && st.writes_ticket_for !== undefined ? stages[String(st.name)]?.steps[0] : undefined;
+      if (!step || step.kind !== 'agent') return;
+      const at = ['flows', fname, 'steps', i, 'writes_ticket_for'];
+      const src = w.text(at, st.writes_ticket_for, `writes_ticket_for of '${step.id}'`);
+      const def = src && isObj(settings.sources) ? settings.sources[src] : undefined;
+      if (!src) return;
+      if (!isObj(def) || !def.plugin) {
+        w.say(at, 'E104', `The step '${step.id}' writes a ticket for '${src}', but settings.yaml has no source with a plugin called that.`);
+        return;
+      }
+      step.ticket_source = src;
+      step.output = { ...step.output, report: `${step.output.report}${WITH_TICKET}` };
     });
 
   // sources (WF-27)

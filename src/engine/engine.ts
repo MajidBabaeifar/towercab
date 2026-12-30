@@ -10,7 +10,7 @@ import { canResume, ownedByWf, trustFolder } from '../claude-trust.ts';
 import { numbersOf } from '../facts.ts';
 import { saidOf, usageOf } from '../usage.ts';
 import { INTERVIEW_STAGE, loadWorkflowFile } from '../config/load.ts';
-import { ASK_STAGE, BUILTIN_SCHEMAS, joinAnd, RETRIES } from '../config/v3.ts';
+import { ASK_STAGE, BUILTIN_SCHEMAS, joinAnd, RETRIES, WITH_TICKET } from '../config/v3.ts';
 import { findRepo, GhCli, type GitHubApi, mergePullRequest, openPullRequest, type StepEnv, waitForChecks } from '../github.ts';
 import type { ActorDef, AgentActor, Diagnostic, Edge, EdgeTarget, GateCond, ScriptActor, StageDef, StepDef, Workflow } from '../config/types.ts';
 import { evalExpr } from '../expr.ts';
@@ -27,7 +27,7 @@ import { Meter } from './meter.ts';
 import { Poller } from './poller.ts';
 import type { ReadProcesses } from '../processes.ts';
 import { Scheduler } from './scheduler.ts';
-import { circle, isWaiting, parseAfter, pendingOf } from './order.ts';
+import { circle, isWaiting, parseAfter, pendingOf, recognise } from './order.ts';
 import { claudeAllowRules, HARMLESS, type CommandPolicy } from '../commands.ts';
 import { atPrompt, TALK_QUIET_MS } from './ops.ts';
 import { checkAll, mergeAll, notPushed, openAll, type Part, repoStates, type RepoState } from './together.ts';
@@ -85,7 +85,7 @@ export interface CreateInput {
   base_branch?: string;
   workflow?: string;
   priority?: number;
-  /** ENG-32: the items it runs after (`WI-12`) */
+  /** ENG-32, ENG-43: the items it runs after (`WI-12`), and tickets without an item by their id */
   after?: string[];
   /** WF-34: the tickets of its own source it runs after */
   after_tickets?: string[];
@@ -345,7 +345,7 @@ export class Engine extends EventEmitter {
     autonomy ??= wf.autonomy.default;
     // ENG-29: in version 3 an unknown level is held for the person to pick one, never replaced
     if (wf.version !== 3 && !wf.autonomy.levels.includes(autonomy)) throw new Error(`unknown autonomy level '${autonomy}' (levels: ${wf.autonomy.levels.join(', ')})`);
-    const run_after = [...parseAfter(this.store, input.after ?? []), ...[...new Set(input.after_tickets ?? [])].map((t) => ({ ref: t }))];
+    const run_after = [...parseAfter(this.store, input.after ?? [], Object.keys(wf.sources), { source: sourceId, run_after: [] }), ...[...new Set(input.after_tickets ?? [])].map((t) => ({ ref: t }))];
     const now = this.now();
     const chosen = this.repoList(wf, input.repo ?? source.defaults.repo ?? wf.defaults.repo, input.base_branch ?? source.defaults.base_branch);
     const draft: Item = {
@@ -1324,6 +1324,11 @@ export class Engine extends EventEmitter {
         if (!this.stopping) this.store.patchStepRun(run.id, { status: 'cancelled', error: 'stopped before its result was used', ended_at: this.now() });
         throw new Aborted();
       }
+      if (last.ok && step.ticket_source) {
+        // ENG-44: kept before the step counts as passed, so a restart in between cannot lose it
+        const ref = (this.store.stepRun(run.id)?.outputs.report as { ticket?: unknown } | undefined)?.ticket;
+        if (typeof ref === 'string' && ref.trim()) this.store.patchItem(item.id, { ticket: recognise(this.store, { source: step.ticket_source, ref: ref.trim() }) }, this.now());
+      }
       this.store.patchStepRun(run.id, {
         status: last.ok ? 'passed' : 'failed',
         outcome: last.outcome ?? (last.ok ? 'pass' : 'error'),
@@ -1793,7 +1798,7 @@ export class Engine extends EventEmitter {
 
   /** A step output's schema; the interview's is made from the item's missing needs (ENG-16). */
   outputSchema(path: string, item: Item): Record<string, unknown> {
-    if (path === '@pr' && item.repos.length) {
+    if (path.startsWith('@pr') && item.repos.length) {
       const pr = this.schema(path) as { properties: Record<string, unknown> };
       const one = { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } } };
       const pull_requests = { type: 'object', additionalProperties: one, description: `optional: a title and body of its own for a repository, by folder: ${item.repos.map((r) => r.name).join(', ')}` };
@@ -1815,6 +1820,10 @@ export class Engine extends EventEmitter {
   schema(path: string): Record<string, unknown> {
     // WF-21: version 3's outputs are built in
     if (BUILTIN_SCHEMAS[path]) return BUILTIN_SCHEMAS[path];
+    if (path.endsWith(WITH_TICKET)) {
+      const report = this.schema(path.slice(0, -WITH_TICKET.length)) as { required: string[]; properties: Record<string, unknown> };
+      return { ...report, required: [...report.required, 'ticket'], properties: { ...report.properties, ticket: { type: 'string', pattern: '\\S', description: 'the id of the ticket you wrote' } } };
+    }
     return JSON.parse(readFileSync(resolve(this.home, path), 'utf8')) as Record<string, unknown>;
   }
 
@@ -1896,7 +1905,7 @@ export class Engine extends EventEmitter {
     const env = exprEnv(this.store, wf, item, this.mode);
     const text = step.prompt_text ?? (step.prompt ? readFileSync(resolve(this.home, step.prompt), 'utf8') : '');
     const body = stage.id === INTERVIEW_STAGE ? this.interviewPrompt(item) : renderTemplate(text, env);
-    const outs = Object.entries(step.output).map(([k, p]) => (OUTPUT_HINTS[p] ? `${k} ${OUTPUT_HINTS[p]}` : k));
+    const outs = Object.entries(step.output).map(([k, p]) => (outputHint(p) ? `${k} ${outputHint(p)}` : k));
     return [
       body.trim(),
       '',
@@ -2455,6 +2464,11 @@ const OUTPUT_HINTS: Record<string, string> = {
   '@pr': '{ summary, title, body }: title is the pull request title in Conventional Commits, body says what changed and why',
   '@verdict': '{ verdict: pass | fail, notes }: fail sends the work back, and notes say what to change',
 };
+
+function outputHint(path: string): string | undefined {
+  if (!path.endsWith(WITH_TICKET)) return OUTPUT_HINTS[path];
+  return `${OUTPUT_HINTS[path.slice(0, -WITH_TICKET.length)].replace(' }', ', ticket }')}${path.startsWith('@pr') ? ',' : ':'} ticket is the id of the ticket you wrote`;
+}
 
 /** The coordinator's session id for an item (AGT-3). */
 export function coordinatorId(item: number): string {

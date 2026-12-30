@@ -577,14 +577,15 @@ the person can start its task at once.
 An item may name one or more items it runs after. Until all of them are finished it waits before its
 first step, and then it starts by itself.
 
-- `create` takes `after`, a list of items (`WI-12`), in any repository; a ticket can bring its own
-  order (WF-34). They are kept on the item (`run_after`) with `waits`, 1 until it starts, so the
+- `create` takes `after`, a list of items (`WI-12`), in any repository, or of tickets that have no item
+  yet (ENG-43); a ticket can bring its own order (WF-34). They are kept on the item (`run_after`) with `waits`, 1 until it starts, so the
   order and the waiting survive a restart. An item whose order is through already starts at once,
   and an item without one behaves as before.
 - While it waits it has no agent, no coordinator, no workspace and no place in the running limit,
   and it is in no stage yet: the interview (ENG-16) also comes after the wait.
 - Finished means `done`: the item reached the end of its flow. A blocked, dropped or cancelled item
-  is not finished, and one that is reopened is unfinished again for whoever still waits.
+  is not finished, and one that is reopened is unfinished again for whoever still waits. An item that
+  wrote a ticket is finished when that ticket is too (ENG-44).
 - What waits is looked at when an item finishes, when a source was read, when an order changes and
   when the server starts. The item then enters its first stage and its workspace is made as ENG-1
   and REPO-3 say, from the repository as it is at that moment, so it contains the earlier work.
@@ -602,7 +603,7 @@ the person changes something.
 
 - The reason names what is still to come: `waits for WI-12: Sign in with GitHub`. An item that will
   not finish by itself comes first and says so: `waits for WI-12, which was cancelled` (or
-  `dropped`). A ticket without an item is `<id>, which is not in Towercab yet`.
+  `dropped`). A ticket without an item says what holds it up (WF-38).
 - The person can start it now, change what it runs after (ENG-34) or cancel it. Actions on running
   work (`goto`, `rerun`, `start`, `force`, `reroute`, `stop`, `ask`) are refused with a sentence that
   says so, and so is starting its coordinator.
@@ -615,7 +616,7 @@ the person changes something.
 What an item runs after can be changed until it starts, and it can be started without waiting.
 
 - `run_after [<item> ...]` sets the whole list: leave one out to remove it, add one to wait for it
-  too. With nothing unfinished left the item starts. A ticket the item waits for is named by its id.
+  too. With nothing unfinished left the item starts. A ticket without an item is named by its id (ENG-43).
 - `start_now` starts the item at once; what was not finished leaves its list.
 - An order that goes in a circle is refused with the items in it: `this order goes in a circle: WI-1
   would run after WI-3, which runs after WI-2, which runs after WI-1`.
@@ -695,6 +696,42 @@ the answers.
 - A plugin that fails or answers nonsense leaves what it brought before, with the reason kept for the
   page (MET-77) and logged once. A changed plugin is loaded again (WF-31).
 - Verified by: `engine: a plugin brings in incidents and findings, checked at intervals`
+
+### ENG-43 · Any item can wait for a ticket that has no item yet
+
+An item can run after a ticket that is not in Towercab yet, also a ticket of another source, and it
+waits until that ticket has an item and the item is finished.
+
+- `after` and `run_after` take, besides items, the id of a ticket that a source of the flow listed when
+  it was last read: its `ref` or `key`, in capitals or not, or `<source>:<ref>`. The item's own source
+  goes first. An id that fits several tickets is refused with their names, and one that Towercab does
+  not know is refused with a sentence that names it.
+- It is kept as `{ref, source}` in the item's `run_after` (without `source` for its own source), or as
+  the item when the ticket has one already. Finished means what WF-34 says.
+- When two readings of a source overlap, the one that began last counts, so a slower, older one starts
+  nothing early.
+- Verified by: `order: any item waits for a ticket that has no item yet`,
+  `order: an id that fits several tickets is refused with their names`,
+  `sources: a slower reading that began earlier starts nothing`
+
+### ENG-44 · Waiting for an item means waiting for the ticket it wrote
+
+An item can say which ticket came out of it, and work that runs after the item then waits for that
+ticket's item too.
+
+- An agent step of a version 3 flow with `writes_ticket_for: <source>`, a source with a plugin, must
+  report `ticket`, the ticket's id (`ref` or `key`). The last report counts. It is kept on the item
+  (`ticket`) before the step passes, so nothing starts between the end of the item and the next
+  reading of the source.
+- Until the source has listed the ticket once, it is unfinished: `waits for WI-5, which wrote a ticket
+  that intents does not list yet`. From then on it is finished as any other ticket (WF-34), and the
+  reason names it: `waits for WI-5, which wrote 'Export orders', which is not merged yet`.
+  In `waits_for` and `runs_after` the entry is the item, with what is to come of the ticket as `wrote`.
+- The ticket's item shows what waits for it (UI-31), and an order that goes in a circle through the
+  item that wrote a ticket is refused (ENG-34).
+- Verified by: `v3: work that runs after an item also waits for the ticket it wrote`,
+  `v3: a ticket whose order leads back to it through the item that wrote it is refused`,
+  `v3: writes_ticket_for names a plugin source, and the report must then name the ticket`
 
 ## Out of scope
 

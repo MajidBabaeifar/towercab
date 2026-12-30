@@ -600,3 +600,26 @@ test('cli: create --after, op and status show and change the order', async () =>
     await b.close();
   }
 });
+
+test('cli: --after and run_after take a ticket that has no item yet', async () => {
+  const yaml = wf('actors:\n  agent: { adapter: mock }\n  hold: { run: "sleep 30" }\nstages: [{ id: a, steps: [{ id: x, actor: hold }] }]\n').replace('manual }\n', 'manual }\n  fx: { kind: mock, path: "fx/*.yaml" }\n');
+  const home = tmpHome(yaml, { 'fx/1.yaml': '- { ref: T-1, title: first, not_ready: not merged yet, url: "https://example.com/pull/7" }\n' });
+  const b = await boot(home);
+  const tcb = async (...args: string[]) => {
+    const r = await runAsync(home, ...args);
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  try {
+    assert.match(await tcb('load', 'fx'), /^created 0, refused 0, skipped 0, not ready 1\n {2}not ready T-1: not merged yet$/m);
+    assert.match(await tcb('create', '--title', 'one', '--source', 'manual', '--after', 'T-1'), /^WI-1 one — waits for 'first', which is not merged yet$/m);
+    assert.match(await tcb('show', 'WI-1'), /runs after:\n {2}'first', which is not merged yet \(https:\/\/example\.com\/pull\/7\)/);
+    await tcb('create', '--title', 'two', '--source', 'manual');
+    assert.match(await tcb('op', 'WI-1', 'run_after', 'WI-2', 'T-1', '--reason', 'r'), /waits for WI-2: two; 'first', which is not merged yet/);
+    const bad = await runAsync(home, 'create', '--title', 'x', '--source', 'manual', '--after', 'T-9');
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /'T-9' is not an item like WI-3, nor the id of a ticket that Towercab knows/);
+  } finally {
+    await b.close();
+  }
+});

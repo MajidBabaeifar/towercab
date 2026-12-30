@@ -11,7 +11,7 @@ import type { Engine } from '../engine/engine.ts';
 import { ENTER_AFTER_MS } from '../sessions.ts';
 import { formatDiagnostic, INTERVIEW_STAGE } from '../config/load.ts';
 import { activityOf, informText, notable, stageTitle } from '../engine/explain.ts';
-import { isWaiting, pendingOf } from '../engine/order.ts';
+import { isWaiting, openTickets, pendingOf } from '../engine/order.ts';
 
 /** A key kept in the run folder. SAF-1: the token of the last start, so open windows keep working after a restart. */
 function keptToken(runDir: string, name = 'server.token'): string | null {
@@ -443,6 +443,7 @@ export class WfServer {
     for (const sec of sections) sec.items.sort((a, b) => (sec.id === 'done' ? b.updated_at - a.updated_at : a.entered_at - b.entered_at));
     const live = [...e.sessions.live.keys()].map((id) => e.store.session(id));
     const g = e.latest ? e.global() : null;
+    const tickets = g ? openTickets(e.store, Object.keys(g.sources)) : [];
     // ENG-35: what a finished item says changes only with a write about it, or while a session of it still runs
     const brief = (id: number) => (live.some((s) => s?.item_id === id) ? this.brief(id) : e.store.keep(id, 'brief', () => this.brief(id)));
     const lately = (r: (typeof rows)[number]) => {
@@ -466,6 +467,8 @@ export class WfServer {
         .flatMap((r) => (r.section === 'done' ? e.store.keep(r.id, 'feed', () => lately(r)) : lately(r)))
         .sort((a, b) => b.ts - a.ts)
         .slice(0, 40),
+      // UI-51: what an item can also wait for
+      ...(tickets.length ? { tickets } : {}),
       system: {
         agents: live.filter((x) => x && x.role !== 'coordinator').length,
         max_agents: g?.limits.max_running_sessions ?? 0,

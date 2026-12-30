@@ -4,6 +4,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { OpError, runOp } from '../src/engine/ops.ts';
+import { loadSource } from '../src/engine/sources.ts';
 import { type Booted, boot, gitRepo, stagesOf, tmpHome, until, wf } from './helpers.ts';
 
 // each item stops at an approval in `a`, so a test decides when it finishes
@@ -227,6 +228,107 @@ test('order: the page is told what an item runs after and what waits for it', as
       b.hub.describe(b.e.mustItem(2)).activity.slice(0, 3).map((a) => a.text),
       ['Created', 'Waits for WI-1: Sign in', 'Everything it runs after is finished, so it starts'],
     );
+  } finally {
+    await b.close();
+  }
+});
+
+const TICKETS = GATED.replace('manual }\n', 'manual }\n  fx: { kind: mock, path: "fx/*.yaml" }\n  other: { kind: mock, path: "other/*.yaml" }\n');
+
+test('order: any item waits for a ticket that has no item yet', async () => {
+  const home = tmpHome(TICKETS, { 'fx/1.yaml': '- { ref: UID-1, key: 261228-1227, title: Schedules, not_ready: not merged yet }\n- { ref: "2", title: Number, not_ready: parked }\n' });
+  let b = await boot(home);
+  const load = async (yaml: string) => {
+    writeFileSync(join(home, 'fx/1.yaml'), yaml);
+    return loadSource(b.e, 'fx');
+  };
+  try {
+    await loadSource(b.e, 'fx');
+    // by its id in any case, by its key, or with its source; once, however often it is named
+    const it = b.e.create({ title: 'Later', source: 'manual', after: ['uid-1', '261228-1227', 'fx:UID-1'] });
+    assert.deepEqual(it.run_after, [{ ref: 'UID-1', source: 'fx' }]);
+    const reason = "waits for 'Schedules', which is not merged yet";
+    assert.deepEqual(section(b, it.id), { section: 'waiting', reason });
+    const two = b.e.create({ title: 'Two', source: 'manual' });
+    await op(b, it.id, 'run_after', 'fx:UID-1', 'fx:2', 'WI-2');
+    assert.deepEqual(b.e.mustItem(it.id).run_after, [{ ref: 'UID-1', source: 'fx' }, { ref: '2', source: 'fx' }, { item: two.id }]);
+    assert.ok(b.hub.describe(b.e.mustItem(it.id)).activity.some((a) => a.text === "changed what it runs after to 'Schedules', 'Number', WI-2"));
+    await op(b, it.id, 'run_after', 'UID-1');
+    await assert.rejects(op(b, it.id, 'run_after', 'UID-9'), refused(400, /'UID-9' is not an item like WI-3, nor the id of a ticket that Towercab knows/));
+    // a failed reading and a restart start nothing
+    await assert.rejects(load('a: ['));
+    await b.close();
+    b = await boot(home);
+    assert.deepEqual(section(b, it.id), { section: 'waiting', reason });
+    const made = (await load('- { ref: UID-1, key: 261228-1227, title: Schedules }\n')).created[0].id;
+    assert.deepEqual(section(b, it.id), { section: 'waiting', reason: `waits for WI-${made}: Schedules` });
+    assert.deepEqual(b.e.create({ title: 'By key', source: 'manual', after: ['261228-1227'] }).run_after, [{ item: made }]);
+    await finish(b, made);
+    await started(b, it.id);
+  } finally {
+    await b.close();
+  }
+});
+
+test('order: an item that wrote a ticket links to itself, and the ticket to its item or page', async () => {
+  const pr = 'https://github.com/me/intents/pull/7';
+  const home = tmpHome(TICKETS, { 'fx/1.yaml': `- { ref: A, title: Export, not_ready: not merged yet, url: "${pr}" }\n- { ref: B, title: Parked, not_ready: parked }\n- { ref: C, title: Merged }\n` });
+  const b = await boot(home);
+  try {
+    for (const [i, ref] of ['A', 'B', 'C', 'new'].entries()) {
+      const it = b.e.create({ title: `Idea ${i + 1}`, source: 'manual' });
+      await b.e.stopDriver(it.id);
+      b.store.patchItem(it.id, { status: 'done', ticket: { source: 'fx', ref } }, b.e.now());
+    }
+    const made = (await loadSource(b.e, 'fx')).created[0].id;
+    const last = b.e.create({ title: 'Last', source: 'manual', after: ['WI-1', 'WI-2', 'WI-3', 'WI-4'] });
+    const { waits_for, runs_after } = b.hub.describe(b.e.mustItem(last.id));
+    assert.deepEqual(waits_for, runs_after);
+    assert.deepEqual(
+      waits_for?.map((w) => [w.id, w.item, w.url, w.wrote && [w.wrote.item, w.wrote.url], w.label]),
+      [
+        ['WI-1', 1, undefined, [null, pr], "WI-1, which wrote 'Export', which is not merged yet"],
+        ['WI-2', 2, undefined, [null, undefined], "WI-2, which wrote 'Parked', which is parked"],
+        ['WI-3', 3, undefined, [made, undefined], `WI-3, which wrote WI-${made}: Merged`],
+        ['WI-4', 4, undefined, undefined, 'WI-4, which wrote a ticket that fx does not list yet'],
+      ],
+    );
+    // the page cuts the label after the id, so the parts must make up the whole
+    for (const w of waits_for ?? []) if (w.wrote) assert.equal(w.label, `${w.id}, which wrote ${w.wrote.label}`);
+    // one that will not finish by itself still comes first
+    await b.e.stopDriver(made);
+    b.e.finish(made, 'cancelled', 'test');
+    assert.match(section(b, last.id).reason, new RegExp(`^waits for WI-3, which wrote WI-${made}, which was cancelled; WI-1`));
+  } finally {
+    await b.close();
+  }
+});
+
+test('order: an id that fits several tickets is refused with their names', async () => {
+  const b = await boot(tmpHome(TICKETS, { 'fx/1.yaml': '- { ref: T-1, title: A, not_ready: parked }\n', 'other/1.yaml': '- { ref: T-1, title: B, not_ready: parked }\n' }));
+  try {
+    await loadSource(b.e, 'fx');
+    await loadSource(b.e, 'other');
+    assert.throws(() => b.e.create({ title: 'x', source: 'manual', after: ['T-1'] }), /'T-1' fits more than one ticket: 'A' \(fx:T-1\), 'B' \(other:T-1\)/);
+    assert.deepEqual(b.e.create({ title: 'x', source: 'manual', after: ['other:T-1'] }).run_after, [{ ref: 'T-1', source: 'other' }]);
+  } finally {
+    await b.close();
+  }
+});
+
+test('order: the page is offered the tickets that have no item yet, with why', async () => {
+  const b = await boot(tmpHome(TICKETS.replace('path: "fx/*.yaml" }', 'path: "fx/*.yaml", accept: "item.ready", accept_reason: "{item.why}" }'), {
+    'fx/1.yaml': '- { ref: A, key: K-1, title: Unmerged, not_ready: not merged yet }\n- { ref: B, title: Parked, why: parked (priority 3) }\n- { ref: C, title: Turned down, not_ready: closed without merging, offer: false }\n- { ref: D, title: Ready, ready: true }\n',
+  }));
+  try {
+    assert.equal('tickets' in b.srv.state(), false);
+    await loadSource(b.e, 'fx');
+    assert.deepEqual(b.srv.state().tickets, [
+      { id: 'fx:A', key: 'K-1', title: 'Unmerged', why: 'not merged yet' },
+      { id: 'fx:B', key: null, title: 'Parked', why: 'parked (priority 3)' },
+    ]);
+    // what the page sends back is taken
+    assert.equal(b.e.create({ title: 'x', source: 'manual', after: ['fx:B'] }).waits, 1);
   } finally {
     await b.close();
   }
