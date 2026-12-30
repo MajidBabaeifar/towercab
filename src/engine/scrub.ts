@@ -1,0 +1,33 @@
+// WF-39: what a plugin says in an error or an answer, without the sign-ins it uses.
+
+import { globRe } from '../sessions.ts';
+
+const HIDDEN = '[hidden]';
+const SECRET_NAME = /token|secret|passw|api_?key|private_?key|credential|authorization/i;
+const PATTERNS: [RegExp, string][] = [
+  // https://user:password@host
+  [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1'],
+  [/(authorization["']?\s*[:=]\s*["']?)(?:\w+\s+)?[^\s"']+/gi, `$1${HIDDEN}`],
+  // with a digit, so "token authentication failed" stays readable
+  [/\b(Bearer|Basic|token)\s+(?=\S*\d)[\w.~+/=-]{8,}/gi, `$1 ${HIDDEN}`],
+  [/([?&;][\w-]*(?:token|key|secret|password|signature)=)[^&\s"']+/gi, `$1${HIDDEN}`],
+  [/\b(?:gh[pousr]_|github_pat_|glpat-|glrt-|lin_api_|lin_oauth_|ATATT|sk-|xox[a-z]-)[\w=-]{8,}/g, HIDDEN],
+];
+
+/** The values of settings whose name says that they are secret, however deep. */
+function secretsIn(v: unknown, named = false): string[] {
+  if (typeof v === 'string') return named ? [v] : [];
+  if (!v || typeof v !== 'object') return [];
+  return Object.entries(v).flatMap(([k, x]) => secretsIn(x, named || SECRET_NAME.test(k)));
+}
+
+/** `options`: the plugin's own; `deny`: the names of environment variables the flow keeps from agents. */
+export function scrub(text: string, options: unknown, deny: string[]): string {
+  const res = deny.map(globRe);
+  const env = Object.entries(process.env).flatMap(([k, v]) => (v && (SECRET_NAME.test(k) || res.some((r) => r.test(k))) ? [v] : []));
+  let out = text;
+  // the longest first, so no part of one is left
+  for (const s of [...env, ...secretsIn(options)].map((x) => x.trim()).filter((x) => x.length >= 6).sort((a, b) => b.length - a.length)) out = out.replaceAll(s, HIDDEN);
+  for (const [re, to] of PATTERNS) out = out.replace(re, to);
+  return out.length > 600 ? `${out.slice(0, 599)}…` : out;
+}

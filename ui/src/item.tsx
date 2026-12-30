@@ -2,7 +2,7 @@
 // then its views: Overview (the digest), Changes (the diff), Artifacts (files made for you), Agents (terminals), History.
 
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { ago, age, api, besideStage, clock, day, go, repoName, span, tokens, type Activity, type Detail, type ItemRepo, type Message, type SessionView, type State, type StepView } from './api.ts';
+import { ago, age, api, besideStage, clock, day, go, repoName, span, tokens, type Activity, type Detail, type ItemRepo, type Message, type SessionView, type State, type StepView, type TicketState } from './api.ts';
 import { ArtifactsView } from './artifacts.tsx';
 import { Md } from './md.tsx';
 import { NeedsCard } from './needs.tsx';
@@ -85,6 +85,31 @@ function OpDialog({ d, state, spec, onClose, reload }: { d: Detail; state: State
   );
 }
 
+/** UI-53: what cancelling an item does to its ticket. */
+const ON_CANCEL: Record<TicketState['on_cancel'], string> = { closes: 'Its ticket closes too.', stays_open: 'Its ticket stays open.', closed_already: 'Its ticket is closed already.' };
+
+/** UI-53: one line about the item's ticket; a badge only when it went wrong. */
+function TicketLine({ d, t, reload }: { d: Detail; t: TicketState; reload: () => void }) {
+  if (!t.text) return null;
+  const again = async () => {
+    await api('POST', `/api/items/${d.id}/op`, { action: 'update_ticket', args: [], reason: 'try again from the app' });
+    toast('Updating the ticket again');
+    reload();
+  };
+  return (
+    <div class="ticket-line facts">
+      {t.state === 'refused' || t.state === 'differs' ? <span class="badge bad">{t.text}</span> : <span>{t.text}</span>}
+      {t.reason && <span class="why">{t.reason}</span>}
+      {t.link && (
+        <a href={t.link.url} target="_blank" rel="noreferrer">
+          {t.link.label} ↗
+        </a>
+      )}
+      {t.retry && <Act onAct={again}>Try again</Act>}
+    </div>
+  );
+}
+
 function opSpecs(d: Detail, state: State | null): OpSpec[] {
   const stages = d.progress.map((p) => p.phase);
   const stageIds = [...new Set(d.steps.map((s) => s.stage))];
@@ -102,7 +127,7 @@ function opSpecs(d: Detail, state: State | null): OpSpec[] {
   if (levels.length) out.push({ action: 'set_autonomy', title: 'Change its level', text: 'The level decides which approvals wait for you.', arg: { label: 'Level', value: levels.includes(d.autonomy) ? d.autonomy : '', options: levels.map((l) => ({ id: l, label: notes[l] ? `${l}: ${notes[l]}` : l })) }, confirm: 'Change level', done: 'Level changed' });
   out.push({ action: 'upgrade', title: 'Use the latest flow', text: 'Moves this item onto the newest version of your flow file, keeping its place.', confirm: 'Use latest flow', done: 'Uses the latest flow' });
   out.push({ action: 'note', title: 'Add a note', text: 'A note for yourself and the agents, kept in the history.', arg: { label: 'Note', placeholder: 'What should be remembered?' }, confirm: 'Add note', done: 'Note added' });
-  out.push({ action: 'cancel', title: 'Cancel this item', text: 'Stops its agents and ends the item. Its branch and any pull request stay as they are.', confirm: 'Cancel item', done: 'Cancelled', danger: true });
+  out.push({ action: 'cancel', title: 'Cancel this item', text: `Stops its agents and ends the item. Its branch and any pull request stay as they are.${d.ticket ? ` ${ON_CANCEL[d.ticket.on_cancel]}` : ''}`, confirm: 'Cancel item', done: 'Cancelled', danger: true });
   return out;
 }
 
@@ -225,6 +250,7 @@ function Header({ d, state, reload, now }: { d: Detail; state: State | null; rel
           ))}
       </div>
       {d.repos && <Repos repos={d.repos} />}
+      {d.ticket && <TicketLine d={d} t={d.ticket} reload={reload} />}
       <Stepper progress={d.progress} />
       {spec && <OpDialog d={d} state={state} spec={spec} onClose={() => setSpec(null)} reload={reload} />}
     </header>

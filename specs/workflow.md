@@ -360,7 +360,8 @@ name, without a list in the flow.
 
 - `sources.<source>`: `title`, `description`, `repo` (a fixed repository), `ask_for` (what New item
   asks for besides the request: `repo`, `autonomy`; both, or only `autonomy` with a fixed `repo`, when
-  left out); or `plugin: <file>` with `check_every` (at least 1m, ENG-21). A source is in the
+  left out); or `plugin: <file>` with `check_every` (at least 1m, ENG-21) and `options`, settings by
+  name that only the plugin knows. A source is in the
   `starts_from` of exactly one flow.
 - A plugin's ticket may carry `autonomy` (a level name; blank or null is no level, so the default)
   and `refuse_reason` (non-empty keeps it out and is shown, CLI-5); neither needs a line in the flow.
@@ -472,12 +473,12 @@ A source may say which of its other tickets a ticket runs after, and Towercab ma
   gives a ticket, or its `key` when it has no `ref`. The list also stays readable as `item.after`,
   for example in `accept`. A value that is not a list is a field like any other.
 - An id counts as finished when its item is finished, or when it has no item and the source no
-  longer lists it. A listed ticket without an item (not ready, WF-38, or refused by `accept`) keeps the
+  longer lists it or says that it was finished (WF-41). A listed ticket without an item (not ready, WF-38, or refused by `accept`) keeps the
   item waiting. What a source listed is kept from its last reading that worked (`meta`), so a failed
   check or a restart starts nothing early.
-- A ticket whose order goes in a circle is refused with the reason (CLI-5). A ticket that already has
-  an item is not read again, so a later change of its `after` does not reach the item; the person
-  can change it there (ENG-34).
+- A ticket whose order goes in a circle is refused with the reason (CLI-5). When the source's plugin
+  takes changes back (WF-39), a later change of `after` reaches an item that still waits (ENG-47).
+  Without that it does not, and the person can change the order on the item (ENG-34).
 - Verified by: `sources: a ticket brings its order`, `sources: a listed ticket without an item keeps the other waiting`,
   `sources: tickets in a circle are refused`
 
@@ -535,6 +536,64 @@ after it, and that work says what it waits for.
 - Verified by: `sources: a ticket that is not ready holds back later work and never becomes an item`,
   `sources: a listed ticket without an item keeps the other waiting`
 
+### WF-39 · A plugin can take changes back
+
+A source's plugin can carry what happens to an item back to its ticket.
+
+- Next to `load` the plugin exports `update(options, change, ctx)` and `handles`, the list of the
+  changes it understands (WF-40). A name in `handles` that Towercab does not know is an error that
+  lists the known ones. A plugin without `update` works as before.
+- `change`: `id` (the same on every try), `what`, `reason`, `at`, `asked_again` (how often the person
+  chose Try again), `ticket` (as Towercab last read it, with `closed` as in WF-41 or null) and `item`: `id`, `title`, `level`, `after` (a
+  list of `{ref, item, title}`, `ref` null for an item from elsewhere) and `pull_requests` (addresses).
+- `ctx`: `home`, `mode` and `signal`, which is aborted when the call takes too long or Towercab
+  stops. `load` gets the same, and `open` (WF-41).
+- The answer is `done`, `on_its_way`, `conflict` or `refused`, as a word or as `{state, link, reason,
+  ticket}`. `link` is used only when it is a web address. `ticket`, with `done`, is the ticket as it
+  is after the change, so the next change is compared with that. Any other answer is an error (ENG-45).
+- A sign-in never reaches Towercab's records or messages: the plugin's errors, reasons and links are
+  kept without the values of secret settings and variables, passwords in addresses and known kinds of tokens.
+- With mock agents nothing is sent. Towercab names no tracker and ships no plugin for one;
+  `docs/plugins.md` explains how to write one, and `examples/plugin` keeps its tickets in a file.
+- Verified by: `tickets: the example plugin takes back every change`,
+  `tickets: a change says what, why and for which item`,
+  `tickets: a plugin says which changes it handles, and one without update works as before`,
+  `tickets: changes that follow each other quickly are no conflict`,
+  `tickets: with mock agents nothing is written`, `tickets: a sign-in of a plugin is in no message or record`,
+  `tickets: a version 3 source gives its plugin options`
+
+### WF-40 · The changes Towercab reports
+
+Towercab reports a short, fixed list of changes, and the plugin decides how each looks in the tracker.
+
+- `started` (the item enters its first stage of the flow), `finished`, `closed` (cancelled or
+  dropped, with the reason), `reopened`, `level_changed`, `order_changed`.
+- A change that the plugin does not handle stays on the item only.
+- `start_now` (ENG-34) never changes the order in the tracker: `item.after` still has it.
+- When a ticket has more than one item, it is not closed while one of them is open, and one finished
+  item makes it `finished`.
+- Verified by: `tickets: the example plugin takes back every change`,
+  `tickets: Start now leaves the order of the ticket alone`,
+  `tickets: one finished item makes the ticket finished, and an open one keeps it open`
+
+### WF-41 · A closed ticket says how it ended
+
+A ticket that is closed says whether it was finished or dropped, and only a finished one lets later
+work start.
+
+- A ticket may have `closed`: `finished`, `dropped` or `unknown`. With a plugin that has `update`, any
+  other value than empty counts as `unknown`; without, it is a field like any other.
+- A closed ticket never becomes an item; `tcb load` counts it under `closed`.
+- An item that runs after a dropped or unknown one keeps waiting, and the reason says so: `waits for
+  'Sign in', which was dropped`, or `which was closed without saying whether it was finished`. A closed
+  ticket is not in the list to pick from (UI-51). When the ticket has an item, the state of that item counts.
+- `load` gets `ctx.open`: the tickets that Towercab has open items for, as last read, so a plugin that
+  lists only open tickets can look those up. A ticket that is merely missing closes nothing.
+- Verified by: `tickets: a closed ticket makes no item, and only a finished one lets later work start`,
+  `tickets: load gets the open tickets, and a missing one closes nothing`,
+  `tickets: a ticket that an item wrote may be closed when it is first listed`,
+  `tickets: work that waited stays waiting when what it waited for was dropped`
+
 ### WF-42 · A step names its artifacts
 
 An agent or script step of a version 3 flow can say which files it makes for the person, and Towercab
@@ -554,6 +613,7 @@ keeps those (ENG-48).
 ## Out of scope
 
 - Migrating items between workflow versions.
+- Making a ticket from a new item; bringing notes, comments or attachments to a ticket; webhooks.
 
 ## Decisions
 

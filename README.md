@@ -125,6 +125,7 @@ free. Agents run through your own Claude Code, so their usage counts against you
 - [The flow file and its terms](docs/flow-file.md)
 - [The page](docs/page.md), also from a shell
 - [Observability](docs/observability.md), and your own [Grafana](docs/grafana/README.md)
+- [Writing a plugin](docs/plugins.md) for your tracker
 - [Checking a flow on pull requests](docs/check-on-pull-requests.md)
 - [Safety](docs/safety.md)
 - [How Towercab compares](docs/compare.md)

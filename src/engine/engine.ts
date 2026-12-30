@@ -16,12 +16,12 @@ import { findRepo, GhCli, type GitHubApi, mergePullRequest, openPullRequest, typ
 import type { ActorDef, AgentActor, Diagnostic, Edge, EdgeTarget, GateCond, ScriptActor, StageDef, StepDef, Workflow } from '../config/types.ts';
 import { evalExpr } from '../expr.ts';
 import { filterEnv, type Sessions } from '../sessions.ts';
-import { FINAL, type Decision, type Item, type ItemRepo, type SessionRow, type StepRun, type Store } from '../store.ts';
+import { type Ended, FINAL, type Decision, type Item, type ItemRepo, type SessionRow, type StepRun, type Store } from '../store.ts';
 import type { Clock } from '../util/clock.ts';
 import { baseRef, checkoutNames, DEFAULT_HOSTS, isCached, repoNames, resolveRepo, syncRepo, type RepoConfig } from '../repos.ts';
 import { findBwrap, planSandbox, type Probe, probeSandbox, sandboxArgv } from '../sandbox.ts';
 import { branchName, createWorkspace, diff, git, headCommit, isGitRepo, mergeBase, noPushEnv, removeWorkspace } from '../workspace.ts';
-import { computeName, exprEnv, fillReason, itemView, renderTemplate, resolveRef } from './context.ts';
+import { computeName, exprEnv, fillReason, itemView, levelFrom, renderTemplate, resolveRef } from './context.ts';
 import { FactsPoller } from './facts-poller.ts';
 import { GitHubWatch } from './github-watch.ts';
 import { Meter } from './meter.ts';
@@ -29,6 +29,7 @@ import { Poller } from './poller.ts';
 import type { ReadProcesses } from '../processes.ts';
 import { Scheduler } from './scheduler.ts';
 import { circle, isWaiting, parseAfter, pendingOf, recognise } from './order.ts';
+import { reasonOf, Tickets } from './tickets.ts';
 import { claudeAllowRules, HARMLESS, type CommandPolicy } from '../commands.ts';
 import { atPrompt, TALK_QUIET_MS } from './ops.ts';
 import { checkAll, mergeAll, notPushed, openAll, type Part, repoStates, type RepoState } from './together.ts';
@@ -195,6 +196,8 @@ export class Engine extends EventEmitter {
   admission: Admission;
   /** ENG-21 */
   poller: Poller;
+  /** ENG-45..ENG-47 */
+  tickets: Tickets;
   /** ENG-23 */
   scheduler: Scheduler;
   /** MET-49 */
@@ -227,6 +230,7 @@ export class Engine extends EventEmitter {
     this.gitTimeoutMs = o.gitTimeoutMs;
     this.admission = new Admission(4);
     this.poller = new Poller(this);
+    this.tickets = new Tickets(this);
     this.scheduler = new Scheduler(this);
     this.meter = new Meter(this, o.readProcesses);
     this.watch = new GitHubWatch(this);
@@ -261,6 +265,7 @@ export class Engine extends EventEmitter {
     this.admission.pump();
     this.admission.pump();
     this.pruneArtifacts();
+    if (this.tickets.running) this.tickets.refresh();
     this.changed();
     return { ok: true, version: id, diagnostics: r.diagnostics };
   }
@@ -326,19 +331,7 @@ export class Engine extends EventEmitter {
     const fields: Record<string, unknown> = { priority: source.defaults.priority, ...(input.fields ?? {}) };
     // autonomy: explicit, else from a label or field, else the default
     // ENG-29: a blank level is no level
-    let autonomy = input.autonomy?.trim() || undefined;
-    if (!autonomy && source.autonomy_from?.label) {
-      const re = new RegExp(source.autonomy_from.label);
-      for (const l of labels) {
-        const m = re.exec(l);
-        if (m) {
-          autonomy = m[1] ?? m[0];
-          break;
-        }
-      }
-    }
-    const fromField = source.autonomy_from?.field ? fields[source.autonomy_from.field] : undefined;
-    if (!autonomy && fromField !== undefined && fromField !== null && String(fromField).trim()) autonomy = String(fromField).trim();
+    let autonomy = input.autonomy?.trim() || levelFrom(source, labels, fields);
     // CLI-5: the reason may name the ticket's own fields; a ticket without them gets the fixed sentence
     const refuse = (fallback: string, view: Record<string, unknown>) =>
       new Error(`refused: ${(source.accept_reason !== undefined && fillReason(source.accept_reason, view)) || fallback}`);
@@ -860,10 +853,15 @@ export class Engine extends EventEmitter {
       this.block(item.id, `visit cap ${def.max_visits} reached for stage ${stage}`);
       return 'blocked';
     }
-    this.store.setVisits(item.id, stage, count);
-    const entry = this.store.addTrail(item.id, stage, count, reason, this.now());
-    this.store.patchItem(item.id, { stage, entry, step_idx: 0, gate_idx: 0, ...this.stageBase(this.mustItem(item.id)) }, this.now());
-    this.event(item.id, 'stage', { stage, visit: count, reason });
+    this.store.tx(() => {
+      // WF-40: work starts with the first stage of its own; Towercab's (the interview) is no work on the ticket
+      const starts = !stage.startsWith('@') && this.store.trail(item.id).every((t) => t.stage.startsWith('@') || (FINAL as string[]).includes(t.stage));
+      this.store.setVisits(item.id, stage, count);
+      const entry = this.store.addTrail(item.id, stage, count, reason, this.now());
+      this.store.patchItem(item.id, { stage, entry, step_idx: 0, gate_idx: 0, ...this.stageBase(this.mustItem(item.id)) }, this.now());
+      if (starts) this.tickets.note(item.id, 'started', 'Work on it started.');
+      this.event(item.id, 'stage', { stage, visit: count, reason });
+    });
     return 'entered';
   }
 
@@ -1095,8 +1093,12 @@ export class Engine extends EventEmitter {
     const closed = await this.waitDecision(d, signal);
     const cur = this.mustItem(item.id);
     if (closed.choice && !levels.includes(cur.autonomy)) {
-      this.store.patchItem(item.id, { autonomy: closed.choice }, this.now());
-      this.event(item.id, 'level_picked', { from: item.autonomy, to: closed.choice });
+      const to = closed.choice;
+      this.store.tx(() => {
+        this.store.patchItem(item.id, { autonomy: to }, this.now());
+        this.tickets.note(item.id, 'level_changed', `You picked the level ${to}.`);
+        this.event(item.id, 'level_picked', { from: item.autonomy, to });
+      });
     }
   }
 
@@ -1110,11 +1112,16 @@ export class Engine extends EventEmitter {
     this.event(id, 'blocked', { reason });
   }
 
-  finish(id: number, status: 'done' | 'dropped' | 'cancelled', reason: string) {
-    this.store.patchItem(id, { status, blocked_reason: null }, this.now());
-    for (const d of this.store.openDecisions(id)) this.store.closeDecision(d.id, null, 'item finished', this.now());
-    this.store.addTrail(id, status, 0, reason, this.now());
-    this.event(id, status === 'done' ? 'done' : status, { reason });
+  /** `byTicket`: its ticket was closed (ENG-47), so there is nothing to tell the tracker; the caller looks at what waits. */
+  finish(id: number, status: 'done' | 'dropped' | 'cancelled', reason: string, byTicket = false) {
+    this.store.tx(() => {
+      this.store.patchItem(id, { status, blocked_reason: null }, this.now());
+      for (const d of this.store.openDecisions(id)) this.store.closeDecision(d.id, null, 'item finished', this.now());
+      this.store.addTrail(id, status, 0, reason, this.now());
+      const what = status === 'done' ? 'finished' : 'closed';
+      if (!byTicket) this.tickets.note(id, what, reasonOf(what, reason));
+      this.event(id, status === 'done' ? 'done' : status, { reason });
+    });
     // REPO-4: a cached repository's worktree goes; the branch stays in the cache
     const it = this.mustItem(id);
     if (it.repos.length) this.removeCheckouts(it, (r) => isCached(r.repo, this.runDir));
@@ -1128,7 +1135,7 @@ export class Engine extends EventEmitter {
       }
     }
     this.pruneArtifacts();
-    if (status === 'done') this.releaseWaiting();
+    if (status === 'done' && !byTicket) this.releaseWaiting();
   }
 
   /** REPO-4, REPO-8: the checkouts `which` picks go, and the workspace with the last of them. */
@@ -2220,6 +2227,7 @@ export class Engine extends EventEmitter {
     this.event(d.item_id, 'decided', { decision: d.id, kind: d.kind, ref: d.ref, choice, comment: comment ?? null });
     this.waiters.get(d.id)?.(closed);
     this.waiters.delete(d.id);
+    if (d.kind === 'ticket') void this.tickets.answer(d.item_id, choice, d.data.closed as Ended).catch((e: unknown) => this.block(d.item_id, `internal error: ${(e as Error).message}`));
     return closed;
   }
 
@@ -2379,6 +2387,7 @@ export class Engine extends EventEmitter {
     }
     for (const it of this.store.items()) if (it.status === 'active') this.startDriver(it.id);
     this.releaseWaiting();
+    this.tickets.start();
     this.poller.start();
     this.scheduler.start();
     this.meter.start();
@@ -2390,7 +2399,7 @@ export class Engine extends EventEmitter {
     this.stopping = true;
     this.store.closeWaits(this.now());
     this.meter.stop();
-    await Promise.all([this.poller.stop(), this.facts.stop(), this.watch.stop()]);
+    await Promise.all([this.tickets.stop(), this.poller.stop(), this.facts.stop(), this.watch.stop()]);
     this.scheduler.stop();
     const ds = [...this.drivers.values()];
     for (const d of ds) d.ac.abort(new Aborted());

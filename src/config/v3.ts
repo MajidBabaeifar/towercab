@@ -381,13 +381,15 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
       sources[sid] = readSchedule(s, p, sid, src, flow, Object.keys(stages[route?.stages[0] ?? '']?.needs ?? {}), levels);
       continue;
     }
-    s.keys(p, src, ['title', 'description', 'repo', 'ask_for', 'plugin', 'check_every', 'every'], who);
+    s.keys(p, src, ['title', 'description', 'repo', 'ask_for', 'plugin', 'options', 'check_every', 'every'], who);
     const plugin = s.text([...p, 'plugin'], src.plugin, `${who}: plugin`);
     if (plugin) {
       if (isAbsolute(plugin) || relative(home, resolve(home, plugin)).startsWith('..')) s.say([...p, 'plugin'], 'E106', `${who}: the plugin must be a file in the flow's folder.`);
       else if (!existsSync(resolve(home, plugin))) s.say([...p, 'plugin'], 'E104', `${who}: there is no file ${plugin} in the flow's folder.`);
       if (src.ask_for !== undefined) s.say([...p, 'ask_for'], 'E103', `${who} is a plugin, so nothing asks for anything: remove ask_for.`);
     } else if (src.check_every !== undefined) s.say([...p, 'check_every'], 'E103', `${who} has no plugin to check: remove check_every.`);
+    // WF-39: how a change looks in the tracker is the plugin's and its options' business
+    if (src.options !== undefined && (!plugin || !isObj(src.options))) s.say([...p, 'options'], 'E103', plugin ? `${who}: options must be settings by name, as its plugin knows them.` : `${who} has no plugin to give options to: remove options.`);
     const poll = s.duration([...p, 'check_every'], src.check_every, `check_every of the source '${sid}'`);
     if (poll && parseDuration(poll) < 60_000) s.say([...p, 'check_every'], 'E111', `${who}: check_every must be at least 1m.`);
     const repo = s.text([...p, 'repo'], src.repo, `${who}: repo`);
@@ -403,6 +405,7 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
       description: s.text([...p, 'description'], src.description, `${who}: description`),
       choose: askFor.filter((a) => a === 'repo' || a === 'autonomy') as SourceDef['choose'],
       module: plugin,
+      options: plugin && isObj(src.options) ? src.options : undefined,
       // WF-27: a plugin's ticket may carry its level and a reason that keeps it out
       autonomy_from: plugin ? { field: 'autonomy' } : undefined,
       require_autonomy: false,

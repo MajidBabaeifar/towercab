@@ -23,6 +23,7 @@ The CLI covers serving, checking, listing, creating, attaching and deciding.
 - `serve [--port] [--open] [--time-scale f] [--adapter-override a=mock] [--workflow f]`,
   `validate [--workflow f] [--format github]` (CLI-14), `doctor [--workflow f]` (CLI-8), `reload`, `status`, `items [--section] [--stage] [--status] [--all]` (CLI-13),
   `show <item>`, `create --title T [...]` / `create --line "a3 KEY title"`, `load <source> [--repo name]` (CLI-6; a version 3 schedule starts its task now, ENG-31),
+  `sync <source> [--yes]` (CLI-20),
   `attach <item|session> [--child step] [--ro]` (Ctrl-] detaches),
   `answer <item> "text" [--decision n]` (to the agent that asked, else the one working, UI-16),
   `interview <item> field=value ...` (what an item needs before work starts, ENG-16),
@@ -67,7 +68,7 @@ A plain Claude Code session can learn to drive tcb without extra setup.
   before. With no `accept_reason`, or when a field it names is missing or empty on the ticket, the
   reason is tcb's own: `does not match <source>.accept`, or `<source> items need an autonomy level`
   for `require_autonomy`.
-- `tcb load` prints `refused <ref>: <reason>` for each refused ticket; `--json` returns them in
+- `tcb load` says how many tickets were closed already (WF-41), prints `refused <ref>: <reason>` for each refused ticket; `--json` returns them in
   `refused: [{ref, reason}]`.
 - Verified by: `sources: a refused ticket gives its own reason`, `cli: load prints why each ticket was refused`
 
@@ -276,6 +277,20 @@ The command line sets and shows what an item runs after (ENG-32).
 - `tcb load` lists tickets that are not ready (WF-38) with their id and why, and `tcb show` gives the
   link of a ticket that the item waits for.
 - Verified by: `cli: --after and run_after take a ticket that has no item yet`
+
+### CLI-20 · Older tickets brought in line
+
+`tcb sync <source>` lists the tickets that are still open though their items ended, and closes them
+only after you say yes.
+
+- It reads the source at once, without making items. Each line has the ticket, its title, the item and
+  whether it will be `finished` or `closed without finishing`. With several items for one ticket, one
+  finished item makes it finished; a ticket with an open item is left out.
+- It asks `[y/N]`. Without a terminal to ask in it changes nothing, unless `--yes` is given. `--json` prints `{tickets, sent}` and never asks.
+- Only the tickets it listed are changed, by the source's plugin as in ENG-45. Turning the feature on
+  sends nothing about earlier items by itself.
+- A source whose plugin takes no changes back, and a server with mock agents, get a sentence that says so.
+- Verified by: `cli: sync lists the open tickets of ended items, and changes them only after yes`
 
 ### CLI-21 · The server belongs to no other program
 

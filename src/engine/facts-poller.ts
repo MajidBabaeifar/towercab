@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import type { FactsDef } from '../config/types.ts';
 import type { OutsideFact } from '../store.ts';
 import type { Engine } from './engine.ts';
+import { scrub } from './scrub.ts';
 import { importPlugin } from './sources.ts';
 
 export const FACT_KINDS = ['incident', 'finding'];
@@ -105,7 +106,7 @@ export class FactsPoller {
       });
     } catch (err) {
       if (this.e.stopping) return;
-      const why = (err as Error).message;
+      const why = scrub((err as Error).message, d.options, this.e.global().security.env_deny);
       if (why !== before.error) console.error(`tcb: the facts '${d.id}' could not be read: ${why}`);
       this.note(d.id, { at: before.at, error: why });
     }

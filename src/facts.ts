@@ -406,8 +406,8 @@ export function loadFacts(store: Store, now: number): Facts {
       .all() as Row[]
   ).map((e) => ({ item: num(e.item_id), ts: num(e.ts), type: String(e.type), data: json<Record<string, unknown>>(e.data, {}) }));
   const eventsOf = byKey(events, (e) => e.item);
-  // ENG-34: when a task starts is no help with its work
-  const ORDERING = ['run_after', 'start_now'];
+  // ENG-34, ENG-45: when a task starts, or its ticket, is no help with its work
+  const ORDERING = ['run_after', 'start_now', 'update_ticket'];
   const reorders = (e: { type: string; data: Record<string, unknown> }) => e.type === 'op' && String(e.data.by ?? '').startsWith('owner') && ORDERING.includes(String(e.data.action));
   const ownerOp = (e: { type: string; data: Record<string, unknown> }) =>
     e.type === 'op' && String(e.data.by ?? '').startsWith('owner') && !['note', 'name', 'upgrade', ...ORDERING].includes(String(e.data.action));
@@ -420,8 +420,8 @@ export function loadFacts(store: Store, now: number): Facts {
     choices: json<string[]>(d.choices, []),
     choice: d.choice == null ? null : String(d.choice),
     comment: d.comment == null ? null : String(d.comment),
-    /** false for a wait step that polls a system, not the person */
-    person: d.kind !== 'wait' || json<{ on?: string }>(d.data, {}).on === 'person',
+    /** false for a wait step that polls a system, and for a closed ticket (ENG-47), beside which work goes on */
+    person: (d.kind !== 'wait' && d.kind !== 'ticket') || json<{ on?: string }>(d.data, {}).on === 'person',
     created: num(d.created_at),
     closed: d.closed_at == null ? null : num(d.closed_at),
   }));

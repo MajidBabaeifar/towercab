@@ -574,6 +574,8 @@ export class Hub {
       waits_for: isWaiting(item) ? pendingOf(this.e.store, item) : undefined,
       runs_after: item.run_after.length ? afterOf(this.e.store, item) : undefined,
       waited_by: some(waitedBy(this.e.store, item.id)),
+      // UI-53: only on items made from a ticket
+      ticket: this.e.tickets.view(item) ?? undefined,
       coordinator: { configured: !!this.e.global().coordinator, started: !!this.e.store.session(this.coordId(item.id)) },
       usage: this.usage(sessions),
       created_at: item.created_at,

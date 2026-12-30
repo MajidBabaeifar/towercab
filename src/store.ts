@@ -97,7 +97,7 @@ export interface StepRun {
 export interface Decision {
   id: number;
   item_id: number;
-  kind: 'approval' | 'person' | 'held' | 'talk' | 'proposal' | 'question' | 'complete' | 'wait';
+  kind: 'approval' | 'person' | 'held' | 'talk' | 'proposal' | 'question' | 'complete' | 'wait' | 'ticket';
   stage: string | null;
   visit: number | null;
   entry: number | null;
@@ -231,6 +231,45 @@ export interface ArtifactRow {
   created_at: number;
 }
 
+/** WF-41: how a closed ticket ended, as its source says. */
+export type Ended = 'finished' | 'dropped' | 'unknown';
+
+/** ENG-47: a ticket as its source gave it the last time it was read. */
+export interface TicketRow {
+  source: string;
+  ref: string;
+  ticket: Record<string, unknown>;
+  /** null while it is open */
+  closed: Ended | null;
+  /** what the ticket and its item both changed, so neither was overwritten */
+  differs: string[];
+  /** ENG-47: how Towercab's own last change left it, so that never comes back as news */
+  told: Ended | 'open' | null;
+  /** ENG-45: the order its item had before Start now, which the ticket keeps */
+  kept_order: RunAfter[] | null;
+}
+
+/** ENG-45: the newest change to send for one part of a ticket (how it ended, that work goes on, level, order). */
+export interface TicketChange {
+  /** stays the same on every try */
+  id: string;
+  source: string;
+  ref: string;
+  part: 'end' | 'work' | 'level' | 'order';
+  item_id: number;
+  what: string;
+  reason: string;
+  at: number;
+  state: 'waiting' | 'on_its_way' | 'done' | 'conflict' | 'refused';
+  link: string | null;
+  /** why it was refused, or what went wrong at the last try */
+  why: string | null;
+  tries: number;
+  next_at: number;
+  /** how often the person asked to try it again */
+  again: number;
+}
+
 const HOUR = 3_600_000;
 /** MET-50: readings by the minute this long, then by the hour, then gone */
 export const MINUTES_KEPT = 48 * HOUR;
@@ -292,6 +331,10 @@ CREATE TABLE IF NOT EXISTS outside_facts (
 CREATE TABLE IF NOT EXISTS artifacts (
   id TEXT PRIMARY KEY, item_id INTEGER, step TEXT, repo TEXT, path TEXT, size INTEGER, kind TEXT, state TEXT, created_at INTEGER);
 CREATE INDEX IF NOT EXISTS artifacts_item ON artifacts (item_id);
+CREATE TABLE IF NOT EXISTS tickets (source TEXT, ref TEXT, ticket TEXT, closed TEXT, differs TEXT DEFAULT '[]', told TEXT, kept_order TEXT, PRIMARY KEY (source, ref));
+CREATE TABLE IF NOT EXISTS ticket_changes (
+  id TEXT, source TEXT, ref TEXT, part TEXT, item_id INTEGER, what TEXT, reason TEXT, at INTEGER, state TEXT, link TEXT, why TEXT,
+  tries INTEGER DEFAULT 0, next_at INTEGER DEFAULT 0, again INTEGER DEFAULT 0, PRIMARY KEY (source, ref, part));
 CREATE INDEX IF NOT EXISTS waits_open ON waits (ended_at) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS items_status ON items (status);
 CREATE INDEX IF NOT EXISTS items_ref ON items (source, source_ref);
@@ -309,9 +352,10 @@ const JSON_COLS: Record<string, string[]> = {
   decisions: ['choices', 'data'],
   sessions: ['flags'],
   pull_requests: ['added'],
+  tickets: ['ticket', 'differs'],
 };
 
-const LISTS = ['labels', 'choices', 'run_after', 'repos', 'added'];
+const LISTS = ['labels', 'choices', 'run_after', 'repos', 'added', 'differs'];
 const NULLABLE = ['ticket'];
 
 function decode<T>(table: string, row: Record<string, unknown> | undefined): T | undefined {
@@ -327,6 +371,7 @@ export class Store {
   db: DatabaseSync;
   private statements = new Map<string, StatementSync>();
   private kept = new Map<number, Map<string, unknown>>();
+  private inTx = false;
   constructor(file: string) {
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
@@ -344,8 +389,11 @@ export class Store {
   close() {
     this.db.close();
   }
+  /** All of it is written or nothing; inside another `tx` it is part of that one. */
   tx<T>(fn: () => T): T {
+    if (this.inTx) return fn();
     this.db.exec('BEGIN');
+    this.inTx = true;
     try {
       const r = fn();
       this.db.exec('COMMIT');
@@ -354,6 +402,8 @@ export class Store {
       this.db.exec('ROLLBACK');
       this.kept.clear();
       throw e;
+    } finally {
+      this.inTx = false;
     }
   }
   /** The statement for this SQL, prepared once. */
@@ -475,6 +525,10 @@ export class Store {
   }
   itemForRef(source: string, ref: string): Item | undefined {
     return this.one<Item>('items', 'SELECT * FROM items WHERE source = ? AND source_ref = ? ORDER BY id DESC LIMIT 1', source, ref);
+  }
+  /** Every item made from this ticket, the oldest first. */
+  itemsForRef(source: string, ref: string): Item[] {
+    return this.all<Item>('items', 'SELECT * FROM items WHERE source = ? AND source_ref = ? ORDER BY id', source, ref);
   }
   patchItem(id: number, patch: Partial<Item>, now: number) {
     this.update('items', 'id', id, { ...patch, updated_at: now });
@@ -693,6 +747,34 @@ export class Store {
        AND id IN (SELECT item_id FROM artifacts WHERE state = 'kept')
        ORDER BY (SELECT MAX(t.id) FROM trail t WHERE t.item_id = items.id) DESC`,
     ).all() as never;
+  }
+
+  // tickets and what is to be told to their source (ENG-45..ENG-47)
+  ticket(source: string, ref: string): TicketRow | undefined {
+    const r = this.one<TicketRow>('tickets', 'SELECT * FROM tickets WHERE source = ? AND ref = ?', source, ref);
+    return r && { ...r, kept_order: r.kept_order ? (JSON.parse(String(r.kept_order)) as RunAfter[]) : null };
+  }
+  putTicket(t: TicketRow) {
+    this.put('tickets', { ...t, kept_order: t.kept_order ? JSON.stringify(t.kept_order) : null });
+  }
+  ticketChanges(source: string, ref: string): TicketChange[] {
+    return this.sql('SELECT * FROM ticket_changes WHERE source = ? AND ref = ? ORDER BY at, part').all(source, ref) as never;
+  }
+  /** What a source has still to be told, or to be asked about, the oldest first. */
+  unsettledChanges(source: string): TicketChange[] {
+    return this.sql("SELECT * FROM ticket_changes WHERE source = ? AND state IN ('waiting', 'on_its_way') ORDER BY at, CASE part WHEN 'end' THEN 0 WHEN 'work' THEN 1 ELSE 2 END").all(source) as never;
+  }
+  /** Replaces what was still to be sent for the same part of the ticket. */
+  putTicketChange(c: TicketChange) {
+    this.put('ticket_changes', { ...c });
+    this.touch(c.item_id);
+  }
+  /** Changes nothing when a newer change has taken this one's place. */
+  patchTicketChange(id: string, patch: Partial<TicketChange>) {
+    this.update('ticket_changes', 'id', id, patch);
+  }
+  dropTicketChange(id: string) {
+    this.run('DELETE FROM ticket_changes WHERE id = ?', id);
   }
 
   // readings (MET-50)

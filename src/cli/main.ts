@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { WebSocket } from 'ws';
 import { flowSize, formatDiagnostic, loadWorkflowFile } from '../config/load.ts';
 import { Engine } from '../engine/engine.ts';
@@ -74,6 +75,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   create --title T [--key K] [--autonomy a2] [--label l] [--repo p] [--workflow w] [--source s] [--after item ...]
                                                           (--repo a,b: several repositories, the main one first)
   create --line "a3 KEY title" [--after item ...]         (--after: starts when that item, or ticket without an item yet, is finished; may be repeated)
+  sync <source> [--yes]                                   (close the tickets of items that ended; lists them and asks first)
   load <source> [--repo p]                                (a version 3 schedule: starts its task now)
   attach <item|session> [--child step] [--ro]             (Ctrl-] detaches)
   answer <item> "text" [--decision n]                     (to the agent that asked, or the one working)
@@ -83,6 +85,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   op <item> <action> [args...] --reason r [--carry n=ref] [--to stage] [--if verdict_pass|always] [--rev n]
   op <item> run_after [item ...] --reason r               (items, or ids of tickets without an item yet; none: it starts)
   op <item> start_now --reason r                          (start a waiting item without waiting any longer)
+  op <item> update_ticket --reason r                      (tell its ticket again what was refused)
   op --all upgrade --reason r                             (every active item to the latest flow)
   stats [--flow f] [--level l] [--repo r] [--agent a] [--since 30d] [--change]   (where the flow is stuck and why, as the Observability tab shows it; --change: since the flow last changed)
   log <item> [-f] | diff <item> [--attempt] [--stat] | purge <item> --yes
@@ -163,6 +166,8 @@ type ItemDetail = {
   waits_for?: unknown[];
   runs_after?: { label: string; finished: boolean; url?: string; wrote?: { url?: string } }[];
   waited_by?: { id: string; title: string }[];
+  /** UI-53 */
+  ticket?: { text: string | null; reason: string | null; link: { url: string } | null; retry: boolean };
 };
 
 export function bar(p: { state: string; gate: boolean }[]): string {
@@ -418,6 +423,8 @@ export async function main(argv: string[]): Promise<number> {
           `section: ${d.section} — ${d.reason}`,
           ...(d.runs_after ? ['runs after:', ...d.runs_after.map((x) => `  ${x.label}${x.finished ? ' (finished)' : (x.url ?? x.wrote?.url) ? ` (${x.url ?? x.wrote?.url})` : ''}`)] : []),
           ...(d.waited_by ? ['waits for this:', ...d.waited_by.map((x) => `  ${x.id}: ${x.title}`)] : []),
+          ...(d.ticket?.text ? [`ticket: ${d.ticket.text}${d.ticket.reason ? `: ${d.ticket.reason}` : ''}${d.ticket.link ? ` (${d.ticket.link.url})` : ''}`] : []),
+          ...(d.ticket?.retry ? [`  try again: tcb op ${d.id} update_ticket --reason "try again"`] : []),
           'steps:',
           ...d.steps.slice(-10).map((s) => `  ${s.stage}#${s.visit} ${s.step} try ${s.attempt}: ${s.status}${s.outcome ? ` (${s.outcome})` : ''}${s.error ? ` — ${s.error}` : ''}`),
           ...(d.open.length ? ['open decisions:', ...d.open.map((o) => `  [${o.id}] ${o.kind} ${o.ref}: ${o.choices.join(' | ')}`)] : []),
@@ -442,9 +449,34 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'load': {
       if (!rest[0]) throw new Usage('load <source> [--repo p]');
-      const r = (await api(home, 'POST', '/api/load', { source: rest[0], repo: a.flags.repo })) as { created: { id: number; name: string }[]; refused: { ref: string; reason: string }[]; skipped: { ref: string }[]; not_ready: { ref: string; reason: string }[]; other_repos: number };
+      const r = (await api(home, 'POST', '/api/load', { source: rest[0], repo: a.flags.repo })) as { created: { id: number; name: string }[]; refused: { ref: string; reason: string }[]; skipped: { ref: string }[]; not_ready: { ref: string; reason: string }[]; closed: number; other_repos: number };
       const others = a.flags.repo ? `, other repos ${r.other_repos}` : '';
-      print(a, r, () => [`created ${r.created.length}, refused ${r.refused.length}, skipped ${r.skipped.length}${r.not_ready.length ? `, not ready ${r.not_ready.length}` : ''}${others}`, ...r.refused.map((x) => `  refused ${x.ref}: ${x.reason}`), ...r.not_ready.map((x) => `  not ready ${x.ref}: ${x.reason}`)].join('\n'));
+      print(a, r, () => [`created ${r.created.length}, refused ${r.refused.length}, skipped ${r.skipped.length}${r.not_ready.length ? `, not ready ${r.not_ready.length}` : ''}${r.closed ? `, closed ${r.closed}` : ''}${others}`, ...r.refused.map((x) => `  refused ${x.ref}: ${x.reason}`), ...r.not_ready.map((x) => `  not ready ${x.ref}: ${x.reason}`)].join('\n'));
+      return 0;
+    }
+    case 'sync': {
+      // CLI-20: nothing changes before the person has seen the list and said yes
+      if (!rest[0]) throw new Usage('sync <source> [--yes]');
+      type Behind = { ref: string; item: string; title: string; change: 'finished' | 'closed' };
+      const rows = (await api(home, 'POST', '/api/sync', { source: rest[0] })) as Behind[];
+      const list = rows.map((r) => `  ${r.ref}  ${r.title} (${r.item}): ${r.change === 'finished' ? 'finished' : 'closed without finishing'}`);
+      const n = rows.length === 1 ? '1 ticket' : `${rows.length} tickets`;
+      if (!a.flags.json) console.log(rows.length ? [`${n} in ${rest[0]} still open, though the item ended:`, ...list].join('\n') : `Every ticket in ${rest[0]} whose item ended is closed or on its way.`);
+      let yes = !!a.flags.yes;
+      if (rows.length && !yes && !a.flags.json) {
+        if (!process.stdin.isTTY) {
+          console.log(`Nothing was changed. To close ${rows.length === 1 ? 'it' : 'them'}, run: tcb sync "${rest[0]}" --yes`);
+          return 0;
+        }
+        const ask = createInterface({ input: process.stdin, output: process.stdout });
+        yes = /^y(es)?$/i.test((await ask.question(`Close ${rows.length === 1 ? 'it' : `these ${n}`}? [y/N] `)).trim());
+        ask.close();
+        if (!yes) console.log('Nothing was changed.');
+      }
+      // only what was shown
+      const sent = rows.length && yes ? ((await api(home, 'POST', '/api/sync', { source: rest[0], refs: rows.map((r) => r.ref) })) as Behind[]) : [];
+      if (a.flags.json) console.log(JSON.stringify({ tickets: rows, sent: sent.map((r) => r.ref) }, null, 2));
+      else if (sent.length) console.log(`Towercab is telling ${rest[0]} about ${sent.length === 1 ? '1 ticket' : `${sent.length} tickets`}. tcb show <item> says how it went.`);
       return 0;
     }
     case 'attach': {
