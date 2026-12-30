@@ -996,12 +996,14 @@ on by itself.
   day, runs at least once. After the merge on GitHub, its "not yet" counts as a pass. A `fail` or a
   problem stays one. When no approval was open, the history says that the step does not wait any longer (event `merged_on_github`).
 - Merged with other commits: the item stays with the person. The card names both commits. Approve takes the merge as it
-  is, and the item goes on after its merge step; send back works as always.
+  is, and the item goes on after its merge step; send back works as always. While another repository's pull request
+  of the item is still open or closed, there is no Approve, because the merge step could not pass: the card says to
+  merge the rest on GitHub too, after which Approve is back, or to send the work back.
 - Closed without merging: nothing is approved or cancelled. The card says so and to reopen it before approving, and offers
   `drop` as well. Once it is reopened, the card is as it was.
 - Merged while the item is at or before its step `open_pull_request` again, because work came back: the merge does not hold
   the work that is still to come, so it approves nothing. The card says so, and offers `drop` as well.
-- An item with several repositories goes on once all its pull requests are merged. Until then the card says which ones are.
+- An item with several repositories goes on once all its pull requests are merged. Until then the card says which ones are, by the name of the repository.
 - When the card changes, the item's `rev` does too, so an answer to the old card is refused (ENG-15).
 - `src/engine/merged.ts`; what GitHub said is kept in `carried.on_github` with the address and the pushed commit it is
   about, so it survives a restart and does not count for a later push.
@@ -1010,6 +1012,7 @@ on by itself.
   `merged: a pull request closed on GitHub approves nothing, and the card offers to drop the item`,
   `merged: a merge of work that came back does not approve the new work`,
   `merged: an item with several repositories goes on once all its pull requests are merged`,
+  `merged: with other commits in one repository, approving waits until the rest is merged`,
   `merged: a wait before the merge ends when the pull request is merged on GitHub`,
   `merged: one question per repository, fewer after errors, and none when nothing waits`,
   `merged: Towercab looks by itself while an item waits`, `merged: what GitHub said survives a restart`

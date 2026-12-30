@@ -426,7 +426,8 @@ export function loadFacts(store: Store, now: number): Facts {
     closed: d.closed_at == null ? null : num(d.closed_at),
   }));
   const decisionsOf = byKey(decisions, (d) => d.item);
-  const approves = (d: { choices: string[]; choice: string | null }) => d.choice === (d.choices.includes('approve') ? 'approve' : d.choices[0]);
+  // ENG-56: sending back is no approval, also when it was the first thing the card offered
+  const approves = (d: { choices: string[]; choice: string | null }) => d.choice !== 'send_back' && d.choice === (d.choices.includes('approve') ? 'approve' : d.choices[0]);
 
   // MET-40: who helped; MET-78: what the person did
   const acts: Facts['acts'] = [];

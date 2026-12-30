@@ -271,6 +271,7 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
       if (open?.kind === 'approval' && wf.version === 3) {
         const choice = ['pass', 'approve'].includes(outcome) ? 'approve' : ['fail', 'send_back'].includes(outcome) ? 'send_back' : null;
         if (!choice) throw new OpError(400, `WI-${id} waits for approval before "${open.ref}": force pass approves it and force fail sends the work back. To skip the step, use goto.`);
+        if (!open.choices.includes(choice)) throw new OpError(409, `WI-${id} cannot be approved as it is: ${open.prompt ?? ''}`);
         e.decide(open.id, choice, choice === 'send_back' ? req.reason : `forced: ${req.reason}`);
         log({ forced: outcome });
         break;

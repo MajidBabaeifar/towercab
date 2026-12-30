@@ -143,7 +143,7 @@ test('merged: the card says that other commits were merged, and approving goes o
     h.person('shop', 'MERGED', OTHER);
     await b.e.merged.take();
     const { why, choices } = card(b, it.id);
-    assert.match(why, /^https:\/\/github\.com\/me\/shop\/pull\/1 was merged on GitHub with the commit bbbbbbb, but Towercab pushed [0-9a-f]{7}\./);
+    assert.match(why, /^The pull request was merged on GitHub with the commit bbbbbbb, but Towercab pushed [0-9a-f]{7}\./);
     assert.match(why, /If it is right, approve it, and the item goes on after its merge step\./);
     assert.deepEqual(choices, ['approve', 'send_back']);
     assert.ok(b.e.mustItem(it.id).rev > rev, 'an answer to the old card is refused');
@@ -194,12 +194,34 @@ test('merged: an item with several repositories goes on once all its pull reques
     h.person('web', 'MERGED');
     await b.e.merged.take();
     assert.equal(b.store.decision(d.id)?.status, 'open');
-    assert.match(card(b, it.id).why, /^Merged on GitHub: web \(https:\S+\)\. Not merged yet: shop \(https:\S+\)\.\n\nOnce all of them are merged on GitHub, the item goes on by itself\. Approve to have Towercab merge the rest now, or send the work back/);
+    assert.match(card(b, it.id).why, /^Merged on GitHub: web\. Not merged yet: shop\.\n\nOnce all of them are merged on GitHub, the item goes on by itself\. Approve to have Towercab merge the rest now, or send the work back/);
     h.person('shop', 'MERGED');
     await b.e.merged.take();
     await ended(b, it.id);
     assert.deepEqual(onGitHub(b, it.id), ['The pull requests were merged on GitHub, which counts as your approval']);
     assert.equal(h.state().mergeOrder, undefined, 'Towercab merged nothing itself');
+  }));
+
+test('merged: with other commits in one repository, approving waits until the rest is merged', () =>
+  run('merge', async (h, b) => {
+    const it = create(b, ['shop', 'web']);
+    const d = await asks(b, it.id, 'merge');
+    h.person('shop', 'MERGED', OTHER);
+    await b.e.merged.take();
+    assert.match(card(b, it.id).why, /^Not merged yet: web\. The pull request in shop was merged on GitHub with the commit bbbbbbb, .*merge web on GitHub too; then you can approve here\./s);
+    assert.deepEqual(card(b, it.id).choices, ['send_back']);
+    assert.throws(() => b.e.decide(d.id, 'approve'), /not one of send_back/);
+    h.person('web', 'CLOSED');
+    await b.e.merged.take();
+    assert.match(card(b, it.id).why, /reopen the pull request in web and merge web on GitHub too/);
+    assert.deepEqual(card(b, it.id).choices, ['send_back', 'drop']);
+    h.person('web', 'MERGED');
+    await b.e.merged.take();
+    assert.deepEqual(card(b, it.id).choices, ['approve', 'send_back']);
+    b.e.decide(d.id, 'approve');
+    await ended(b, it.id);
+    assert.equal(b.store.visits(it.id, 'announce'), 1);
+    assert.deepEqual(b.store.stepRuns(it.id).filter((r) => r.stage === 'merge'), []);
   }));
 
 test('merged: a wait before the merge ends when the pull request is merged on GitHub', () =>

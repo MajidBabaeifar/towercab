@@ -133,41 +133,51 @@ export class MergedOnGitHub {
     const own = (cur.data.own_prompt as string | undefined) ?? cur.prompt ?? '';
     const news = this.news(item, own);
     const prompt = news?.prompt ?? own;
-    const choices = [...cur.choices.filter((c) => c !== 'drop'), ...(news?.drop ? ['drop'] : [])];
+    const choices = [...(news?.stuck ? [] : ['approve']), 'send_back', ...(news?.drop ? ['drop'] : [])];
     const merged = !!news?.merged;
-    if (prompt === cur.prompt && choices.length === cur.choices.length && merged === !!cur.data.merged) return;
+    if (prompt === cur.prompt && choices.join() === cur.choices.join() && merged === !!cur.data.merged) return;
     this.e.store.patchDecision(d.id, { prompt, choices, data: { ...cur.data, own_prompt: own, merged } });
     // the card says something else now, so an answer to the old one is refused
     this.e.store.patchItem(item.id, {}, this.e.now());
     this.e.changed(item.id);
   }
 
-  /** `merged`: approving takes the merge on GitHub as it is. `drop`: dropping the item is one of the answers. */
-  private news(item: Item, own: string): { prompt: string; drop?: boolean; merged?: boolean } | null {
+  /** `merged`: approving takes the merge on GitHub as it is. `drop`: dropping the item is one of the answers.
+   * `stuck`: approving is not, because the merge step could not pass. The card links the pull requests itself. */
+  private news(item: Item, own: string): { prompt: string; drop?: boolean; merged?: boolean; stuck?: boolean } | null {
     const parts = this.parts(item);
     const of = (...is: Part['is'][]) => parts.filter((p) => is.includes(p.is));
     if (!of('merged', 'other', 'closed').length) return null;
     const several = parts.length > 1;
-    const at = (p: Part) => (several ? `${p.name} (${p.url})` : p.url);
+    const names = (ps: Part[]) => joinAnd(ps.map((p) => p.name));
+    const the = (p: Part) => (several ? `The pull request in ${p.name}` : 'The pull request');
     const [closed, other, open] = [of('closed'), of('other'), of('open')];
     const complete = this.complete(item);
     const said: string[] = [];
     if (several) {
       const done = of('merged', 'done');
-      if (done.length) said.push(`Merged on GitHub: ${joinAnd(done.map(at))}.`);
-      if (open.length) said.push(`Not merged yet: ${joinAnd(open.map(at))}.`);
+      if (done.length) said.push(`Merged on GitHub: ${names(done)}.`);
+      if (open.length) said.push(`Not merged yet: ${names(open)}.`);
     }
-    for (const p of closed) said.push(`${at(p)} was closed on GitHub without being merged.`);
-    if (complete) for (const p of other) said.push(`${at(p)} was merged on GitHub with the commit ${short(p.head)}, but Towercab pushed ${short(p.pushed)}.`);
+    for (const p of closed) said.push(`${the(p)} was closed on GitHub without being merged.`);
+    if (complete) for (const p of other) said.push(`${the(p)} was merged on GitHub with the commit ${short(p.head)}, but Towercab pushed ${short(p.pushed)}.`);
     const say = (todo: string) => [said.join(' '), todo].filter(Boolean).join('\n\n');
 
+    // the merge step takes only the pushed commits, so approving waits until nothing is left to merge
+    if (complete && other.length && closed.length + open.length) {
+      const reopen = closed.length ? `reopen the pull request in ${names(closed)} and ` : '';
+      return {
+        prompt: say(`Look at what was merged. If it is right, ${reopen}merge ${names([...closed, ...open])} on GitHub too; then you can approve here. If not, send the work back with a comment that says what to change.${closed.length ? ' If you no longer want this work, drop the item.' : ''}`),
+        drop: closed.length > 0,
+        stuck: true,
+      };
+    }
     if (closed.length) return { prompt: say(`To go on, reopen ${closed.length > 1 ? 'them' : 'it'} there first and then approve. If you no longer want this work, drop the item.`), drop: true };
     if (!complete) {
-      const which = several ? 'Pull requests of this item were merged' : `${parts[0].url} was merged`;
+      const which = several ? 'Pull requests of this item were merged' : 'The pull request was merged';
       return { prompt: say(`${which} on GitHub before the work here was finished. Approve to go on; Towercab then opens a new pull request for what is still to come. If what was merged is enough, drop the item.`), drop: true };
     }
     if (open.length) {
-      if (other.length) return { prompt: say('Look at what was merged. If it is right, merge the rest on GitHub too. If not, send the work back with a comment that says what to change.') };
       // what else the card says stays, such as checks that were skipped
       const stage = this.e.stageDef(item);
       const left = this.actionOf(item, stage.id) === 'merge' ? own.replace(`${this.e.aboutTo(item, stage)} Approve it,`, 'Approve to have Towercab merge the rest now,') : own;
