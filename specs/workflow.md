@@ -287,6 +287,7 @@ step the flow names, with the reason in words, and without one the item asks the
 
 - `flows.<flow>`: `starts_from` (sources, WF-27), `needs` (fields the coordinator asks for when a
   task lacks them, ENG-16), `steps`, `on_fail` (a step of this flow), `max_tries` (ENG-29).
+- An agent step may have `writes_ticket_for` (ENG-44).
 - A step has a `name` and exactly one of `agent: <agent>`, `script: <command>` or
   `github: open_pull_request | wait_for_checks | merge` (ENG-30). A script step may have
   `repeat_every` (at least 10s), `give_up_after` (default 1h), `may_push`, `network` and
@@ -471,8 +472,8 @@ A source may say which of its other tickets a ticket runs after, and Towercab ma
   gives a ticket, or its `key` when it has no `ref`. The list also stays readable as `item.after`,
   for example in `accept`. A value that is not a list is a field like any other.
 - An id counts as finished when its item is finished, or when it has no item and the source no
-  longer lists it. A listed ticket without an item (parked, or refused by `accept`) keeps the item
-  waiting. What a source listed is kept from its last reading that worked (`meta`), so a failed
+  longer lists it. A listed ticket without an item (not ready, WF-38, or refused by `accept`) keeps the
+  item waiting. What a source listed is kept from its last reading that worked (`meta`), so a failed
   check or a restart starts nothing early.
 - A ticket whose order goes in a circle is refused with the reason (CLI-5). A ticket that already has
   an item is not read again, so a later change of its `after` does not reach the item; the person
@@ -512,6 +513,27 @@ it nobody can.
 - MET-80..MET-85 say what is offered, SAF-9 who can read it.
 - Verified by: `workflow: offer_metrics is read and checked`,
   `v3: settings.yaml switches the figures for a collector on`
+
+### WF-38 · A ticket can say why it is not ready
+
+A source may list a ticket that cannot become an item yet and say why; it holds back the work that runs
+after it, and that work says what it waits for.
+
+- A plugin or mock ticket may have `not_ready`, words that complete "which is …", such as `not merged
+  yet`. While it is there the ticket never becomes an item. It is not an error: `tcb load` counts and
+  lists it as not ready (`not_ready: [{ref, reason}]` in `--json`), apart from refused tickets. A ticket
+  that has an item already keeps it. Text is needed; any other value than an empty one or false is
+  refused.
+- Once the source lists the same `ref` without `not_ready`, it becomes an item as usual, and what waited
+  for the ticket waits for that item. A ticket that was turned down must stay listed, with that as its
+  `not_ready`: one that is no longer listed counts as finished (WF-34). `offer: false` beside `not_ready`
+  keeps it out of the list to pick from (UI-51).
+- The reason of a waiting item gives the ticket's title and what holds it up: `waits for 'Sign in',
+  which is not merged yet`, or `which is not in Towercab yet: <why it was refused>`. The ticket's `url`
+  (http or https) goes with it as `url`, and the page links to it. Title, `key`, `url` and the reason are
+  kept with the list from the last reading that worked.
+- Verified by: `sources: a ticket that is not ready holds back later work and never becomes an item`,
+  `sources: a listed ticket without an item keeps the other waiting`
 
 ## Out of scope
 

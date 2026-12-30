@@ -7,9 +7,12 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite';
 export type ItemStatus = 'active' | 'blocked' | 'done' | 'dropped' | 'cancelled';
 export const FINAL: ItemStatus[] = ['done', 'dropped', 'cancelled'];
 
-/** ENG-32: one thing an item runs after: an item, or a ticket of the item's own source (WF-34) that
- * may not have an item yet. */
-export type RunAfter = { item: number } | { ref: string };
+/** ENG-32: one thing an item runs after: an item, or a ticket that may not have an item yet, of the
+ * item's own source (WF-34) or of the one it names (ENG-43). */
+export type RunAfter = { item: number } | { ref: string; source?: string };
+
+/** ENG-44: the ticket that came out of an item. `seen`: its source has listed it, under this `ref`. */
+export type OwnTicket = { source: string; ref: string; seen?: true };
 
 /** REPO-7, REPO-8: one of the repositories of an item that changes several, in the order they merge. */
 export interface ItemRepo {
@@ -64,6 +67,8 @@ export interface Item {
   run_after: RunAfter[];
   /** ENG-32: 1 until the item starts, when it was made with an order; kept when it is cancelled before that */
   waits: number;
+  /** ENG-44: the ticket that came out of it */
+  ticket?: OwnTicket | null;
   rev: number;
   created_at: number;
   updated_at: number;
@@ -236,7 +241,7 @@ CREATE TABLE IF NOT EXISTS items (
   autonomy TEXT, route TEXT, stage TEXT, step_idx INTEGER DEFAULT 0, gate_idx INTEGER DEFAULT 0, entry INTEGER DEFAULT 0,
   version_id INTEGER, repo TEXT, base_branch TEXT, branch TEXT, workspace TEXT, stage_base TEXT,
   fields TEXT, labels TEXT, carried TEXT DEFAULT '{}', blocked_reason TEXT, standing_orders TEXT DEFAULT '{}',
-  ask TEXT, escalate INTEGER DEFAULT 0, held TEXT, commands TEXT DEFAULT '{}', run_after TEXT DEFAULT '[]', waits INTEGER DEFAULT 0, repos TEXT DEFAULT '[]', rev INTEGER DEFAULT 1, created_at INTEGER, updated_at INTEGER);
+  ask TEXT, escalate INTEGER DEFAULT 0, held TEXT, commands TEXT DEFAULT '{}', run_after TEXT DEFAULT '[]', waits INTEGER DEFAULT 0, repos TEXT DEFAULT '[]', ticket TEXT, rev INTEGER DEFAULT 1, created_at INTEGER, updated_at INTEGER);
 CREATE TABLE IF NOT EXISTS visits (item_id INTEGER, stage TEXT, count INTEGER, PRIMARY KEY (item_id, stage));
 CREATE TABLE IF NOT EXISTS trail (id INTEGER PRIMARY KEY, item_id INTEGER, ts INTEGER, stage TEXT, visit INTEGER, reason TEXT);
 CREATE TABLE IF NOT EXISTS step_runs (
@@ -270,6 +275,7 @@ CREATE TABLE IF NOT EXISTS outside_facts (
   resolved_at INTEGER, PRIMARY KEY (source, ref));
 CREATE INDEX IF NOT EXISTS waits_open ON waits (ended_at) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS items_status ON items (status);
+CREATE INDEX IF NOT EXISTS items_ref ON items (source, source_ref);
 CREATE INDEX IF NOT EXISTS trail_item ON trail (item_id);
 CREATE INDEX IF NOT EXISTS step_runs_item ON step_runs (item_id);
 CREATE INDEX IF NOT EXISTS decisions_item ON decisions (item_id);
@@ -279,7 +285,7 @@ CREATE INDEX IF NOT EXISTS events_item ON events (item_id);
 `;
 
 const JSON_COLS: Record<string, string[]> = {
-  items: ['fields', 'labels', 'carried', 'standing_orders', 'commands', 'run_after', 'repos'],
+  items: ['fields', 'labels', 'carried', 'standing_orders', 'commands', 'run_after', 'repos', 'ticket'],
   step_runs: ['outputs'],
   decisions: ['choices', 'data'],
   sessions: ['flags'],
@@ -287,11 +293,12 @@ const JSON_COLS: Record<string, string[]> = {
 };
 
 const LISTS = ['labels', 'choices', 'run_after', 'repos', 'added'];
+const NULLABLE = ['ticket'];
 
 function decode<T>(table: string, row: Record<string, unknown> | undefined): T | undefined {
   if (!row) return undefined;
   const out: Record<string, unknown> = { ...row };
-  for (const c of JSON_COLS[table] ?? []) out[c] = out[c] == null ? (LISTS.includes(c) ? [] : {}) : JSON.parse(String(out[c]));
+  for (const c of JSON_COLS[table] ?? []) out[c] = out[c] == null ? (NULLABLE.includes(c) ? null : LISTS.includes(c) ? [] : {}) : JSON.parse(String(out[c]));
   return out as T;
 }
 
@@ -313,6 +320,7 @@ export class Store {
     if (!cols.includes('waits')) this.db.exec('ALTER TABLE items ADD COLUMN waits INTEGER DEFAULT 0');
     this.db.exec('CREATE INDEX IF NOT EXISTS items_waits ON items (waits)');
     if (!cols.includes('repos')) this.db.exec("ALTER TABLE items ADD COLUMN repos TEXT DEFAULT '[]'");
+    if (!cols.includes('ticket')) this.db.exec('ALTER TABLE items ADD COLUMN ticket TEXT');
   }
   close() {
     this.db.close();
@@ -360,7 +368,7 @@ export class Store {
     return this.sql(sql).run(...p);
   }
   private enc(table: string, k: string, v: unknown): Param {
-    if ((JSON_COLS[table] ?? []).includes(k)) return JSON.stringify(v ?? null);
+    if ((JSON_COLS[table] ?? []).includes(k)) return v == null && NULLABLE.includes(k) ? null : JSON.stringify(v ?? null);
     if (typeof v === 'boolean') return v ? 1 : 0;
     return (v ?? null) as Param;
   }
@@ -418,6 +426,10 @@ export class Store {
   /** ENG-32: items that have not started because of what they run after */
   waitingItems(): Item[] {
     return this.all<Item>('items', "SELECT * FROM items WHERE waits = 1 AND status = 'active' ORDER BY id");
+  }
+  /** ENG-44: items that a ticket came out of */
+  itemsWithTicket(): Item[] {
+    return this.all<Item>('items', 'SELECT * FROM items WHERE ticket IS NOT NULL ORDER BY id');
   }
   finishedIds(): number[] {
     return (this.sql("SELECT id FROM items WHERE status IN ('done','dropped','cancelled') ORDER BY id").all() as { id: number }[]).map((r) => r.id);

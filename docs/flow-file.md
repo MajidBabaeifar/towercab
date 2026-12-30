@@ -73,6 +73,11 @@ When work has an order, an item can run after others: pick them under Run after 
 waits, using no agent, until those have reached the end of their flow, and then starts by itself from
 the newest version of its repository. While it waits you can change the order or start it now.
 
+An item can also wait for a ticket that has no item yet. A plugin lists such a ticket with `not_ready`
+and the reason, such as `not merged yet`; you then find it under Run after, or name its id in `--after`.
+When an agent's step writes a ticket, `writes_ticket_for: <source>` on that step makes work that runs
+after the item wait for the ticket's item as well.
+
 The names (levels, flows, steps, sources, agents) are your words; every other key is Towercab's,
 and an unknown one is an error that names it. A technical problem (GitHub unreachable, an agent
 that crashed) is not a "no": Towercab tries again three times, then asks you. Agents in parallel,

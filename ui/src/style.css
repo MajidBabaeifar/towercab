@@ -385,6 +385,7 @@ a.brief-s { color: var(--accent); }
 .pick-list li { position: relative; padding: 7px 10px; cursor: pointer; overflow-wrap: anywhere; }
 .pick-list .two { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .pick-list .whole { position: absolute; z-index: 1; left: 0; right: 0; padding: 7px 10px; background: var(--sel); overflow-y: auto; pointer-events: none; }
+.pick-list .why { display: block; }
 .pick-list p { margin: 0; padding: 7px 10px; }
 .pick-list .more { margin: 7px 10px; }
 /* no mouse to point with: every title is whole */

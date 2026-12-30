@@ -3,6 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { runOp, sectionOf } from '../src/engine/ops.ts';
+import { afterOf, openTickets } from '../src/engine/order.ts';
 import { loadSource } from '../src/engine/sources.ts';
 import { type Booted, boot, tmpHome, until } from './helpers.ts';
 
@@ -307,13 +308,13 @@ test('sources: a listed ticket without an item keeps the other waiting', async (
   let b = await boot(home, { hub: false });
   try {
     await loadSource(b.e, 'fx');
-    assert.deepEqual(reasons(b), { 'T-2': 'waits for T-1, which is not in Towercab yet' });
+    assert.deepEqual(reasons(b), { 'T-2': "waits for 'first', which is not in Towercab yet: only ready items" });
     // a source that cannot be read, or a restart, starts nothing early
     writeFileSync(join(home, 'fx/1.yaml'), 'a: [');
     await assert.rejects(loadSource(b.e, 'fx'));
     await b.close();
     b = await boot(home, { hub: false });
-    assert.deepEqual(reasons(b), { 'T-2': 'waits for T-1, which is not in Towercab yet' });
+    assert.deepEqual(reasons(b), { 'T-2': "waits for 'first', which is not in Towercab yet: only ready items" });
     // the ticket's own id keeps it in the list when the order is changed by hand
     await runOp(b.e, 1, { action: 'run_after', args: ['T-1'], reason: 'same' });
     assert.deepEqual(b.e.mustItem(1).run_after, [{ ref: 'T-1' }]);
@@ -321,6 +322,67 @@ test('sources: a listed ticket without an item keeps the other waiting', async (
     await loadSource(b.e, 'fx');
     assert.equal(b.e.mustItem(1).waits, 0);
   } finally {
+    await b.close();
+  }
+});
+
+test('sources: a ticket that is not ready holds back later work and never becomes an item', async () => {
+  const pr = 'https://github.com/me/intents/pull/7';
+  const second = '- { ref: T-2, title: second, state: ready, after: [T-1] }\n';
+  const home = tmpHome(ORDERED, { 'fx/1.yaml': `${second}- { ref: T-1, title: first, state: ready, not_ready: not merged yet, url: "${pr}" }\n- { ref: T-3, title: odd, state: ready, not_ready: true }\n` });
+  let b = await boot(home, { hub: false });
+  const load = async (yaml: string) => {
+    writeFileSync(join(home, 'fx/1.yaml'), yaml);
+    return loadSource(b.e, 'fx');
+  };
+  try {
+    const r = await loadSource(b.e, 'fx');
+    assert.deepEqual([r.created.map((c) => c.name), r.not_ready], [['second (T-2)'], [{ ref: 'T-1', reason: 'not merged yet' }]]);
+    assert.deepEqual(r.refused, [{ ref: 'T-3', reason: "the ticket's `not_ready` must be words that say why, like: not merged yet" }]);
+    assert.deepEqual(reasons(b), { 'T-2': "waits for 'first', which is not merged yet" });
+    assert.equal(afterOf(b.store, b.e.mustItem(1))[0].url, pr);
+    // the same answer again changes nothing, so the page is not told
+    let told = 0;
+    const changed = b.e.changed.bind(b.e);
+    b.e.changed = () => void told++;
+    await loadSource(b.e, 'fx', { poll: true });
+    b.e.changed = changed;
+    assert.equal(told, 0);
+    await load(`${second}- { ref: T-1, title: first, not_ready: closed without merging, offer: false }\n`);
+    assert.deepEqual(reasons(b), { 'T-2': "waits for 'first', which is closed without merging" });
+    assert.deepEqual(openTickets(b.store, ['fx']), []);
+    await b.close();
+    b = await boot(home, { hub: false });
+    assert.equal(b.e.mustItem(1).waits, 1);
+    // ready at last: the same ticket becomes the item that is waited for
+    const now = await load(`${second}- { ref: T-1, title: first, state: ready }\n`);
+    assert.deepEqual(reasons(b), { 'T-2': `waits for WI-${now.created[0].id}: first` });
+  } finally {
+    await b.close();
+  }
+});
+
+test('sources: a slower reading that began earlier starts nothing', async () => {
+  const yaml = YAML.replace(/ {2}fx:\n {4}kind: mock\n {4}path: fx\/\*\.yaml\n/, '  fx:\n    kind: plugin\n    module: plugin.mjs\n').replace('    require_autonomy: true\n', '');
+  const plugin = `let n = 0;
+export async function load() {
+  if (n++) return [{ ref: 'T-1', title: 'first', not_ready: 'not merged yet' }];
+  await new Promise((r) => { globalThis.letGo = r; });
+  return [];
+}
+`;
+  const b = await boot(tmpHome(yaml, { 'plugin.mjs': plugin }), { hub: false });
+  const g = globalThis as { letGo?: () => void };
+  try {
+    const slow = loadSource(b.e, 'fx');
+    await until(() => g.letGo, 5000, 'the first reading to begin');
+    await loadSource(b.e, 'fx');
+    const it = b.e.create({ title: 'later', after: ['T-1'] });
+    g.letGo?.();
+    await slow;
+    assert.equal(b.e.mustItem(it.id).waits, 1);
+  } finally {
+    delete g.letGo;
     await b.close();
   }
 });

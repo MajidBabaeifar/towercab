@@ -7,7 +7,7 @@ import type { Live } from '../sessions.ts';
 import { FINAL, type Item } from '../store.ts';
 import { coordinatorId, type Engine } from './engine.ts';
 import { entryContext } from './explain.ts';
-import { circle, isWaiting, parseAfter, pendingOf, waitReason } from './order.ts';
+import { afterOf, circle, isWaiting, parseAfter, pendingOf, waitReason } from './order.ts';
 
 /** ENG-33: actions on running work, refused while the item has not started. */
 const NEEDS_START: string[] = ['goto', 'rerun', 'start', 'force', 'reroute', 'stop', 'ask'];
@@ -306,14 +306,14 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
       if (!isWaiting(item)) throw new OpError(409, `WI-${id} has started, so what it runs after cannot change any more`);
       let run_after: Item['run_after'];
       try {
-        run_after = parseAfter(e.store, args, item);
+        run_after = parseAfter(e.store, args, Object.keys(e.global().sources), item);
       } catch (err) {
         throw new OpError(400, (err as Error).message);
       }
       const loop = circle(e.store, item, run_after);
       if (loop) throw new OpError(409, loop);
       e.store.patchItem(id, { run_after }, now());
-      log();
+      log({ names: afterOf(e.store, { source: item.source, run_after }).map((v) => (v.id.startsWith('WI-') || !v.title ? v.id : `'${v.title}'`)) });
       e.releaseWaiting();
       break;
     }

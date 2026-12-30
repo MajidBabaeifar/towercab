@@ -72,7 +72,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   show <item>
   create --title T [--key K] [--autonomy a2] [--label l] [--repo p] [--workflow w] [--source s] [--after item ...]
                                                           (--repo a,b: several repositories, the main one first)
-  create --line "a3 KEY title" [--after item ...]         (--after: starts when that item is finished; may be repeated)
+  create --line "a3 KEY title" [--after item ...]         (--after: starts when that item, or ticket without an item yet, is finished; may be repeated)
   load <source> [--repo p]                                (a version 3 schedule: starts its task now)
   attach <item|session> [--child step] [--ro]             (Ctrl-] detaches)
   answer <item> "text" [--decision n]                     (to the agent that asked, or the one working)
@@ -80,7 +80,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   send <target> "text" [--child step] [--no-submit]
   approve <item> [--comment c] | reject <item> --comment c | decide <item> <choice> [--comment c] | done <item>
   op <item> <action> [args...] --reason r [--carry n=ref] [--to stage] [--if verdict_pass|always] [--rev n]
-  op <item> run_after [item ...] --reason r               (what a waiting item runs after; none: it starts)
+  op <item> run_after [item ...] --reason r               (items, or ids of tickets without an item yet; none: it starts)
   op <item> start_now --reason r                          (start a waiting item without waiting any longer)
   op --all upgrade --reason r                             (every active item to the latest flow)
   stats [--flow f] [--level l] [--repo r] [--agent a] [--since 30d] [--change]   (where the flow is stuck and why, as the Observability tab shows it; --change: since the flow last changed)
@@ -160,7 +160,7 @@ type ItemDetail = {
   sessions: { id: string; role: string; name: string; state: string }[];
   /** only on items with an order (UI-31) */
   waits_for?: unknown[];
-  runs_after?: { label: string; finished: boolean }[];
+  runs_after?: { label: string; finished: boolean; url?: string }[];
   waited_by?: { id: string; title: string }[];
 };
 
@@ -404,7 +404,7 @@ export async function main(argv: string[]): Promise<number> {
           `status ${d.status} · autonomy ${d.autonomy} · route ${d.route} · stage ${d.stage} · rev ${d.rev}`,
           `${bar(d.progress)}  ${d.progress.map((p) => p.phase).join(' › ')}`,
           `section: ${d.section} — ${d.reason}`,
-          ...(d.runs_after ? ['runs after:', ...d.runs_after.map((x) => `  ${x.label}${x.finished ? ' (finished)' : ''}`)] : []),
+          ...(d.runs_after ? ['runs after:', ...d.runs_after.map((x) => `  ${x.label}${x.finished ? ' (finished)' : x.url ? ` (${x.url})` : ''}`)] : []),
           ...(d.waited_by ? ['waits for this:', ...d.waited_by.map((x) => `  ${x.id}: ${x.title}`)] : []),
           'steps:',
           ...d.steps.slice(-10).map((s) => `  ${s.stage}#${s.visit} ${s.step} try ${s.attempt}: ${s.status}${s.outcome ? ` (${s.outcome})` : ''}${s.error ? ` — ${s.error}` : ''}`),
@@ -430,9 +430,9 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'load': {
       if (!rest[0]) throw new Usage('load <source> [--repo p]');
-      const r = (await api(home, 'POST', '/api/load', { source: rest[0], repo: a.flags.repo })) as { created: { id: number; name: string }[]; refused: { ref: string; reason: string }[]; skipped: { ref: string }[]; other_repos: number };
+      const r = (await api(home, 'POST', '/api/load', { source: rest[0], repo: a.flags.repo })) as { created: { id: number; name: string }[]; refused: { ref: string; reason: string }[]; skipped: { ref: string }[]; not_ready: { ref: string; reason: string }[]; other_repos: number };
       const others = a.flags.repo ? `, other repos ${r.other_repos}` : '';
-      print(a, r, () => [`created ${r.created.length}, refused ${r.refused.length}, skipped ${r.skipped.length}${others}`, ...r.refused.map((x) => `  refused ${x.ref}: ${x.reason}`)].join('\n'));
+      print(a, r, () => [`created ${r.created.length}, refused ${r.refused.length}, skipped ${r.skipped.length}${r.not_ready.length ? `, not ready ${r.not_ready.length}` : ''}${others}`, ...r.refused.map((x) => `  refused ${x.ref}: ${x.reason}`), ...r.not_ready.map((x) => `  not ready ${x.ref}: ${x.reason}`)].join('\n'));
       return 0;
     }
     case 'attach': {

@@ -372,7 +372,7 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         if (['note'].includes(str('action'))) add(d.by === 'owner' ? 'you' : names(str('by')), 'noted', 'you', ((d.args as string[]) ?? []).join(' '));
         else if (d.action === 'start_now') add(d.by === 'owner' ? 'you' : names(str('by')), 'started it without waiting any longer', 'you', str('reason') || null);
         else if (d.action === 'run_after') {
-          const list = (d.args as string[] | undefined) ?? [];
+          const list = ((d.names ?? d.args) as string[] | undefined) ?? [];
           add(d.by === 'owner' ? 'you' : names(str('by')), list.length ? `changed what it runs after to ${list.join(', ')}` : 'removed everything it runs after', 'you', str('reason') || null);
         } else add(d.by === 'owner' ? 'you' : names(str('by')), `ran ${str('action').replace(/_/g, ' ')}${(d.args as string[] | undefined)?.length ? ` ${(d.args as string[]).join(' ')}` : ''}`, d.by === 'owner' ? 'you' : 'plain', str('reason') || null);
         break;

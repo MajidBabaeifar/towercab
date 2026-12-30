@@ -398,7 +398,15 @@ function Overview({ d, now, since, reload }: { d: Detail; now: number; since: nu
                 <ul class="order">
                   {d.runs_after.map((a) => (
                     <li>
-                      {a.item === null ? a.label : <a href={`#/${a.id}`}>{a.label}</a>}
+                      {a.item !== null ? (
+                        <a href={`#/WI-${a.item}`}>{a.label}</a>
+                      ) : a.url ? (
+                        <a href={a.url} target="_blank" rel="noreferrer">
+                          {a.label}
+                        </a>
+                      ) : (
+                        a.label
+                      )}
                       {a.finished && <span class="muted">, finished</span>}
                     </li>
                   ))}

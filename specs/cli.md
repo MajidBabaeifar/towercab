@@ -259,8 +259,19 @@ The command line sets and shows what an item runs after (ENG-32).
 
 - `tcb create ... --after <item>` may be repeated and works with `--line` too; it prints what the new
   item waits for.
+- Both `--after` and `run_after` also take a ticket that has no item yet (CLI-19).
 - `tcb op <item> run_after [<item> ...] --reason r` sets what a waiting item runs after, and
   `tcb op <item> start_now --reason r` starts it (ENG-34).
 - `tcb items` shows what an item waits for as its reason, `tcb status` lists every waiting item with
   it (`waiting` in `--json`), and `tcb show` lists what the item runs after and what waits for it.
 - Verified by: `cli: create --after, op and status show and change the order`
+
+### CLI-19 · Waiting for a ticket, in the shell
+
+`--after` and `run_after` also take the id of a ticket that has no item yet.
+
+- The id is the ticket's `ref` or `key`, or `<source>:<ref>` (ENG-43). An unknown one is refused with a
+  sentence that names it.
+- `tcb load` lists tickets that are not ready (WF-38) with their id and why, and `tcb show` gives the
+  link of a ticket that the item waits for.
+- Verified by: `cli: --after and run_after take a ticket that has no item yet`

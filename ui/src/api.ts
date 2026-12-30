@@ -4,8 +4,10 @@ import { readHash } from './address.ts';
 
 export type Progress = { phase: string; state: 'done' | 'current' | 'todo'; gate: boolean };
 export type Glyph = 'working' | 'needs_you' | 'idle' | 'done' | 'asleep' | 'crashed';
-/** UI-31: something an item runs after; `label` starts with `id` */
-export type After = { id: string; item: number | null; title: string | null; status: string | null; finished: boolean; label: string };
+/** UI-31: something an item runs after; `item` is the one to open, `url` the page about a ticket without one */
+export type After = { id: string; item: number | null; title: string | null; status: string | null; finished: boolean; label: string; url?: string };
+/** UI-51: a ticket that has no item yet, and why */
+export type Ticket = { id: string; key: string | null; title: string; why: string };
 export type Row = {
   /** only while the item waits for others */
   waits_for?: After[];
@@ -161,6 +163,7 @@ export type State = {
   feed: (Activity & { item: string; title: string })[];
   running: Brief[];
   finished: Brief[];
+  tickets?: Ticket[];
   system: {
     agents: number;
     max_agents: number;

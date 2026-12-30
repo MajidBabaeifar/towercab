@@ -2,7 +2,7 @@
 
 import type { ComponentChildren } from 'preact';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { findItems, go, type After, type Glyph, type Progress, type Row, type State } from './api.ts';
+import { findItems, go, type After, type Glyph, type Progress, type State } from './api.ts';
 
 const DOT_TITLE: Record<string, string> = { needs_you: 'needs you', working: 'working', idle: 'quiet', waiting: 'waiting', done: 'done', asleep: 'asleep', crashed: 'stopped unexpectedly', stopped: 'stopped' };
 export function Dot({ s }: { s: Glyph | 'waiting' | 'stopped' | string }) {
@@ -85,7 +85,7 @@ export function Stepper({ progress, compact }: { progress: Progress[]; compact?:
   );
 }
 
-/** UI-31: why a row is where it is; what it waits for links to that item. The row may be a link
+/** UI-31, WF-38: why a row is where it is; what it waits for links to that item, or to the ticket's page. The row may be a link
  * itself, so these are not `<a>`. */
 export function Reason({ reason, waits, start }: { reason: string; waits?: After[]; start?: boolean }) {
   if (!waits?.length) return <>{reason}</>;
@@ -96,12 +96,13 @@ export function Reason({ reason, waits, start }: { reason: string; waits?: After
         const open = (e: Event) => {
           e.preventDefault();
           e.stopPropagation();
-          go(`/${w.id}`);
+          if (w.item !== null) go(`/WI-${w.item}`);
+          else window.open(w.url, '_blank', 'noreferrer');
         };
         return (
           <>
             {i > 0 && '; '}
-            {w.item === null ? (
+            {w.item === null && !w.url ? (
               w.label
             ) : (
               <span class="to-item" role="link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === 'Enter' && open(e)}>
@@ -115,15 +116,23 @@ export function Reason({ reason, waits, start }: { reason: string; waits?: After
   );
 }
 
-/** UI-32: pick the unfinished items this one runs after. */
+/** UI-32, UI-51: one row to pick: an unfinished item, or a ticket without an item and why it has none. */
+type Choice = { id: number; key: string; ext_key: string | null; title: string; label: string; why?: string };
+
+/** UI-32: pick the unfinished items this one runs after, and tickets that have no item yet (UI-51). */
 export function AfterPicker({ state, value, onChange, self }: { state: State | null; value: { id: string; label: string }[]; onChange: (v: { id: string; label: string }[]) => void; self?: string }) {
-  const rows = (state?.sections ?? []).filter((s) => s.id !== 'done').flatMap((s) => s.items);
-  const left = rows.filter((r) => r.key !== self && !value.some((v) => v.id === r.key)).sort((a, b) => b.id - a.id);
+  const items = (state?.sections ?? []).filter((s) => s.id !== 'done').flatMap((s) => s.items);
+  const rows: Choice[] = [
+    ...items.sort((a, b) => b.id - a.id).map((r) => ({ id: r.id, key: r.key, ext_key: r.ext_key, title: r.title, label: `${r.key}: ${r.title}` })),
+    ...(state?.tickets ?? []).map((t) => ({ id: -1, key: t.id, ext_key: t.key, title: t.title, label: t.title, why: t.why })),
+  ];
+  const left = rows.filter((r) => r.key !== self && !value.some((v) => v.id === r.key));
   if (!left.length && !value.length) return null; // nothing to wait for (UI-34)
   // the server's label of an item it already runs after is shortened
   const whole = (v: { id: string; label: string }) => {
     const r = rows.find((x) => x.key === v.id);
-    return r ? `${r.key}: ${r.title}` : v.label;
+    if (!r) return v.label;
+    return r.why ? `${r.label}, ${r.why}` : r.label;
   };
   return (
     <div class="field">
@@ -136,7 +145,7 @@ export function AfterPicker({ state, value, onChange, self }: { state: State | n
           </button>
         </div>
       ))}
-      {left.length > 0 && <ItemList rows={left} placeholder={value.length ? 'Find another item' : 'Find an unfinished item'} onPick={(r) => onChange([...value, { id: r.key, label: `${r.key}: ${r.title}` }])} />}
+      {left.length > 0 && <ItemList rows={left} placeholder={value.length ? 'Find another' : 'Find by title or number'} onPick={(r) => onChange([...value, { id: r.key, label: r.label }])} />}
     </div>
   );
 }
@@ -144,8 +153,10 @@ export function AfterPicker({ state, value, onChange, self }: { state: State | n
 /** UI-32: a field that finds an item, and its list. The list lies over the page, as wide as the field.
  * Rows keep their size: the whole title of the chosen row lies over its neighbours, and one that is
  * taller than the list scrolls in it. */
-function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: string; onPick: (r: Row) => void }) {
+function ItemList({ rows, placeholder, onPick }: { rows: Choice[]; placeholder: string; onPick: (r: Choice) => void }) {
   const id = useId();
+  // a ticket's id may hold spaces, an element's id may not
+  const optionId = (key: string) => `${id}-${encodeURIComponent(key)}`;
   const field = useRef<HTMLInputElement>(null);
   const pop = useRef<HTMLDivElement>(null);
   const above = useRef(false);
@@ -167,7 +178,7 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
     p.style.width = `${box.width}px`;
     const ul = p.querySelector('ul');
     // the list is never lower than its longest title, so that one is not cut when few rows are left
-    const tallest = ul ? Math.max(0, ...[...ul.querySelectorAll('.two')].map((t) => t.scrollHeight + 14)) : 0;
+    const tallest = ul ? Math.max(0, ...[...ul.querySelectorAll<HTMLElement>('.two')].map((t) => t.scrollHeight + 14 + (t.parentElement?.querySelector<HTMLElement>(':scope > .why')?.offsetHeight ?? 0))) : 0;
     if (ul) ul.style.minHeight = `${Math.min(318, tallest)}px`;
     // what can be seen: a phone's keyboard covers part of the window
     const top = visualViewport?.offsetTop ?? 0;
@@ -251,7 +262,7 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
     setOpen(false);
     setQ('');
   };
-  const pick = (r?: Row) => {
+  const pick = (r?: Choice) => {
     if (!r) return;
     close();
     onPick(r);
@@ -282,7 +293,7 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
         aria-autocomplete="list"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        aria-activedescendant={open && list.length ? `${id}-${list[at].key}` : undefined}
+        aria-activedescendant={open && list.length ? optionId(list[at].key) : undefined}
         autocomplete="off"
         value={q}
         placeholder={placeholder}
@@ -310,11 +321,11 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
           }}
         >
           {list.length > 0 && (
-            <ul id={id} role="listbox" aria-label="Unfinished items">
+            <ul id={id} role="listbox" aria-label="Unfinished work">
               {shown.map((r, i) => (
                 <li
                   key={r.key}
-                  id={`${id}-${r.key}`}
+                  id={optionId(r.key)}
                   role="option"
                   aria-selected={i === at}
                   aria-setsize={list.length}
@@ -326,12 +337,12 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
                     if (!keyed.current && i !== at) setOn(r.key);
                   }}
                 >
-                  <span class="two">
-                    {r.key}: {r.title}
-                  </span>
+                  <span class="two">{r.label}</span>
+                  {r.why && <span class="why muted">{r.why}</span>}
                   {i === at && (
                     <span class="whole" aria-hidden="true" tabIndex={-1}>
-                      {r.key}: {r.title}
+                      {r.label}
+                      {r.why && <span class="why muted">{r.why}</span>}
                     </span>
                   )}
                 </li>
@@ -339,7 +350,7 @@ function ItemList({ rows, placeholder, onPick }: { rows: Row[]; placeholder: str
             </ul>
           )}
           {more}
-          <div role="status">{list.length === 0 && <p class="muted">No unfinished item matches.</p>}</div>
+          <div role="status">{list.length === 0 && <p class="muted">Nothing unfinished matches.</p>}</div>
         </div>
       )}
     </>
