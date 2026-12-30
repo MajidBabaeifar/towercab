@@ -9,7 +9,7 @@ import { parse } from 'yaml';
 import { repoNames, resolveRepo } from '../repos.ts';
 import type { CreateInput, Engine } from './engine.ts';
 import { listedTicket, setListed, type Ticket } from './order.ts';
-import type { Ended } from '../store.ts';
+import { type Ended, FINAL } from '../store.ts';
 import { endedOf } from './tickets.ts';
 
 export interface LoadReport {
@@ -23,6 +23,8 @@ export interface LoadReport {
   closed: number;
   /** Tickets left out because they are for another repo than `--repo` (CLI-6). */
   other_repos: number;
+  /** ENG-50: tickets whose priority is not a number */
+  note?: string;
 }
 
 export interface Fixture {
@@ -52,6 +54,17 @@ export function afterTickets(after: unknown): string[] {
   if (!Array.isArray(after)) return [];
   if (after.some((x) => typeof x !== 'string' && typeof x !== 'number')) throw new Error("the ticket's `after` must be a list of ticket ids");
   return after.map((x) => String(x).trim()).filter(Boolean);
+}
+
+/** ENG-50: one sentence about the tickets whose priority is not a number, or null. Finished work is left out. */
+function oddPriorities(e: Engine, source: string, fixtures: Fixture[]): string | null {
+  const odd = fixtures
+    .filter((f) => f.priority !== undefined && f.priority !== null && !(typeof f.priority === 'number' && Number.isFinite(f.priority)))
+    .filter((f) => !FINAL.includes(e.store.itemForRef(source, refOf(f))?.status ?? 'active'))
+    .map((f) => String(f.key ?? refOf(f)));
+  if (!odd.length) return null;
+  const more = odd.length - 1;
+  return `The priority of ${odd[0]}${more ? ` and ${more} more ${more === 1 ? 'ticket' : 'tickets'}` : ''} is not a number, so it does not count.`;
 }
 
 /** WF-38: what Towercab keeps of a ticket, for the items that wait for it. */
@@ -182,7 +195,8 @@ export async function loadSource(e: Engine, sourceId: string, opts: { repo?: str
       fixtures.push(...(Array.isArray(data) ? data : [data]));
     }
   } else ({ fixtures, updates } = await readPlugin(e, sourceId));
-  const report: LoadReport = { created: [], refused: [], skipped: [], not_ready: [], closed: 0, other_repos: 0 };
+  const note = oddPriorities(e, sourceId, fixtures.filter((f) => !endedOf(f, updates)));
+  const report: LoadReport = { created: [], refused: [], skipped: [], not_ready: [], closed: 0, other_repos: 0, ...(note ? { note } : {}) };
   const wf = e.global();
   // WF-34: known before the first item is made, so a ticket can wait for one further down the list
   const tickets = fixtures.map((f): Ticket => {

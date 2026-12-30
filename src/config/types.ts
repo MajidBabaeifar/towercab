@@ -291,6 +291,8 @@ export interface Workflow {
     max_running_sessions: number;
     max_live_coordinators: number;
     finishing_slots: number;
+    /** WF-45: agents waiting for the person that do not count; absent when the flow does not say (2) */
+    waiting_agents?: number;
     /** ENG-48: how many finished items of each flow keep their artifacts; absent when the flow does not say */
     keep_artifacts_of?: number;
   };

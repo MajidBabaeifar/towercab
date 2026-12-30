@@ -602,6 +602,26 @@ test('cli: create --after, op and status show and change the order', async () =>
   }
 });
 
+test('cli: items says how many are ahead, and op lines up an item that waits for a place', async () => {
+  const b = await boot(tmpHome(wf('limits: { max_running_sessions: 1 }\nactors:\n  agent: { adapter: mock }\nstages: [{ id: a, steps: [{ id: x, actor: agent, prompt: prompts/p.md, timeout: P90D, idle_timeout: P90D }] }]\n').replace('start: always', 'start: on_demand')));
+  const tcb = async (...args: string[]) => {
+    const r = await runAsync(b.e.home, ...args);
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  try {
+    for (const title of ['one', 'two', 'three']) b.e.create({ title, fields: { mock: { x: [[{ sleep: 9e8 }]] } } });
+    await until(() => b.e.admission.queue.length === 2, 10_000, 'two in line');
+    const items = await tcb('items');
+    assert.match(items, /WI-2 .*waiting.*x waits for a free slot, next in line/);
+    assert.match(items, /WI-3 .*waiting.*x waits for a free slot, 1 ahead/);
+    assert.match(await tcb('op', 'WI-2', 'run_after', 'WI-1', '--reason', 'r'), /waits for WI-1: one/);
+    assert.match(await tcb('items'), /WI-3 .*x waits for a free slot, next in line/);
+  } finally {
+    await b.close();
+  }
+});
+
 test('cli: --after and run_after take a ticket that has no item yet', async () => {
   const yaml = wf('actors:\n  agent: { adapter: mock }\n  hold: { run: "sleep 30" }\nstages: [{ id: a, steps: [{ id: x, actor: hold }] }]\n').replace('manual }\n', 'manual }\n  fx: { kind: mock, path: "fx/*.yaml" }\n');
   const home = tmpHome(yaml, { 'fx/1.yaml': '- { ref: T-1, title: first, not_ready: not merged yet, url: "https://example.com/pull/7" }\n' });

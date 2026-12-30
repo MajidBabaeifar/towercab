@@ -430,7 +430,10 @@ function App() {
       if (detail.waits_for) {
         op('run_after', 'Change what it runs after');
         op('start_now', 'Start now');
-      } else op('rerun', 'Run a step again');
+      } else {
+        if (detail.can_line_up) op('run_after', detail.runs_after ? 'Change what it runs after' : 'Set what it runs after');
+        op('rerun', 'Run a step again');
+      }
       op('set_autonomy', 'Change its level');
       op('note', 'Add a note');
       op('cancel', 'Cancel this item');

@@ -9,6 +9,7 @@ interface PollState {
   last: number | null;
   running: boolean;
   error: string | null;
+  note: string | null;
 }
 
 export interface PollView {
@@ -17,6 +18,8 @@ export interface PollView {
   last_at: number | null;
   next_at: number;
   error: string | null;
+  /** something odd in what the source gave that stops nothing (ENG-50) */
+  note?: string;
 }
 
 export class Poller {
@@ -50,7 +53,7 @@ export class Poller {
     for (const s of sources) {
       let st = this.state.get(s.id);
       if (!st) {
-        st = { every: s.poll as string, next: now, last: null, running: false, error: null };
+        st = { every: s.poll as string, next: now, last: null, running: false, error: null, note: null };
         this.state.set(s.id, st);
       }
       if (st.every !== s.poll) {
@@ -79,7 +82,10 @@ export class Poller {
       const fresh = r.refused.filter((x) => before[x.ref] !== x.reason);
       this.e.store.setMeta(key, JSON.stringify(Object.fromEntries(r.refused.map((x) => [x.ref, x.reason]))));
       if (r.created.length || fresh.length) this.e.event(null, 'polled', { source: id, created: r.created.map((c) => c.name), refused: fresh });
-      if (st.error) this.e.changed();
+      const note = r.note ?? null;
+      if (st.error || note !== st.note) this.e.changed();
+      if (note && note !== st.note) console.error(`tcb: ${id}: ${note}`);
+      st.note = note;
       st.error = null;
     } catch (err) {
       if (this.e.stopping) return;
@@ -95,6 +101,6 @@ export class Poller {
   }
 
   view(): PollView[] {
-    return [...this.state.entries()].map(([source, s]) => ({ source, every: s.every, last_at: s.last, next_at: s.next, error: s.error }));
+    return [...this.state.entries()].map(([source, s]) => ({ source, every: s.every, last_at: s.last, next_at: s.next, error: s.error, ...(s.note ? { note: s.note } : {}) }));
   }
 }

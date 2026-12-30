@@ -501,7 +501,8 @@ The page says what an item waits for, and what waits for it.
 
 ### UI-32 · Setting the order on the page
 
-You can say what an item runs after when you make it, and change it while it waits.
+You can say what an item runs after when you make it, and set or change it until its first agent starts
+(ENG-52).
 
 - New item has an optional field Run after, with the unfinished items to pick from, and tickets without
   an item (UI-51); several can be picked and removed again. With nothing to pick there is no such field.
