@@ -16,6 +16,9 @@ import { Clock } from '../src/util/clock.ts';
 // hook's GIT_DIR) must not reach the local repositories the tests make and push to.
 for (const k of Object.keys(process.env)) if (/^GIT_(CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)|DIR|WORK_TREE|INDEX_FILE|NAMESPACE)$/.test(k)) delete process.env[k];
 
+// CLI-21: no test may start a real systemd scope: without this folder there is no user session to ask.
+delete process.env.XDG_RUNTIME_DIR;
+
 export const REPORT_SCHEMA = JSON.stringify({ type: 'object', required: ['summary'], properties: { summary: { type: 'string' } } });
 export const VERDICT_SCHEMA = JSON.stringify({ type: 'object', required: ['verdict'], properties: { verdict: { enum: ['pass', 'fail'] } } });
 

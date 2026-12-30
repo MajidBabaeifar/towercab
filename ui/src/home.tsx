@@ -143,6 +143,17 @@ export function Home({ state, now, reload, seenAt }: { state: State; now: number
         <a href="#/observability">Observability</a>
       </header>
 
+      {state.off.length > 0 && (
+        <div class="off">
+          <div>
+            {state.off.map((o) => (
+              <p key={o.until}>{o.text}</p>
+            ))}
+          </div>
+          <Act onAct={() => api('POST', '/api/off/dismiss').then(reload)}>Dismiss</Act>
+        </div>
+      )}
+
       {away.length > 0 && <Away list={away} now={now} seenAt={seenAt} />}
 
       <section class="block">

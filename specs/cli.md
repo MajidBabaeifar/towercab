@@ -124,6 +124,7 @@ about anything that is missing; it never installs, signs in or changes anything.
   - `sandbox`: only when the flow sandboxes an agent (SAF-7): the sandbox test passes; otherwise
     it says why and what to do.
   - `server`: the home's server answers `/api/status`; otherwise it says to run `tcb start`.
+  - `background`: the server keeps running when the program that started it closes (CLI-21).
   - `app`: the desktop window of `tcb app` (UI-10) can start. It warns, never fails, when Electron is
     not installed, or when AppArmor will stop it (the UI-10 cause), then with the same profile
     command `tcb app` gives.
@@ -156,7 +157,7 @@ section, so stale items and items that may merge on their own stand out, still o
 app keeps its address and nobody has to remember how it was started.
 
 - `serve` records the options it was started with in `run/server.json` next to its port and pid:
-  `{ port, pid, args }`, where `args` holds `--time-scale`, `--adapter-override` and `--workflow` as
+  `{ port, pid, args, own_group }` (`own_group`: CLI-21), where `args` holds `--time-scale`, `--adapter-override` and `--workflow` as
   given (`--open` is not kept). The port is the one it bound, so a server started with `--port 0`
   comes back on the port it got.
 - `restart` reads that file, stops the server as `stop` does, starts it as `start` does with
@@ -275,3 +276,30 @@ The command line sets and shows what an item runs after (ENG-32).
 - `tcb load` lists tickets that are not ready (WF-38) with their id and why, and `tcb show` gives the
   link of a ticket that the item waits for.
 - Verified by: `cli: --after and run_after take a ticket that has no item yet`
+
+### CLI-21 · The server belongs to no other program
+
+A server started with `tcb start`, `tcb restart` or `tcb app` keeps running when the terminal, editor or app
+it was started from closes, crashes or is updated, and an agent that runs out of memory doesn't stop it.
+
+- On Linux with a systemd user session (`$XDG_RUNTIME_DIR/systemd/private` exists) the server runs in a
+  transient scope of its own: `systemd-run --user --scope --quiet --collect -p OOMPolicy=continue -- <the
+  server's command> --own-group`. The scope keeps the environment, the working folder, the log file and the pid. It has no
+  name of its own, so the servers of several homes run side by side. Nothing is installed, needs root or
+  starts by itself.
+- Whether a scope can be made is tried first with `true` in place of the server, for at most 5 seconds.
+  Where it can't (macOS, no user session, the command is missing or fails, a systemd before 253, which has no
+  `OOMPolicy` for scopes), the server starts as a detached process, which stops when the group of the program that
+  started it is stopped.
+- `--own-group` only tells the server that it is in a scope. It keeps that as `own_group` in `run/server.json`.
+- `tcb doctor` (CLI-8) has a line `background`: `ok` when the running server has a group of its own, or, with
+  none running, when this computer can give it one. Otherwise it warns, without failing, that the server
+  stops with the program that started it; where a scope should be possible it says to run `tcb restart`.
+- When Linux stops an agent or a script for its memory, the server and the other agents go on
+  (`OOMPolicy=continue`), and the step fails like that of any crashed agent (ENG-28). A process ended by
+  a signal Towercab did not send counts as exit code 128 + the signal (137), never as 0, so a script
+  killed halfway doesn't pass.
+- Verified by: `cli: the server starts in a systemd scope of its own`,
+  `cli: without a scope the server starts as before and doctor says so`,
+  `engine: an agent or script that is killed fails its step and the others go on`,
+  `manual: start a server from a scope, stop that scope with systemctl, and the server still answers`

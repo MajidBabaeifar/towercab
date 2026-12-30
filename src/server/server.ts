@@ -12,6 +12,7 @@ import { ENTER_AFTER_MS } from '../sessions.ts';
 import { formatDiagnostic, INTERVIEW_STAGE } from '../config/load.ts';
 import { activityOf, informText, notable, stageTitle } from '../engine/explain.ts';
 import { isWaiting, openTickets, pendingOf } from '../engine/order.ts';
+import { dismissOff, offView } from '../engine/uptime.ts';
 
 /** A key kept in the run folder. SAF-1: the token of the last start, so open windows keep working after a restart. */
 function keptToken(runDir: string, name = 'server.token'): string | null {
@@ -92,8 +93,9 @@ export class WfServer {
     });
   }
 
-  /** `args`: the serve options besides the port, kept in server.json so `tcb restart` can reuse them (CLI-11). */
-  async listen(port: number, args: string[] = []): Promise<number> {
+  /** `args`: the serve options besides the port, kept in server.json so `tcb restart` can reuse them (CLI-11).
+   * `ownGroup`: it was started in a group of its own (CLI-21). */
+  async listen(port: number, args: string[] = [], ownGroup = false): Promise<number> {
     await new Promise<void>((res, rej) => {
       this.http.once('error', rej);
       this.http.listen(port, '127.0.0.1', () => res());
@@ -103,7 +105,7 @@ export class WfServer {
     this.e.token = this.token;
     this.e.writeToken(this.token);
     this.keepMetricsKey();
-    writeFileSync(join(this.e.runDir, 'server.json'), JSON.stringify({ port: this.port, pid: process.pid, args }), { mode: 0o600 });
+    writeFileSync(join(this.e.runDir, 'server.json'), JSON.stringify({ port: this.port, pid: process.pid, args, own_group: ownGroup }), { mode: 0o600 });
     return this.port;
   }
 
@@ -261,6 +263,11 @@ export class WfServer {
     }
     if (method === 'POST' && a === 'reload') return e.reload();
     if (method === 'POST' && a === 'load') return loadSource(e, String(body.source), { repo: body.repo as string | undefined });
+    if (method === 'POST' && a === 'off' && b === 'dismiss') {
+      dismissOff(e.store);
+      e.changed();
+      return { ok: true };
+    }
     if (a === 'agent') {
       const sid = String(req.headers['x-tcb-session'] ?? '');
       if (method === 'GET' && b === 'tools') {
@@ -382,6 +389,8 @@ export class WfServer {
       schedules: e.scheduler.view(),
       // CLI-16
       waiting: e.store.waitingItems().map((i) => ({ item: `WI-${i.id}`, title: i.title, reason: this.hub.section(i).reason })),
+      // UI-56
+      off: offView(e.store, e.now()),
     };
   }
 
@@ -456,6 +465,8 @@ export class WfServer {
       workflow: e.latest ? { name: e.latest.wf.name, version: e.latest.id, levels: e.latest.wf.autonomy.levels, default_level: e.latest.wf.autonomy.default, level_notes: Object.fromEntries(Object.entries(e.latest.wf.autonomy.defs).map(([k, d]) => [k, d.description ?? ''])) } : null,
       invalid: e.invalid?.map(formatDiagnostic) ?? null,
       stale: staleNotice(this.commit, this.checkout()),
+      // UI-56: the unexpected stops not dismissed yet
+      off: offView(e.store, e.now()),
       counts: { working: rows.filter((r) => r.section === 'agent_working').length },
       // UI-18: what the home page answers from, without opening each item
       inbox: sections[0].items.map((r) => this.hub.describe(e.mustItem(r.id))),

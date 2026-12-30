@@ -76,6 +76,7 @@ export class Sessions extends EventEmitter {
     const now = Date.now();
     const term = new xterm.Terminal({ cols: o.cols ?? 120, rows: o.rows ?? 32, scrollback: 0, allowProposedApi: true });
     let shown: string[] | null = null;
+    let stopped = false;
     const stale = () => {
       shown = null;
     };
@@ -112,6 +113,7 @@ export class Sessions extends EventEmitter {
         }
       },
       kill: (sig = 'SIGTERM') => {
+        stopped = true;
         try {
           p.kill(sig);
         } catch {
@@ -126,11 +128,13 @@ export class Sessions extends EventEmitter {
       appendFileSync(o.log, d);
       this.emit('data', o.id, d);
     });
-    p.onExit(({ exitCode }: { exitCode: number }) => {
+    p.onExit(({ exitCode, signal }: { exitCode: number; signal?: number }) => {
+      // CLI-21: a process killed from outside (out of memory) reports exit code 0; it gets the shell's code instead
+      const code = signal && !stopped ? 128 + signal : exitCode;
       this.live.delete(o.id);
       term.dispose();
-      resolveExit(exitCode);
-      this.emit('exit', o.id, exitCode);
+      resolveExit(code);
+      this.emit('exit', o.id, code);
     });
     this.live.set(o.id, s);
     return s;

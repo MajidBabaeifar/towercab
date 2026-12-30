@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { loadWorkflowFile } from '../src/config/load.ts';
 import { runOp } from '../src/engine/ops.ts';
+import { meanToStop, offText, Uptime } from '../src/engine/uptime.ts';
 import { loadSource } from '../src/engine/sources.ts';
 import { FINAL } from '../src/store.ts';
 import { latestOf, nextOf, plainWhen, readEvery, type Times, WEEKDAYS } from '../src/util/schedule.ts';
@@ -247,4 +248,47 @@ test('schedule: the page shows the next run in words and who started a task', as
   } finally {
     await b.close();
   }
+});
+
+test('schedule: after an unexpected stop the page says since when Towercab was off and what was due', async () => {
+  const home = plainHome(SCHEDULE);
+  const clock = new FakeClock(MON - 5 * HOUR);
+  const b = await boot(home, { clock });
+  type Off = { off: { from: number; until: number; due: { source: string; at: number }[]; text: string }[] };
+  try {
+    // the first start ever, and a start after `tcb stop`, say nothing
+    const first = new Uptime(b.e, 1);
+    first.start();
+    meanToStop(b.e.runDir, 1);
+    first.stop();
+    clock.t += HOUR;
+    const second = new Uptime(b.e, 2);
+    second.start();
+    assert.deepEqual((await api<Off>(b, 'GET', '/api/state')).off, []);
+    // Ctrl+C in its own terminal is the person too
+    second.stop(true);
+    const third = new Uptime(b.e, 3);
+    third.start();
+    assert.deepEqual((await api<Off>(b, 'GET', '/api/state')).off, []);
+    // stopped by a signal from elsewhere at 05:00, started again at 13:20
+    third.stop();
+    clock.t = MON + 4 * HOUR + 20 * 60_000;
+    new Uptime(b.e, 4).start();
+    const text = 'Towercab was off unexpectedly from today 05:00 until 13:20. Due in that time: every monday (09:00).';
+    const [off] = (await api<Off>(b, 'GET', '/api/state')).off;
+    assert.deepEqual(off, { from: MON - 4 * HOUR, until: clock.t, due: [{ source: 'every monday', at: MON }], text });
+    assert.equal((await api<Off>(b, 'GET', '/api/status')).off[0].text, text);
+    // killed soon after: both stops are said, and nothing was due in the second
+    b.e.scheduler.tick();
+    clock.t += HOUR;
+    new Uptime(b.e, 5).start();
+    assert.deepEqual((await api<Off>(b, 'GET', '/api/state')).off.map((o) => o.due.length), [1, 0]);
+    await api(b, 'POST', '/api/off/dismiss');
+    assert.deepEqual((await api<Off>(b, 'GET', '/api/state')).off, []);
+  } finally {
+    await b.close();
+  }
+  // over a night, and read the next day
+  const o = { from: MON - 10 * HOUR, until: MON + HOUR, due: [{ source: 'signals', at: MON }] };
+  assert.equal(offText(o, MON + HOUR), 'Towercab was off unexpectedly from Sunday 20 December 23:00 until today 10:00. Due in that time: signals (today 09:00).');
 });

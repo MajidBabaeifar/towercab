@@ -6,6 +6,8 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import xterm from '@xterm/headless';
 import { NODE_ARGS, TCB_MAIN } from '../adapters.ts';
+import { meanToStop } from '../engine/uptime.ts';
+import { canScope, serverCommand } from './scope.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -14,6 +16,8 @@ export interface ServerInfo {
   token: string;
   pid: number;
   url: string;
+  /** CLI-21: it runs in a group of its own */
+  own_group: boolean;
 }
 
 /** The running server of a home, or null when none answers. */
@@ -22,24 +26,25 @@ export async function runningServer(home: string): Promise<ServerInfo | null> {
   const tf = join(home, 'run', 'server.token');
   if (!existsSync(sj) || !existsSync(tf)) return null;
   try {
-    const { port, pid } = JSON.parse(readFileSync(sj, 'utf8')) as { port: number; pid: number };
+    const { port, pid, own_group } = JSON.parse(readFileSync(sj, 'utf8')) as { port: number; pid: number; own_group?: boolean };
     const token = readFileSync(tf, 'utf8').trim();
     const base = `http://127.0.0.1:${port}`;
     const r = await fetch(`${base}/api/status`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000) });
-    return r.ok ? { base, token, pid, url: `${base}/?token=${token}` } : null;
+    return r.ok ? { base, token, pid, url: `${base}/?token=${token}`, own_group: !!own_group } : null;
   } catch {
     return null;
   }
 }
 
-/** `tcb start`: run `tcb serve` in the background and return once it answers. */
+/** `tcb start`: run `tcb serve` in the background, in a group of its own where possible (CLI-21), and return once it answers. */
 export async function startServer(home: string, serveArgs: string[], timeoutMs = 20_000): Promise<ServerInfo & { started: boolean }> {
   const running = await runningServer(home);
   if (running) return { ...running, started: false };
   mkdirSync(join(home, 'run'), { recursive: true });
   const logFile = join(home, 'run', 'server.log');
   const fd = openSync(logFile, 'a');
-  const child = spawn(process.execPath, [...process.execArgv, ...NODE_ARGS, TCB_MAIN, '--home', home, 'serve', ...serveArgs], {
+  const [file, ...args] = serverCommand([process.execPath, ...process.execArgv, ...NODE_ARGS, TCB_MAIN, '--home', home, 'serve', ...serveArgs], await canScope());
+  const child = spawn(file, args, {
     detached: true,
     stdio: ['ignore', fd, fd],
     env: process.env,
@@ -66,6 +71,7 @@ export async function startServer(home: string, serveArgs: string[], timeoutMs =
 export async function stopServer(home: string, timeoutMs = 20_000): Promise<boolean> {
   const s = await runningServer(home);
   if (!s) return false;
+  meanToStop(join(home, 'run'), s.pid);
   process.kill(s.pid, 'SIGTERM');
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {

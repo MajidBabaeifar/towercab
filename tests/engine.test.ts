@@ -512,3 +512,24 @@ test('engine: a complete ticket skips the interview', async () => {
     await b.close();
   }
 });
+
+test('engine: an agent or script that is killed fails its step and the others go on', async () => {
+  // CLI-21: what Linux does to a process that uses too much memory
+  const b = await boot(tmpHome(wf(`${ACTORS}  hold: { run: "sleep 30" }\n  dies: { run: "kill -9 $$" }\nstages:\n  - { id: a, steps: [{ id: x, actor: agent, prompt: prompts/p.md, output: { report: schemas/report.json } }] }\n  - { id: b, steps: [{ id: y, actor: dies }] }\n  - { id: c, steps: [{ id: z, actor: hold }] }\nworkflows:\n  - { id: agent, when: "autonomy == 'a1'", stages: [a] }\n  - { id: script, when: "autonomy == 'a2'", stages: [b] }\n  - { id: other, stages: [c] }\n`)));
+  try {
+    const other = b.e.create({ title: 'other', autonomy: 'a3' });
+    const held = await until(() => b.store.sessions(other.id).find((s) => s.role === 'script' && b.e.sessions.get(s.id)));
+    const script = b.e.create({ title: 'script', autonomy: 'a2' });
+    await until(() => b.e.mustItem(script.id).status === 'blocked');
+    assert.match(b.store.stepRuns(script.id).at(-1)?.error ?? '', /exit code 137/);
+    // outside of Towercab: a kill of the agent's process, not a stop by its session
+    const agent = b.e.create({ title: 'agent', autonomy: 'a1' });
+    const live = await until(() => b.store.sessions(agent.id).filter((s) => s.role === 'step').map((s) => b.e.sessions.get(s.id)).find(Boolean));
+    process.kill(live.pid, 'SIGKILL');
+    await until(() => b.store.stepRuns(agent.id).some((r) => r.status === 'failed'));
+    assert.match(b.store.stepRuns(agent.id).find((r) => r.status === 'failed')?.error ?? '', /^agent exited \(code 137\) without submitting/);
+    assert.ok(b.e.sessions.get(held.id), 'the other one still runs');
+  } finally {
+    await b.close();
+  }
+});

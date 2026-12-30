@@ -9,7 +9,8 @@ import { SRC_DIR } from '../adapters.ts';
 import { resolveRepo } from '../repos.ts';
 import { probeSandbox } from '../sandbox.ts';
 import { appArmorBlocks, appArmorFix, findElectron, type Host } from './app.ts';
-import { runningServer } from './headless.ts';
+import { runningServer, type ServerInfo } from './headless.ts';
+import { hasUserSession, SCOPE } from './scope.ts';
 
 /** The `engines` floor in package.json: what tcb is tested on. */
 export const MIN_NODE = 24;
@@ -130,10 +131,17 @@ function flowCheck(home: string, file: string): { check: Check; wf?: Workflow } 
   return { check: { name: 'flow', state: 'fail', detail: errors.length > 1 ? `${first} (and ${errors.length - 1} more)` : first, fix: `fix it; \`tcb validate\` lists every problem` } };
 }
 
-async function serverCheck(home: string): Promise<Check> {
-  const s = await runningServer(home);
+function serverCheck(home: string, s: ServerInfo | null): Check {
   if (s) return { name: 'server', state: 'ok', detail: `answers at ${s.base}` };
   return { name: 'server', state: 'fail', detail: `no tcb server answers for ${home}`, fix: 'run `tcb start`' };
+}
+
+/** CLI-21: does the server live on when the program that started it closes? A running one knows; else what this machine allows. */
+export function backgroundCheck(s: Pick<ServerInfo, 'own_group'> | null, possible = hasUserSession() && !!onPath(SCOPE[0])): Check {
+  if (s ? s.own_group : possible) return { name: 'background', state: 'ok', detail: 'the server keeps running when the program that started it closes' };
+  const detail = 'the server stops with the program that started it';
+  if (possible) return { name: 'background', state: 'warn', detail, fix: 'run `tcb restart`; if this stays, systemd refused to give it a group of its own' };
+  return { name: 'background', state: 'warn', detail: `${detail}, because this computer has no systemd user session to run it in` };
 }
 
 /** True when any agent of the flow runs in the sandbox (SAF-7). */
@@ -157,9 +165,9 @@ export function appCheck(electron = findElectron(), host?: Host): Check {
 /** Every check, in a fixed order; the slow ones run side by side. */
 export async function doctor(home: string, workflowFile = 'workflow.yaml'): Promise<Check[]> {
   const flow = flowCheck(home, workflowFile);
-  const [git, claude, gh, server] = await Promise.all([gitCheck(), claudeCheck(), ghCheck(flow.wf ? githubHosts(flow.wf, home) : []), serverCheck(home)]);
+  const [git, claude, gh, server] = await Promise.all([gitCheck(), claudeCheck(), ghCheck(flow.wf ? githubHosts(flow.wf, home) : []), runningServer(home)]);
   // SAF-7: only a flow that sandboxes an agent needs bwrap
-  return [nodeCheck(), git, claude, gh, tcbCheck(), flow.check, ...(flow.wf && usesSandbox(flow.wf) ? [sandboxCheck()] : []), server, appCheck()];
+  return [nodeCheck(), git, claude, gh, tcbCheck(), flow.check, ...(flow.wf && usesSandbox(flow.wf) ? [sandboxCheck()] : []), serverCheck(home, server), backgroundCheck(server), appCheck()];
 }
 
 export function formatChecks(checks: Check[]): string {
