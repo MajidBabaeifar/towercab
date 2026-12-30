@@ -168,7 +168,10 @@ export class MergedOnGitHub {
     }
     if (open.length) {
       if (other.length) return { prompt: say('Look at what was merged. If it is right, merge the rest on GitHub too. If not, send the work back with a comment that says what to change.') };
-      return { prompt: say(`Once all of them are merged on GitHub, the item goes on by itself.\n\n${own}`) };
+      // what else the card says stays, such as checks that were skipped
+      const stage = this.e.stageDef(item);
+      const left = this.actionOf(item, stage.id) === 'merge' ? own.replace(`${this.e.aboutTo(item, stage)} Approve it,`, 'Approve to have Towercab merge the rest now,') : own;
+      return { prompt: say(`Once all of them are merged on GitHub, the item goes on by itself. ${left}`) };
     }
     if (!other.length) return null;
     return { prompt: say('Look at what was merged. If it is right, approve it, and the item goes on after its merge step. If not, send the work back with a comment that says what to change.'), merged: true };

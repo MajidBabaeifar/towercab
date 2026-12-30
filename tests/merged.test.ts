@@ -194,7 +194,7 @@ test('merged: an item with several repositories goes on once all its pull reques
     h.person('web', 'MERGED');
     await b.e.merged.take();
     assert.equal(b.store.decision(d.id)?.status, 'open');
-    assert.match(card(b, it.id).why, /^Merged on GitHub: web \(https:\S+\)\. Not merged yet: shop \(https:\S+\)\.\n\nOnce all of them are merged on GitHub, the item goes on by itself\./);
+    assert.match(card(b, it.id).why, /^Merged on GitHub: web \(https:\S+\)\. Not merged yet: shop \(https:\S+\)\.\n\nOnce all of them are merged on GitHub, the item goes on by itself\. Approve to have Towercab merge the rest now, or send the work back/);
     h.person('shop', 'MERGED');
     await b.e.merged.take();
     await ended(b, it.id);

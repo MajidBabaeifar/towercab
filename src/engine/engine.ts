@@ -1196,7 +1196,7 @@ export class Engine extends EventEmitter {
   }
 
   /** What the approval before a step says; for a merge in several repositories, which and in what order. */
-  private aboutTo(item: Item, stage: StageDef): string {
+  aboutTo(item: Item, stage: StageDef): string {
     const states = this.repoStates(item);
     const open = stage.steps[0]?.github?.action === 'merge' ? item.repos.filter((r) => states[r.name]?.pushed && states[r.name].merged !== states[r.name].pushed) : [];
     if (open.length > 1) return `Towercab is about to merge the pull requests of ${joinAnd(open.map((r) => r.name))}, in this order.`;
