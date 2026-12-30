@@ -239,6 +239,8 @@ flowchart LR
    which repository or what done means, you fill in a short form before work starts.
 2. **Agents work through your flow.** Each step runs in turn. A "no" (a failed review, red checks,
    a conflict, your "send back") goes back to the step your flow names, with the reason in words.
+   When other work is merged meanwhile, Towercab brings the branch up to date before the next agent looks
+   at it and before the merge, and runs the checks again. A conflict goes back without using up a try.
    An agent that needs you asks once, with the options and a recommendation, and keeps working on
    the rest.
 3. **You answer where you are asked.** The Today page shows every question and approval as a card:

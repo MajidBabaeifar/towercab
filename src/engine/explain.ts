@@ -358,6 +358,14 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
       case 'pull_request':
         add('tcb', `Opened or updated the pull request${d.repo ? ` in ${str('repo')}` : ''}`, 'good', str('url'));
         break;
+      case 'base_moved': {
+        const base = `${str('base')} moved${d.repo ? ` in ${str('repo')}` : ''}`;
+        if (d.did === 'combined') add('tcb', `${base}, so Towercab updated the branch with it${d.checks ? ' and runs the checks again' : ''}`);
+        else if (d.did === 'conflict') add('tcb', `${base} and conflicts with this work${d.to ? `, so it goes back to ${stageTitle(wf, str('to'))}` : ''}`, 'bad');
+        else if (d.did === 'fetched') add('tcb', `${base}, so Towercab fetched it for ${stageTitle(wf, str('stage'))}`);
+        else add('tcb', `${base}, but Towercab left the branch as it was, because ${str('why')}`);
+        break;
+      }
       case 'merged':
         add('tcb', `Merged the pull request in ${str('repo')}`, 'good', str('url'));
         break;

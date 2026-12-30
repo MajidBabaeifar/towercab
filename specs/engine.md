@@ -403,6 +403,8 @@ halfway says which are merged and which are not.
   checkout's `.tcb/ci-failure.txt`.
 - `merge` stops at the first pull request that does not merge. A conflict is a "no" and anything else
   a technical problem; both end with "Merged: … Not merged: …" and the links, or "Nothing is merged."
+- The branch of each repository is kept up to date with its own base (ENG-53, ENG-54); one that is
+  merged already is left alone.
 - Trying again merges only what is left. After work sent back, a merged repository without new commits is
   left as it is and stays merged, also when its branch was rebased onto the base that now holds the
   change; one with new commits gets a new pull request.
@@ -472,6 +474,7 @@ know and for changing an item's level.
   `drop`) after a "no" in a flow without `on_fail`, after a technical problem retries did not fix
   (ENG-28), and when a step would run more than the flow's `max_tries` times. The question says
   which step and why.
+- A run that a conflict or a moved base caused is not one of the `max_tries` (ENG-54).
 - Try again runs the step again and gives it, and every step after it in the flow, their full
   number of tries back, so one more attempt does not stop again at each next step. Skip goes to
   the next step of the flow, or finishes the item after the last one; an approval before that step still
@@ -526,7 +529,8 @@ its place later.
   of git by `.tcb/.gitignore`, and the file is removed when checks pass. A repository without
   workflows passes after a minute without checks; GitHub failing to say whether there are
   workflows is a technical problem, never a pass. A conflict with the base is a "no", with the base
-  fetched first, so `origin/<base>` is ready to rebase onto.
+  fetched first, so `origin/<base>` is ready to rebase onto. Most conflicts are found earlier, before
+  the review or the push (ENG-53); every conflict follows the rules of ENG-54.
 - `merge` merges with `method` (`squash` by default) and deletes the branch. It merges only the
   pushed commit; it tells GitHub so (`--match-head-commit`), and a head GitHub still shows
   otherwise after a minute is someone else's push. A pull request already merged at that commit
@@ -536,7 +540,8 @@ its place later.
   ("You skipped the checks for <commit> …"). Any other case (for example `goto merge` past running
   checks) is refused as a technical problem. It waits up to a minute for GitHub to know whether it can merge, tries again up to four times when GitHub says the
   base branch was just modified, and passes only when GitHub says the pull request is merged. A
-  conflict is a "no", with the base fetched first.
+  conflict is a "no", with the base fetched first. When the base has moved since the checks passed, the
+  branch is combined with it and checked again before the merge (ENG-54).
 - Verified by: `v3: a task runs to merged at the careful level`, `v3: a task runs to merged at the normal level`,
   `v3: a task runs to merged at the hands_off level`,
   `v3: failed checks go back to build with the log tails in the workspace`,
@@ -891,6 +896,65 @@ up its turn and waits as any other item does.
   `places: lining up tells the ticket its order and keeps an item whose ticket was closed`,
   `places: a script before the first agent does not stop an item from being lined up`,
   `cli: items says how many are ahead, and op lines up an item that waits for a place`
+
+### ENG-53 · Work is brought up to date before an agent looks at it
+
+Before an agent looks at an item's work, and before its pull request opens, Towercab combines the work
+with what others merged meanwhile. A conflict goes back at once, before a review is spent on it.
+
+- In a version 3 flow with GitHub steps, Towercab fetches the base before each agent step that follows the
+  flow's first agent step, and before `open_pull_request`. For an agent it does so once the agent has its
+  place, because the base can move while it waits; when the person is asked before the step, also before they are asked.
+- When the base has moved and the branch combines with it without a conflict, Towercab rebases the
+  branch, and the step works on the combined code. A branch with merge commits of its own is merged with the base
+  instead, because a rebase would drop what those merges resolved. Hooks of the repository do not run.
+- With a conflict the branch stays as it was and the item goes back to `on_fail`, with the message of
+  ENG-30, which names the pull request or, before there is one, "This branch". A step that is itself `on_fail`,
+  or comes before it, does not go back: its agent gets the message and resolves the conflict.
+- When an item comes back to its first agent step, because the person sent it back or for any other
+  reason, Towercab fetches the base before that step starts. It leaves the branch to the agent, which may
+  not fetch but finds `origin/<base>` ready to rebase onto.
+- Towercab never resolves a conflict and never changes a branch while an agent works in it, also not for an
+  agent that goes on after a restart. It leaves the branch as it is when the workspace has changes
+  without a commit or is on another branch, when git refuses for another reason than a conflict, when the pull request is
+  merged or closed, and when GitHub has a commit on the branch that Towercab did not push.
+- When the branch was pushed already, the combined one is pushed with `--force-with-lease` against the
+  commit Towercab pushed last. A combination cut off by a restart or a failed push is undone and made again.
+- All fetches of a repository take turns (REPO-3). One that fails is a technical problem of the step (ENG-28).
+- The history says each time that the base moved and what Towercab did (event `base_moved` with `did`: `combined`,
+  `conflict`, `fetched` or `left`): "main moved, so Towercab updated the branch with it".
+- `src/engine/base.ts`; what it remembers about an item is in `carried.base`.
+- Verified by: `base: work is combined with a moved base before the review`,
+  `base: a conflict goes back before a review is spent on it, and is not one of the tries`,
+  `base: work sent back to the first step finds the base fetched`,
+  `base: a branch with someone else's commit on GitHub is not combined`,
+  `base: each repository of an item is combined, and a merged one is left alone`,
+  `base: a combination cut off by a restart is undone and made again`,
+  `base: a combination keeps what the branch merged, runs no hooks, and never touches unfinished work`
+
+### ENG-54 · A moved base after the review costs no second build
+
+When the base moves after the review and combines without a conflict, only the checks run again. When
+there is a conflict, the builder resolves it and the reviewer is told that this round is about that.
+
+- Before `merge`, Towercab fetches the base. When it has moved and combines without a conflict, Towercab
+  pushes the combined branch and the item goes back to its `wait_for_checks` step, not to `on_fail`. In a flow
+  without that step it merges the combined commit. Checks that the person skipped are for one commit only, so that
+  commit is merged as it is, without combining.
+- An approval belongs to the code the person saw. When a combination after it changes a file that the item
+  changes too, Towercab asks again before the step it was about to run, and names the files. Otherwise the approval
+  holds, also when the checks ran again in between.
+- After a conflict (found by Towercab or by GitHub), a reviewer that passed the work before is told that
+  this round is about the conflict, which commit it passed, which files the builder changed beyond combining the two, and the `git diff`
+  that shows it. It still decides whether that is enough. It is told nothing of this when the work also came back for another reason.
+- The runs that a conflict or a moved base causes do not count towards `max_tries`, because they say
+  nothing about the quality of the work. The same conflict again, with the base where it was, does count, so an item whose
+  conflict nobody resolves stops at "Your call" (ENG-29).
+- Checks that run again because the base moved do not count as sent back in the metrics.
+- Verified by: `base: a clean combination after the review runs only the checks again, and the approval holds`,
+  `base: an approval is asked again when the base changed a file of the item`,
+  `base: after a conflict the reviewer is told what changed since the version it passed`,
+  `base: a conflict that nobody resolves uses up the tries`
 
 ### ENG-55 · A failed check without a log brings its findings
 

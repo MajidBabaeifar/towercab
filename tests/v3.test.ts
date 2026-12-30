@@ -1097,10 +1097,12 @@ test('v3: checks and merge refuse when the newest commit was not pushed', async 
     const ws = b.e.mustItem(it.id).workspace as string;
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'the fix'], { cwd: ws });
     // GitHub refuses the push of the fix, and the person skips that step
-    renameSync(join(h.remotes, 'me/shop.git'), join(h.remotes, 'me/shop.git.away'));
+    const refuses = join(h.remotes, 'me/shop.git/hooks/pre-receive');
+    mkdirSync(dirname(refuses), { recursive: true });
+    writeFileSync(refuses, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     const x = await until(() => b.store.openDecisions(it.id).find((y) => y.ref === 'your call'), 20_000, 'the push fails');
     assert.match(x.prompt ?? '', /^"open pull request" ran into a problem 4 times/);
-    renameSync(join(h.remotes, 'me/shop.git.away'), join(h.remotes, 'me/shop.git'));
+    rmSync(refuses);
     b.e.decide(x.id, 'skip');
     const { item } = await drive(b, it.id, (cur) => b.store.openDecisions(cur.id).some((y) => y.ref === 'your call' && y.id !== x.id));
     const x2 = b.store.openDecisions(item.id).find((y) => y.ref === 'your call' && y.id !== x.id);

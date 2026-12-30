@@ -25,6 +25,7 @@ import { BusyAgents } from './busy.ts';
 import { computeName, exprEnv, fillReason, itemView, levelFrom, renderTemplate, resolveRef } from './context.ts';
 import { FactsPoller } from './facts-poller.ts';
 import { GitHubWatch } from './github-watch.ts';
+import { CHECKS_AGAIN, type Up, UpToDate } from './base.ts';
 import { Meter } from './meter.ts';
 import { Poller } from './poller.ts';
 import type { ReadProcesses, ReadTable } from '../processes.ts';
@@ -102,6 +103,8 @@ export interface StepResult {
   error?: string;
   /** WF-21: why a step said no, in words */
   why?: string;
+  /** ENG-53: the person is asked again before this step, so it has not run */
+  again?: boolean;
 }
 
 interface SubmitHandler {
@@ -292,6 +295,7 @@ export class Engine extends EventEmitter {
   busy: BusyAgents;
   /** ENG-41: what became of the pull requests Towercab opened */
   watch: GitHubWatch;
+  upToDate: UpToDate;
   /** ENG-42: facts the flow's plugins bring in */
   facts: FactsPoller;
   private flows = new Map<number, Workflow>();
@@ -328,6 +332,7 @@ export class Engine extends EventEmitter {
     this.meter = new Meter(this, o.readProcesses);
     this.busy = new BusyAgents(this, o.readTable);
     this.watch = new GitHubWatch(this);
+    this.upToDate = new UpToDate(this);
     this.facts = new FactsPoller(this);
     mkdirSync(this.runDir, { recursive: true });
   }
@@ -935,8 +940,15 @@ export class Engine extends EventEmitter {
     if (resetVisits === true) this.store.resetVisits(item.id, [stage]);
     else if (Array.isArray(resetVisits)) this.store.resetVisits(item.id, resetVisits);
     const def = wf.stages[stage];
+    if (resetVisits) {
+      const free = { ...this.upToDate.notes(this.mustItem(item.id)).free };
+      for (const s of resetVisits === true ? [stage] : resetVisits) delete free[s];
+      if (this.upToDate.notes(item).free) this.upToDate.note(item.id, { free });
+    }
     const count = this.store.visits(item.id, stage) + 1;
-    if (def.max_visits !== 'unbounded' && count > def.max_visits) {
+    // ENG-54: a run that a conflict or a moved base caused is not one of the tries
+    const free = this.upToDate.notes(this.mustItem(item.id)).free?.[stage] ?? 0;
+    if (def.max_visits !== 'unbounded' && count - free > def.max_visits) {
       // WF-27: the form asked often enough; the task waits with a way to give it its repository
       if (wf.version === 3 && stage === INTERVIEW_STAGE) {
         const missing = Object.keys(this.interviewMissing(item));
@@ -952,7 +964,7 @@ export class Engine extends EventEmitter {
       // ENG-29: version 3 asks the person instead: try again, skip this step, or drop
       if (wf.version === 3) {
         this.store.addTrail(item.id, stage, count - 1, `max_tries ${def.max_visits} reached`, this.now());
-        return this.askPerson(item, stage, `"${def.title}" has run ${def.max_visits} times, the most this flow allows (max_tries).`);
+        return this.askPerson(item, stage, `"${def.title}" has run ${def.max_visits} times${free ? ', not counting the runs after a conflict or a moved base' : ''}, the most this flow allows (max_tries).`);
       }
       if (def.on_exhausted && !reason.startsWith('exhausted')) {
         this.store.addTrail(item.id, stage, count - 1, `visit cap ${def.max_visits} reached`, this.now());
@@ -1019,7 +1031,7 @@ export class Engine extends EventEmitter {
   }
 
   /** Outcome of a stage → next stage (WF-12). */
-  transition(item: Item, outcome: string): 'entered' | 'final' | 'blocked' {
+  transition(item: Item, outcome: string, conflict?: string): 'entered' | 'final' | 'blocked' {
     if (item.stage === INTERVIEW_STAGE && outcome === 'pass') {
       const it = this.applyInterview(item);
       const missing = Object.keys(this.interviewMissing(it));
@@ -1032,7 +1044,7 @@ export class Engine extends EventEmitter {
       }
       return this.enterStage(it, INTERVIEW_STAGE, `interview: still missing ${missing.join(', ')}`);
     }
-    if (this.flow(item.version_id).version === 3) return this.transitionV3(item, outcome);
+    if (this.flow(item.version_id).version === 3) return this.transitionV3(item, outcome, conflict);
     const def = this.stageDef(item);
     const reason = `${item.stage}: ${outcome}`;
     const edge = def.on[outcome];
@@ -1054,8 +1066,8 @@ export class Engine extends EventEmitter {
 
   /** WF-21, ENG-28, ENG-29: version 3: a "pass" goes on to the next step; a "no" goes back to
    * on_fail with feedback in words, or asks the person; a technical problem retries did not fix asks
-   * the person. */
-  private transitionV3(item: Item, outcome: string): 'entered' | 'final' | 'blocked' {
+   * the person. `conflict` is the reason of one found before the step ran (ENG-53). */
+  private transitionV3(item: Item, outcome: string, conflict?: string): 'entered' | 'final' | 'blocked' {
     const def = this.stageDef(item);
     const line = this.line(item);
     const next = (after: string) => {
@@ -1087,13 +1099,23 @@ export class Engine extends EventEmitter {
       const n = next(item.stage);
       return n ? this.enterStage(item, n, `${item.stage}: pass`) : this.goTo(item, 'done', `${item.stage}: pass`);
     }
+    if (outcome === 'base_moved') {
+      // ENG-54: the branch was combined with its base and pushed, so only the checks run again
+      const checks = this.upToDate.checksBefore(item, def.id) as string;
+      this.upToDate.free(item, checks, def.id);
+      return this.enterStage(this.mustItem(item.id), checks, CHECKS_AGAIN);
+    }
     if (outcome === 'fail') {
-      const no = this.whyNo(item, def);
+      const no = conflict ? { why: conflict, you: false } : this.whyNo(item, def);
+      const conflicts = !!conflict || (!no.you && this.lastRun(item, def)?.outputs.conflict === true);
+      if (conflicts) this.upToDate.conflict(item, def);
+      else if (this.upToDate.notes(item).ask || this.upToDate.notes(item).approved) this.upToDate.note(item.id, { ask: undefined, approved: undefined });
+      item = this.mustItem(item.id);
       if (def.on_fail) {
         const feedback = no.you ? `You sent this back before the step "${def.title}": ${no.why}` : `The step "${def.title}" sent this back: ${no.why}`;
         this.store.patchItem(item.id, { carried: { ...item.carried, feedback } }, this.now());
         this.event(item.id, 'sent_back', { from: def.id, to: def.on_fail, why: no.why, by: no.you ? 'you' : def.id });
-        return this.enterStage(this.mustItem(item.id), def.on_fail, `${def.id}: sent back`);
+        return this.enterStage(this.mustItem(item.id), def.on_fail, `${def.id}: ${conflicts ? 'conflict' : 'sent back'}`);
       }
       return this.askPerson(item, def.id, no.you ? `You sent "${def.title}" back: ${no.why}` : `"${def.title}" said no: ${no.why}`);
     }
@@ -1104,11 +1126,14 @@ export class Engine extends EventEmitter {
   private whyNo(item: Item, def: StageDef): { why: string; you: boolean } {
     const d = this.store.findDecision(item.id, 'approval', item.entry, def.id);
     if (d?.choice === 'send_back') return { why: d.comment?.trim() || 'no comment', you: true };
-    const run = this.store.stepRuns(item.id).filter((r) => r.stage === def.id && r.entry === item.entry && r.status === 'passed').at(-1);
-    const o = run?.outputs ?? {};
+    const o = this.lastRun(item, def)?.outputs ?? {};
     const verdict = o.verdict as { notes?: unknown } | undefined;
     const why = typeof o.why === 'string' && o.why ? o.why : typeof verdict?.notes === 'string' && verdict.notes.trim() ? verdict.notes.trim() : 'it gave no reason';
     return { why, you: false };
+  }
+
+  private lastRun(item: Item, def: StageDef): StepRun | undefined {
+    return this.store.stepRuns(item.id).findLast((r) => r.stage === def.id && r.entry === item.entry && r.status === 'passed');
   }
 
   /** ENG-29: the item stops at "Your call": try the step again, skip it, or drop the item. */
@@ -1148,7 +1173,7 @@ export class Engine extends EventEmitter {
   }
 
   /** The commit Towercab pushed last; with several repositories, of each that has a pull request. */
-  private pushedNow(item: Item): string | Record<string, string> | null {
+  pushedNow(item: Item): string | Record<string, string> | null {
     if (!item.repos.length) return this.lastOutput(item, 'pushed');
     const all = Object.entries(this.repoStates(item)).flatMap(([name, s]) => (s.pushed ? [[name, s.pushed]] : []));
     return all.length ? (Object.fromEntries(all) as Record<string, string>) : null;
@@ -1172,21 +1197,29 @@ export class Engine extends EventEmitter {
     // an approval asked for on this visit is answered, whatever the level says now: one still open
     // after a restart, or one an upgrade closed unanswered, is asked again (WF-20)
     const asked = this.store.findDecision(item.id, 'approval', item.entry, stage.id);
-    if (!asked && !this.asksBefore(item, stage.id)) return 'pass';
+    // ENG-54: the base changed files of the item after the person approved it
+    const again = this.upToDate.asksAgain(item, stage.id);
+    if (!again && !asked && !this.asksBefore(item, stage.id)) return 'pass';
+    // approved before, and only the base has moved since, in other files
+    if (!asked && item.escalate <= 0 && !this.uncheckedMerge(item, stage.id) && this.upToDate.holds(item, stage.id)) return 'pass';
     // an answer given before (this visit, before a restart) does not use up a later escalation
     const waits = !asked || asked.status === 'open' || asked.choice == null;
     const unchecked = this.uncheckedMerge(item, stage.id);
+    const changed = again ? `After you approved it, ${item.repos.length ? 'a base branch' : item.base_branch} changed ${again.files.length > 1 ? 'files' : 'a file'} this work changes too: ${joinAnd(again.files.slice(0, 10))}${again.files.length > 10 ? ` and ${again.files.length - 10} more` : ''}. Towercab combined them. ` : '';
     const d = this.openDecision(
       item,
       'approval',
       stage.id,
-      unchecked
+      `${changed}${unchecked
         ? `You skipped the checks for ${item.repos.length ? unchecked : unchecked.slice(0, 7)}, so Towercab is about to merge ${item.repos.length ? 'the pull requests' : 'it'} without passing checks. Approve the merge, or send the work back with a comment that says what to change.`
-        : `${this.aboutTo(item, stage)} Approve it, or send the work back with a comment that says what to change.`,
+        : `${this.aboutTo(item, stage)} Approve it, or send the work back with a comment that says what to change.`}`,
       ['approve', 'send_back'],
       { comment: { required_if: ['send_back'] }, map: { send_back: 'fail' } },
+      null,
+      !!asked && again?.decision === asked.id,
     );
     const closed = await this.waitDecision(d, signal);
+    if (again) this.upToDate.note(item.id, { ask: undefined });
     // an escalation is used up only by the person answering now
     if (waits && this.mustItem(item.id).escalate > 0) this.store.patchItem(item.id, { escalate: 0 }, this.now());
     return closed.choice === 'approve' ? 'pass' : 'fail';
@@ -1423,7 +1456,21 @@ export class Engine extends EventEmitter {
       const stage = this.stageDef(item);
       const visit = this.store.visits(id, item.stage);
       let outcome: string | undefined;
-      if (v3 && item.step_idx === 0 && (await this.approveBefore(item, stage, signal)) === 'fail') outcome = 'fail';
+      let conflict: string | undefined;
+      if (v3 && item.step_idx === 0) {
+        // ENG-53: the person is asked about the combined code
+        const asked = this.store.findDecision(id, 'approval', item.entry, stage.id);
+        if (asked?.choice == null && (asked || this.asksBefore(item, stage.id)) && !this.upToDate.holds(item, stage.id)) {
+          const up = await this.upToDate.beforeAsking(item, stage, signal);
+          if (up.did === 'conflict') {
+            outcome = 'fail';
+            conflict = up.why;
+          } else if (up.did === 'checks') outcome = 'base_moved';
+          item = this.mustItem(id);
+        }
+        if (!outcome && (await this.approveBefore(item, stage, signal)) === 'fail') outcome = 'fail';
+      }
+      let again = false;
       for (let i = item.step_idx; !outcome && i < stage.steps.length; i++) {
         const step = stage.steps[i];
         const cur = this.mustItem(id);
@@ -1442,6 +1489,10 @@ export class Engine extends EventEmitter {
         }
         const r = await this.runStep(cur, stage, step, visit, signal);
         if (r === 'blocked') return;
+        if (r.again) {
+          again = true;
+          break;
+        }
         if (!r.ok && !step.allow_failure) {
           outcome = 'error';
           break;
@@ -1455,6 +1506,7 @@ export class Engine extends EventEmitter {
         }
         if (v3) this.store.patchItem(id, { step_idx: i + 1 }, this.now());
       }
+      if (again) continue;
       if (!outcome) {
         const g = await this.runGate(this.mustItem(id), stage, visit, signal);
         if (g === 'blocked') return;
@@ -1463,7 +1515,7 @@ export class Engine extends EventEmitter {
       if (signal.aborted) throw new Aborted();
       // ENG-48: before the item moves on, so a restart in between copies them again
       if (outcome === 'pass') for (const step of stage.steps) if (step.artifacts) await this.keepStepArtifacts(this.mustItem(id), step, signal);
-      const res = this.transition(this.mustItem(id), outcome);
+      const res = this.transition(this.mustItem(id), outcome, conflict);
       if (res !== 'entered') return;
     }
   }
@@ -1587,6 +1639,10 @@ export class Engine extends EventEmitter {
         if (!this.stopping) this.store.patchStepRun(run.id, { status: 'cancelled', error: 'stopped before its result was used', ended_at: this.now() });
         throw new Aborted();
       }
+      if (last.again) {
+        this.store.patchStepRun(run.id, { status: 'cancelled', error: 'the base changed files of this work, so you are asked again', ended_at: this.now() });
+        return last;
+      }
       if (last.ok && step.ticket_source) {
         // ENG-44: kept before the step counts as passed, so a restart in between cannot lose it
         const ref = (this.store.stepRun(run.id)?.outputs.report as { ticket?: unknown } | undefined)?.ticket;
@@ -1626,7 +1682,7 @@ export class Engine extends EventEmitter {
       case 'command':
         return this.runCommandStep(item, step, run, signal);
       case 'github':
-        return this.runGitHub(item, step, run, signal);
+        return this.runGitHub(item, stage, step, run, signal);
       case 'parallel': {
         if ((step.actors ?? []).every((a) => wf.actors[a].kind === 'script')) this.admission.forget(item.id);
         const results = await Promise.all(
@@ -1873,8 +1929,11 @@ export class Engine extends EventEmitter {
 
   /** ENG-30: a GitHub step, done by Towercab with its GitHub sign-in. A "no" is an outcome; a
    * technical problem throws and is retried (ENG-28). */
-  private async runGitHub(item: Item, step: StepDef, run: StepRun, signal: AbortSignal): Promise<StepResult> {
+  private async runGitHub(item: Item, stage: StageDef, step: StepDef, run: StepRun, signal: AbortSignal): Promise<StepResult> {
     const gh = step.github as NonNullable<StepDef['github']>;
+    const up = this.toldBase(run, await this.upToDate.beforeGitHub(item, stage, signal));
+    if (up) return up;
+    item = this.mustItem(item.id);
     if (item.repos.length) return this.runGitHubTogether(item, step, run, signal);
     const repo = this.githubName(item);
     if (!repo || !item.workspace || !item.branch) return { ok: false, error: 'this item has no GitHub repository to work on' };
@@ -1919,6 +1978,21 @@ export class Engine extends EventEmitter {
     return { ok: true, outcome: r.outcome, why: r.why };
   }
 
+  /** ENG-53, ENG-54: what a moved base means for a step that is about to run; null when it goes on. */
+  private toldBase(run: StepRun, up: Up): StepResult | null {
+    if (up.did === 'ask') return { ok: true, again: true };
+    if (up.did === 'checks') return { ok: true, outcome: 'base_moved' };
+    if (up.did !== 'conflict') return null;
+    this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, conflict: true } });
+    return { ok: true, outcome: 'fail', why: up.why };
+  }
+
+  /** git in a checkout with the GitHub sign-in, for calls that reach the remote. */
+  async gitWith(dir: string, args: string[], signal: AbortSignal): Promise<string> {
+    const url = await gitOut(dir, ['remote', 'get-url', 'origin'], signal).catch(() => '');
+    return gitOut(dir, [...this.github.gitAuth(url.trim()), ...args], signal);
+  }
+
   private stepEnv(item: Item, repo: string, signal: AbortSignal, o: Pick<StepEnv, 'note' | 'save' | 'folder'>): StepEnv {
     const workspace = item.workspace as string;
     return {
@@ -1928,10 +2002,8 @@ export class Engine extends EventEmitter {
       base: item.base_branch,
       workspace,
       signal,
-      git: async (args) => {
-        const url = await gitOut(workspace, ['remote', 'get-url', 'origin'], signal).catch(() => '');
-        return gitOut(workspace, [...this.github.gitAuth(url.trim()), ...args], signal);
-      },
+      git: (args) => this.gitWith(workspace, args, signal),
+      fetchBase: () => this.upToDate.fetch(repo, signal),
       sleep: (ms) => this.clock.sleep(ms, signal),
       now: () => this.now(),
       ms: (iso) => this.clock.ms(iso),
@@ -1939,7 +2011,7 @@ export class Engine extends EventEmitter {
     };
   }
 
-  private hasChecks(item: Item): boolean {
+  hasChecks(item: Item): boolean {
     const wf = this.flow(item.version_id);
     return this.line(item).some((s) => wf.stages[s]?.steps[0]?.github?.action === 'wait_for_checks');
   }
@@ -2181,6 +2253,7 @@ export class Engine extends EventEmitter {
       `--- tcb ---`,
       `Item ${item.name} (WI-${item.id}), stage ${stage.id}, step ${step.id}. Workspace: ${item.workspace ?? '(none)'}.`,
       ...(item.repos.length ? [reposNote(item)] : []),
+      ...this.upToDate.reviewNote(item, stage, step),
       `Read the full context with the tcb_context tool. When finished, call tcb_submit` +
         (outs.length ? ` with outputs ${outs.join(', ')}` : '') +
         (step.outcomes ? ` and an outcome (${step.outcomes.join(' | ')})` : '') +
@@ -2291,6 +2364,14 @@ export class Engine extends EventEmitter {
       // ENG-50: what the restart cut off goes on now; what comes after it takes its turn
       this.cutOff.delete(`${item.id}:${item.entry}`);
       this.store.patchStepRun(run.id, { status: 'running' });
+      // ENG-53: after the wait for a place, in which the base can move; never under an agent that goes on
+      if (!resuming) {
+        const up = this.toldBase(run, await this.upToDate.beforeAgent(item, stage, run, signal));
+        if (up) return up;
+        item = this.mustItem(item.id);
+        // ENG-54: the version a reviewer looks at
+        if (wf.version === 3 && step.output.verdict) this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, commit: this.upToDate.heads(item) } });
+      }
       // session context: fresh, continue (this step's last session), or resume another step's
       let resumeId: string | null = resuming ? run.agent_session : null;
       const sc = step.session?.context ?? 'fresh';
@@ -2412,11 +2493,11 @@ export class Engine extends EventEmitter {
 
   // ------------------------------------------------------------ people and decisions
 
-  openDecision(item: Item, kind: Decision['kind'], ref: string, prompt: string | null, choices: string[], data: Record<string, unknown> = {}, dueAt: number | null = null): Decision {
+  openDecision(item: Item, kind: Decision['kind'], ref: string, prompt: string | null, choices: string[], data: Record<string, unknown> = {}, dueAt: number | null = null, again = false): Decision {
     const visit = this.store.visits(item.id, item.stage);
     const existing = this.store.findDecision(item.id, kind, item.entry, ref);
     // an answered approval is kept for this entry; one closed unanswered by a restart of the item (superseded) asks again
-    if (existing && (existing.status === 'open' || ((kind === 'approval' || kind === 'person') && existing.choice != null))) return existing;
+    if (existing && (existing.status === 'open' || (!again && (kind === 'approval' || kind === 'person') && existing.choice != null))) return existing;
     const d = this.store.addDecision({ item_id: item.id, kind, stage: item.stage, visit, entry: item.entry, ref, prompt, choices, data, created_at: this.now(), due_at: dueAt });
     if (kind === 'approval' || kind === 'person') this.event(item.id, 'gate_opened', { decision: d.id, ref, choices });
     else this.changed(item.id);
@@ -2728,7 +2809,7 @@ export class Engine extends EventEmitter {
 }
 
 /** git for the GitHub steps: stops with the step, and gives up after 2 minutes (10 for a push or a fetch). */
-function gitOut(cwd: string, args: string[], signal?: AbortSignal): Promise<string> {
+export function gitOut(cwd: string, args: string[], signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
   const long = args.includes('push') || args.includes('fetch');
   return new Promise((ok, fail) => {

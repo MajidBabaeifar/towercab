@@ -12,6 +12,8 @@ export interface RepoState {
   pushed?: string | null;
   checked?: string | null;
   merged?: string | null;
+  /** ENG-54: the pushed commit, when Towercab made it by combining the branch with its base */
+  combined?: string | null;
   /** the item has nothing to merge in it */
   unchanged?: boolean;
 }
@@ -108,7 +110,9 @@ export async function checkAll(parts: Part[], giveUpAfter: string): Promise<GitH
   );
   for (const p of open) p.env.signal.throwIfAborted();
   const no = results.flatMap((r) => (r.status === 'fulfilled' && r.value.outcome === 'fail' ? [r.value.why as string] : []));
-  if (no.length) return { outcome: 'fail', why: [...no, mergeState(parts)].filter(Boolean).join('\n\n'), outputs: {} };
+  // ENG-54: a conflict only when nothing else failed
+  const conflict = results.every((r) => r.status !== 'fulfilled' || r.value.outcome === 'pass' || r.value.outputs.conflict === true);
+  if (no.length) return { outcome: 'fail', why: [...no, mergeState(parts)].filter(Boolean).join('\n\n'), outputs: conflict ? { conflict: true } : {} };
   const broken = results.flatMap((r) => (r.status === 'rejected' ? [(r.reason as Error).message] : []));
   if (broken.length) throw new Error(broken.map(sentence).join(' '));
   return { outcome: 'pass', outputs: { report: { summary: open.length ? `The checks of ${names(open)} passed` : 'Every change is merged already' } } };

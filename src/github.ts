@@ -345,6 +345,8 @@ export interface StepEnv {
   signal: AbortSignal;
   /** git in the workspace, with the sign-in for https remotes; throws when git fails */
   git(args: string[]): Promise<string>;
+  /** fetches the repository, in turn with the other items that share its clone */
+  fetchBase(): Promise<void>;
   sleep(ms: number): Promise<void>;
   now(): number;
   /** a flow duration in real milliseconds (the time scale applies) */
@@ -423,8 +425,9 @@ function checkName(c: RawCheck): string {
   return c.__typename === 'StatusContext' || (c.state && !c.status) ? (c.context ?? 'status') : [c.workflowName, c.name].filter(Boolean).join(' / ') || 'check';
 }
 
-function conflict(pr: PullRequest, folder?: string): string {
-  return `${pr.url} conflicts with ${pr.baseRefName}. ${folder ? `In the folder ${folder}, rebase` : 'Rebase'} this branch onto origin/${pr.baseRefName} (already fetched), resolve the conflicts keeping what both sides meant, and run the checks.`;
+/** What an agent is told about a conflict, with the pull request or before there is one. */
+export function conflictText(what: string, base: string, folder?: string): string {
+  return `${what} conflicts with ${base}. ${folder ? `In the folder ${folder}, rebase` : 'Rebase'} this branch onto origin/${base} (already fetched), resolve the conflicts keeping what both sides meant, and run the checks.`;
 }
 
 /** Whether GitHub shows `expected` as the pull request's head. Right after a push it can still show
@@ -457,8 +460,8 @@ export async function waitForChecks(env: StepEnv, giveUpAfter: string, expected:
     if (headCheck(env, pr, expected, stale)) {
       if (pr.state === 'MERGED') return { outcome: 'pass', outputs: { report: { summary: `${pr.url} is already merged` }, checked: expected } };
       if (pr.mergeable === 'CONFLICTING') {
-        await env.git(['fetch', 'origin', pr.baseRefName]);
-        return { outcome: 'fail', why: conflict(pr, env.folder), outputs: { conflict: true } };
+        await env.fetchBase();
+        return { outcome: 'fail', why: conflictText(pr.url, pr.baseRefName, env.folder), outputs: { conflict: true } };
       }
       const all = pr.checks.map(result);
       if (all.includes('red')) {
@@ -637,8 +640,8 @@ function merged(pr: PullRequest, expected: string): GitHubResult {
 }
 
 async function conflicted(env: StepEnv, pr: PullRequest): Promise<GitHubResult> {
-  await env.git(['fetch', 'origin', pr.baseRefName]);
-  return { outcome: 'fail', why: conflict(pr, env.folder), outputs: { conflict: true } };
+  await env.fetchBase();
+  return { outcome: 'fail', why: conflictText(pr.url, pr.baseRefName, env.folder), outputs: { conflict: true } };
 }
 
 const closed = (pr: PullRequest) => new Error(`${pr.url} was closed on GitHub. Reopen it there and try again, or drop the item.`);
