@@ -83,7 +83,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   send <target> "text" [--child step] [--no-submit]
   approve <item> [--comment c] | reject <item> --comment c | decide <item> <choice> [--comment c] | done <item>
   op <item> <action> [args...] --reason r [--carry n=ref] [--to stage] [--if verdict_pass|always] [--rev n]
-  op <item> run_after [item ...] --reason r               (items, or ids of tickets without an item yet; none: it starts)
+  op <item> run_after [item ...] --reason r               (while it waits for others or for its first place; items, or ids of tickets without an item yet; none: it starts)
   op <item> start_now --reason r                          (start a waiting item without waiting any longer)
   op <item> update_ticket --reason r                      (tell its ticket again what was refused)
   op --all upgrade --reason r                             (every active item to the latest flow)
@@ -247,7 +247,7 @@ async function serve(a: Args, home: string) {
     const last = store.latestVersion();
     if (last) {
       e.latest = { id: last.id, wf: JSON.parse(last.json) };
-      e.admission.max = e.latest.wf.limits.max_running_sessions;
+      e.applyLimits();
     }
   }
   const hub = new Hub(e);
@@ -449,9 +449,9 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'load': {
       if (!rest[0]) throw new Usage('load <source> [--repo p]');
-      const r = (await api(home, 'POST', '/api/load', { source: rest[0], repo: a.flags.repo })) as { created: { id: number; name: string }[]; refused: { ref: string; reason: string }[]; skipped: { ref: string }[]; not_ready: { ref: string; reason: string }[]; closed: number; other_repos: number };
+      const r = (await api(home, 'POST', '/api/load', { source: rest[0], repo: a.flags.repo })) as { created: { id: number; name: string }[]; refused: { ref: string; reason: string }[]; skipped: { ref: string }[]; not_ready: { ref: string; reason: string }[]; closed: number; other_repos: number; note?: string };
       const others = a.flags.repo ? `, other repos ${r.other_repos}` : '';
-      print(a, r, () => [`created ${r.created.length}, refused ${r.refused.length}, skipped ${r.skipped.length}${r.not_ready.length ? `, not ready ${r.not_ready.length}` : ''}${r.closed ? `, closed ${r.closed}` : ''}${others}`, ...r.refused.map((x) => `  refused ${x.ref}: ${x.reason}`), ...r.not_ready.map((x) => `  not ready ${x.ref}: ${x.reason}`)].join('\n'));
+      print(a, r, () => [`created ${r.created.length}, refused ${r.refused.length}, skipped ${r.skipped.length}${r.not_ready.length ? `, not ready ${r.not_ready.length}` : ''}${r.closed ? `, closed ${r.closed}` : ''}${others}`, ...r.refused.map((x) => `  refused ${x.ref}: ${x.reason}`), ...r.not_ready.map((x) => `  not ready ${x.ref}: ${x.reason}`), ...(r.note ? [`  ${r.note}`] : [])].join('\n'));
       return 0;
     }
     case 'sync': {

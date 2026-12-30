@@ -83,11 +83,11 @@ The diff of an item is shown per attempt or for the whole item.
 ### ENG-9 · Admission
 
 At most `max_running_sessions` agent sessions run at once; the rest wait, and work that is further
-along goes first.
+along goes first. An agent that waits for the person may be left out of the count (ENG-51).
 
 - When a slot frees up, it goes to the waiting step whose item is furthest along its route (a review
-  before a new build), so started work finishes before new work starts. Among equals, first come,
-  first served. Waiting steps show as `queued`.
+  before a new build), so started work finishes before new work starts. ENG-50 says who goes first among
+  equals. Waiting steps show as `queued`.
 - A stage marked `finishing: true` (short closing work, such as opening a pull request or merging)
   may also use `limits.finishing_slots` extra slots (default 1), which other steps never take. So a
   two-minute merge never waits hours behind builds that hold every normal slot.
@@ -312,7 +312,7 @@ background, without anyone running `tcb load`.
   poll. Only one poll per source runs at a time. A reload picks up added, changed or removed `poll`
   keys.
 - `tcb status` lists each polling source under `polls`: how often, when it last checked, when it
-  checks next, and the last error.
+  checks next, the last error, and as `note` a priority that is not a number (ENG-50).
 - Verified by: `sources: a polling source picks up new tickets on its own`,
   `sources: a poll notes only new refusals`, `sources: a failing poll is noted and retried`,
   `workflow: poll must be at least a minute`
@@ -580,7 +580,8 @@ first step, and then it starts by itself.
 - `create` takes `after`, a list of items (`WI-12`), in any repository, or of tickets that have no item
   yet (ENG-43); a ticket can bring its own order (WF-34). They are kept on the item (`run_after`) with `waits`, 1 until it starts, so the
   order and the waiting survive a restart. An item whose order is through already starts at once,
-  and an item without one behaves as before.
+  and an item without one behaves as before. An item that only waits for its first place can still be
+  given an order (ENG-52).
 - While it waits it has no agent, no coordinator, no workspace and no place in the running limit,
   and it is in no stage yet: the interview (ENG-16) also comes after the wait.
 - Finished means `done`: the item reached the end of its flow. A blocked, dropped or cancelled item
@@ -613,14 +614,16 @@ the person changes something.
 
 ### ENG-34 · The order can change while an item waits
 
-What an item runs after can be changed until it starts, and it can be started without waiting.
+What an item runs after can be changed while it waits for others or for its first place (ENG-52), and
+it can be started without waiting.
 
 - `run_after [<item> ...]` sets the whole list: leave one out to remove it, add one to wait for it
   too. With nothing unfinished left the item starts. A ticket without an item is named by its id (ENG-43).
 - `start_now` starts the item at once; what was not finished leaves its list, and stays on its ticket (WF-40).
 - An order that goes in a circle is refused with the items in it: `this order goes in a circle: WI-1
   would run after WI-3, which runs after WI-2, which runs after WI-1`.
-- Once the item has started, both are refused (HTTP 409).
+- After that `run_after` is refused, and `start_now` as soon as the item no longer waits for others
+  (HTTP 409).
 - Verified by: `order: the order changes while it waits, and not after`,
   `order: a circle is refused and names the items`
 
@@ -811,6 +814,75 @@ still there after the item ends.
   `engine: only the last finished items of a flow keep their artifacts`,
   `engine: an item with several repositories keeps the artifacts of each`,
   `artifacts: patterns find files, and no link leads out of the workspace`
+
+### ENG-50 · The most important work goes first
+
+When places are short, a free one goes to the item that is furthest along, then to the one with the
+highest priority, then to one that has already started, and then to the one that came in first.
+
+- The priority is the ticket's `priority`, a number, or the source's `defaults.priority`; higher goes
+  first. A waiting item follows its ticket (ENG-47), also here. Without one an item counts after all that have one. Any other value counts as none: `tcb load`
+  and the source's status (`note` in `polls`, ENG-21) say so in one sentence, and the server's log once.
+- Started means that a step of the item has run or an agent was started for one, so work that a review
+  or a check sent back goes before new work of the same priority. The interview does not count.
+- An item is in line from the moment it starts, also while its repository is fetched and set up. Others
+  leave a place for it only when they come after it and there are too few for both. That ends when it
+  asks for its place, does something else first (a script, a check, a question to the person), is stopped, or its
+  repository's host fails to answer once.
+- After a restart, agents that were cut off go on first; the rest, and what comes after those agents,
+  keeps its order. Nothing that runs is
+  stopped for something more important.
+- The reason of a waiting item says how many are ahead: `build waits for a free slot, 2 ahead`,
+  or `next in line`. The page and `tcb items` show it.
+- Verified by: `places: a free place goes by how far, how important, and who came first`,
+  `places: a place is kept for more important work on its way, and only while places are short`,
+  `places: items fetched in another order than their priority start by priority`,
+  `places: work that was sent back goes before new work of the same priority`,
+  `places: a restart with a full queue keeps the order, and what ran goes on first`,
+  `places: an item in a check keeps no place, after a restart too`,
+  `places: only the agent a restart cut off goes first, not the ones after it`,
+  `places: a priority that is not a number does not count, and the source says so once`,
+  `places: a waiting item takes over its ticket's priority, or its source's default`,
+  `cli: items says how many are ahead, and op lines up an item that waits for a place`
+
+### ENG-51 · An agent that waits for you gives its place away
+
+Once an agent has waited for the person for a minute, its place is free for other work, and it counts
+again as soon as it has its answer.
+
+- It waits while its item is under Needs you (ENG-14) for a reason about the whole item or this agent.
+  A reason about another agent or the coordinator does not count, nor does the question about a closed
+  ticket (ENG-47), because the agents go on meanwhile. It is one rule (`sectionOf`).
+- Its session stays open, so an answer reaches it at once. From then on it counts again, at most a second
+  later, even if that means more agents than the limit for a while; nothing new starts until there is
+  room.
+- At most `waiting_agents` (WF-45) are left out of the count at a time, the longest waiting first; a
+  place given away stays so until the agent goes on or ends.
+- `running_sessions` in `tcb status` and the agents running on Today leave them out; `waiting_agents` in
+  `tcb status` is how many there are.
+- Verified by: `places: an agent that waits for the person gives its place away, and an answer reaches it at once`,
+  `places: with waiting_agents 0 an agent that waits keeps its place`,
+  `places: an agent that goes on while its closed ticket is asked about keeps its place`
+
+### ENG-52 · What nobody has started can still be lined up
+
+While an item waits for its first place, the person can set or change what it runs after; it then gives
+up its turn and waits as any other item does.
+
+- `run_after` (ENG-34) works while the item is in line and no agent was started for a step of it, also while
+  its repository is fetched. The interview, scripts, checks and answers before that do not count as work,
+  but while one of them runs or is open the item is not in line. A GitHub step counts. With nothing
+  unfinished in the list, the item keeps its turn.
+- Its unused workspace is removed, with its branch unless that holds commits of its own, and its
+  coordinator is put to sleep. When what it waits for is finished it enters its first stage anew, from the
+  repository as it is then (ENG-32): its scripts run again, and an approval is asked again.
+- Its ticket gets the new order (`order_changed`, WF-40). It was told that work started, and is not told
+  so again. An open question about its closed ticket (ENG-47) counts as answered with Keep working.
+- `can_line_up` on the item tells the page to offer it (UI-32).
+- Verified by: `places: an item that waits for its first place can be lined up`,
+  `places: lining up tells the ticket its order and keeps an item whose ticket was closed`,
+  `places: a script before the first agent does not stop an item from being lined up`,
+  `cli: items says how many are ahead, and op lines up an item that waits for a place`
 
 ### ENG-55 · A failed check without a log brings its findings
 

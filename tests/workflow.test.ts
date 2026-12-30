@@ -209,3 +209,10 @@ test('workflow: a manual source says how New item offers it', () => {
   assert.deepEqual([named?.title, named?.description, named?.choose], ['Brainstorm', 'Talk it through.', []]);
   assert.ok(y('{ kind: manual, choose: [colour] }').diagnostics.some((d) => /'colour' is not repo or autonomy/.test(d.message)));
 });
+
+test('workflow: waiting_agents is read and checked, and left out when not given', () => {
+  const of = (limits: string) => load(wf(`${ACTORS}limits: { ${limits} }\nstages: [{ id: a, steps: [{ id: s, actor: sh }] }]\n`));
+  assert.equal(of('waiting_agents: 0').workflow?.limits.waiting_agents, 0);
+  assert.ok(!('waiting_agents' in (of('max_running_sessions: 2').workflow?.limits ?? {})));
+  for (const bad of ['-1', '1.5', 'many']) assert.match(of(`waiting_agents: ${bad}`).diagnostics.map((d) => d.message).join(), /whole number, 0 or more/);
+});

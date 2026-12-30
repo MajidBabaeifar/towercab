@@ -97,6 +97,8 @@ export type Detail = {
   waits_for?: After[];
   runs_after?: After[];
   waited_by?: { id: string; title: string }[];
+  /** ENG-52: nobody has started it, so what it runs after can still be set */
+  can_line_up?: boolean;
   id: string;
   key: string | null;
   title: string;
@@ -186,7 +188,7 @@ export type State = {
     max_agents: number;
     coordinators: number;
     queued: number;
-    polls: { source: string; every: string; last_at: number | null; next_at: number | null; error: string | null }[];
+    polls: { source: string; every: string; last_at: number | null; next_at: number | null; error: string | null; note?: string }[];
     schedules: Schedule[];
     repos: string[];
     sources: { id: string; kind: string; title: string; description: string | null; choose: string[] }[];

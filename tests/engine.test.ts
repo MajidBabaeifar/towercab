@@ -343,8 +343,8 @@ test('engine: admission serves the furthest item first', async () => {
   const order: string[] = [];
   const ac = new AbortController();
   const r1 = await a.acquire(ac.signal, () => {});
-  const build = a.acquire(ac.signal, () => {}, 0).then((r) => (order.push('build'), r));
-  const review = a.acquire(ac.signal, () => {}, 2).then((r) => (order.push('review'), r));
+  const build = a.acquire(ac.signal, () => {}, { rank: 0 }).then((r) => (order.push('build'), r));
+  const review = a.acquire(ac.signal, () => {}, { rank: 2 }).then((r) => (order.push('review'), r));
   r1();
   (await review)();
   (await build)();
@@ -356,9 +356,9 @@ test('engine: a finishing step uses the reserved slot', async () => {
   const ac = new AbortController();
   const build = await a.acquire(ac.signal, () => {});
   let waiting = 0;
-  const build2 = a.acquire(ac.signal, () => waiting++, 0);
+  const build2 = a.acquire(ac.signal, () => waiting++, { rank: 0 });
   // the merge gets the reserved slot at once although a build holds the only normal slot
-  const merge = await a.acquire(ac.signal, () => waiting++, 6, true);
+  const merge = await a.acquire(ac.signal, () => waiting++, { rank: 6, finishing: true });
   assert.equal(waiting, 1);
   assert.equal(a.running, 2);
   // the second build still waits for the normal slot, never the reserved one

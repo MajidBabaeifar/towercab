@@ -420,6 +420,7 @@ export class WfServer {
       invalid: e.invalid?.map(formatDiagnostic) ?? null,
       items: e.store.items().length,
       running_sessions: e.admission.running,
+      waiting_agents: e.admission.lent,
       queued: e.admission.queue.length,
       polls: e.poller.view(),
       schedules: e.scheduler.view(),
@@ -517,7 +518,8 @@ export class WfServer {
       // UI-51: what an item can also wait for
       ...(tickets.length ? { tickets } : {}),
       system: {
-        agents: live.filter((x) => x && x.role !== 'coordinator').length,
+        // ENG-51: without those that wait for the person and gave their place away
+        agents: live.filter((x) => x && x.role !== 'coordinator').length - e.admission.lent,
         max_agents: g?.limits.max_running_sessions ?? 0,
         coordinators: live.filter((x) => x?.role === 'coordinator').length,
         queued: e.admission.queue.length,

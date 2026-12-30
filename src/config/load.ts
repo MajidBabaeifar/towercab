@@ -341,11 +341,15 @@ function build(raw0: Obj, ctx: Ctx): Workflow {
   const defaults = buildDefaults(ctx, defaultsRaw);
   const security = buildSecurity(ctx, raw.security);
   const limitsRaw = isObj(raw.limits) ? raw.limits : {};
-  keys(ctx, ['limits'], limitsRaw, ['max_running_sessions', 'max_live_coordinators', 'finishing_slots']);
+  keys(ctx, ['limits'], limitsRaw, ['max_running_sessions', 'max_live_coordinators', 'finishing_slots', 'waiting_agents']);
+  const waiting = limitsRaw.waiting_agents;
+  if (waiting !== undefined && !(Number.isInteger(waiting) && (waiting as number) >= 0)) ctx.err(['limits', 'waiting_agents'], 'E103', 'must be a whole number, 0 or more');
   const limits = {
     max_running_sessions: Number(limitsRaw.max_running_sessions ?? 4),
     max_live_coordinators: Number(limitsRaw.max_live_coordinators ?? 8),
     finishing_slots: Number(limitsRaw.finishing_slots ?? 1),
+    // left out when not given, so an update alone makes no new version of the flow
+    ...(waiting === undefined ? {} : { waiting_agents: Number(waiting) }),
   };
 
   const adapters: Workflow['adapters'] = {};

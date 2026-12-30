@@ -31,7 +31,7 @@ import { Scheduler } from './scheduler.ts';
 import { circle, isWaiting, parseAfter, pendingOf, recognise } from './order.ts';
 import { reasonOf, Tickets } from './tickets.ts';
 import { claudeAllowRules, HARMLESS, type CommandPolicy } from '../commands.ts';
-import { atPrompt, TALK_QUIET_MS } from './ops.ts';
+import { atPrompt, OpError, sectionOf, TALK_QUIET_MS } from './ops.ts';
 import { checkAll, mergeAll, notPushed, openAll, type Part, repoStates, type RepoState } from './together.ts';
 
 const Ajv = ((AjvMod as unknown as { default?: unknown }).default ?? AjvMod) as new (o: object) => {
@@ -105,62 +105,145 @@ interface SubmitHandler {
   (payload: { outputs?: Record<string, unknown>; outcome?: string }): { ok: boolean; message: string; retry_after_ms?: number };
 }
 
-/** FIFO admission for agent sessions (ENG-9). */
+/** Where work stands in the line for a place (ENG-9, ENG-50). */
+export interface Turn {
+  /** the item, whose number is the order in which items came in */
+  item?: number;
+  /** its agent was cut off by a restart: it goes on before anything new starts */
+  begun?: boolean;
+  /** how far along the item is */
+  rank?: number;
+  priority?: number | null;
+  /** work on it has begun, for example when a review sent it back */
+  started?: boolean;
+  /** short closing work, which may use the reserved places */
+  finishing?: boolean;
+}
+
+/** Below zero when `a` gets a free place before `b` (ENG-50). */
+export function before(a: Turn, b: Turn): number {
+  const none = Number.NEGATIVE_INFINITY;
+  const [p, q] = [a.priority ?? none, b.priority ?? none];
+  return Number(!!b.begun) - Number(!!a.begun) || (b.rank ?? 0) - (a.rank ?? 0) || (p === q ? 0 : q > p ? 1 : -1) || Number(!!b.started) - Number(!!a.started) || (a.item ?? 0) - (b.item ?? 0);
+}
+
+/** ENG-50: an item's priority, when it has a number for one. */
+export function priorityOf(item: Pick<Item, 'fields'>): number | null {
+  const p = item.fields.priority;
+  return typeof p === 'number' && Number.isFinite(p) ? p : null;
+}
+
+interface Holder {
+  /** true while the agent waits for the person (ENG-51) */
+  waits?: () => boolean;
+  /** since when it waits */
+  since: number | null;
+  /** its place is free for other work */
+  lent: boolean;
+}
+
+/** The places for agent sessions: who has one, and who gets the next (ENG-9, ENG-50, ENG-51). */
 export class Admission {
   max: number;
   /** extra slots only finishing steps may use, so a short merge never waits behind long builds (ENG-9) */
   reserve: number;
-  running = 0;
-  queue: { go: () => void; signal: AbortSignal; rank: number; finishing: boolean }[] = [];
+  /** how many waiting agents are left out of the count (ENG-51) */
+  lend = 0;
+  queue: { go: () => void; turn: Turn }[] = [];
+  /** items on their way to asking for a place, for example while their repository is fetched (ENG-50) */
+  private coming = new Map<number, Turn>();
+  private holders = new Set<Holder>();
   constructor(max: number, reserve = 0) {
     this.max = max;
     this.reserve = reserve;
   }
-  private fits(finishing: boolean) {
-    return this.running < this.max + (finishing ? this.reserve : 0);
+  /** the agents that count: all with a place, except those that gave it away */
+  get running() {
+    return [...this.holders].filter((h) => !h.lent).length;
   }
-  /** rank: how far along the item is; a free slot goes to the furthest item first, then in order (ENG-9) */
-  acquire(signal: AbortSignal, onQueued: () => void, rank = 0, finishing = false): Promise<() => void> {
-    const release = () => {
-      this.running--;
-      this.pump();
-    };
-    if (this.fits(finishing) && !this.queue.some((e) => this.fits(e.finishing) && e.rank >= rank)) {
-      this.running++;
-      return Promise.resolve(once(release));
-    }
-    onQueued();
+  acquire(signal: AbortSignal, onQueued: () => void, turn: Turn = {}, waits?: () => boolean): Promise<() => void> {
+    if (turn.item !== undefined) this.coming.delete(turn.item);
     return new Promise((res, rej) => {
+      const onAbort = () => {
+        const i = this.queue.indexOf(entry);
+        if (i < 0) return;
+        this.queue.splice(i, 1);
+        rej(new Aborted());
+        this.pump();
+      };
       const entry = {
-        signal,
-        rank,
-        finishing,
+        turn,
         go: () => {
-          this.running++;
-          res(once(release));
+          signal.removeEventListener('abort', onAbort);
+          const h: Holder = { waits, since: null, lent: false };
+          this.holders.add(h);
+          res(
+            once(() => {
+              this.holders.delete(h);
+              this.pump();
+            }),
+          );
         },
       };
       this.queue.push(entry);
-      signal.addEventListener(
-        'abort',
-        () => {
-          const i = this.queue.indexOf(entry);
-          if (i >= 0) {
-            this.queue.splice(i, 1);
-            rej(new Aborted());
-          }
-        },
-        { once: true },
-      );
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.pump();
+      if (this.queue.includes(entry)) onQueued();
     });
   }
+  /** The item will ask for a place soon: what comes after it in line leaves one for it. */
+  expect(item: number, turn: Turn) {
+    this.coming.set(item, { ...turn, item });
+  }
+  /** It will not ask now: it is stopped, or does something else first. */
+  forget(item: number) {
+    if (this.coming.delete(item)) this.pump();
+  }
+  /** Give free places out in order. One that is kept for an item on its way counts as taken. */
   pump() {
-    for (;;) {
-      let best = -1;
-      for (let i = 0; i < this.queue.length; i++) if (this.fits(this.queue[i].finishing) && (best < 0 || this.queue[i].rank > this.queue[best].rank)) best = i;
-      if (best < 0) return;
-      this.queue.splice(best, 1)[0].go();
+    const line = [...this.queue, ...[...this.coming.values()].map((turn) => ({ turn, go: null }))].sort((a, b) => before(a.turn, b.turn));
+    let n = this.running;
+    const go: (typeof this.queue)[number][] = [];
+    for (const x of line) {
+      if (n >= this.max + (x.turn.finishing ? this.reserve : 0)) continue;
+      n++;
+      if (x.go) go.push(x as (typeof this.queue)[number]);
     }
+    for (const x of go) {
+      this.queue.splice(this.queue.indexOf(x), 1);
+      x.go();
+    }
+  }
+  /** It is in line, or on its way there. */
+  waits(item: number): boolean {
+    return this.coming.has(item) || this.queue.some((x) => x.turn.item === item);
+  }
+  /** The agents that wait for the person and do not count (ENG-51). */
+  get lent() {
+    return [...this.holders].filter((h) => h.lent).length;
+  }
+  /** How many are ahead of this item in line; null when it does not wait for a place. */
+  ahead(item: number): number | null {
+    const mine = this.queue.filter((x) => x.turn.item === item).sort((a, b) => before(a.turn, b.turn))[0];
+    if (!mine) return null;
+    const others = new Set([...this.queue.map((x) => x.turn), ...this.coming.values()].filter((t) => t.item !== item && before(t, mine.turn) < 0).map((t) => t.item));
+    return others.size;
+  }
+  /** ENG-51: an agent that has waited for the person for `after` ms gives its place away, the longest
+   * waiting first, and counts again as soon as it no longer waits. */
+  review(now: number, after: number) {
+    for (const h of this.holders) {
+      if (this.lend > 0 && h.waits?.()) h.since ??= now;
+      else {
+        h.since = null;
+        h.lent = false;
+      }
+    }
+    const ready = [...this.holders].filter((h) => h.since !== null && (h.lent || now - h.since >= after)).sort((a, b) => Number(b.lent) - Number(a.lent) || (a.since as number) - (b.since as number));
+    ready.forEach((h, i) => {
+      h.lent = i < this.lend;
+    });
+    this.pump();
   }
 }
 
@@ -212,6 +295,11 @@ export class Engine extends EventEmitter {
   submitters = new Map<string, SubmitHandler>();
   private ajv = new Ajv({ allErrors: true, strict: false });
   stopping = false;
+  /** ENG-50: `<item>:<entry>` of the stages whose agent a restart cut off, until that agent has a place again */
+  private cutOff = new Set<string>();
+  private lending?: NodeJS.Timeout;
+  /** ENG-52: the setups that run now, stopped when their item gives up its turn */
+  private setups = new Map<number, AbortController>();
 
   constructor(o: EngineOpts) {
     super();
@@ -260,14 +348,20 @@ export class Engine extends EventEmitter {
     this.flows.set(id, r.workflow);
     this.latest = { id, wf: r.workflow };
     this.invalid = null;
-    this.admission.max = r.workflow.limits.max_running_sessions;
-    this.admission.reserve = r.workflow.limits.finishing_slots;
-    this.admission.pump();
-    this.admission.pump();
+    this.applyLimits();
     this.pruneArtifacts();
     if (this.tickets.running) this.tickets.refresh();
     this.changed();
     return { ok: true, version: id, diagnostics: r.diagnostics };
+  }
+
+  /** ENG-9, ENG-51: the limits of the latest flow. */
+  applyLimits() {
+    const l = this.wf.limits;
+    this.admission.max = l.max_running_sessions;
+    this.admission.reserve = l.finishing_slots;
+    this.admission.lend = l.waiting_agents ?? 2;
+    this.admission.pump();
   }
 
   flow(versionId: number): Workflow {
@@ -328,7 +422,7 @@ export class Engine extends EventEmitter {
     const ref = input.source_ref ?? input.key ?? null;
     if (ref && this.store.openItemForRef(sourceId, ref)) throw new Error(`an open item for ${sourceId}:${ref} already exists`);
     const labels = [...(source.defaults.labels ?? []), ...(input.labels ?? [])];
-    const fields: Record<string, unknown> = { priority: source.defaults.priority, ...(input.fields ?? {}) };
+    const fields: Record<string, unknown> = { ...(input.fields ?? {}), priority: input.fields?.priority ?? source.defaults.priority };
     // autonomy: explicit, else from a label or field, else the default
     // ENG-29: a blank level is no level
     let autonomy = input.autonomy?.trim() || levelFrom(source, labels, fields);
@@ -622,6 +716,7 @@ export class Engine extends EventEmitter {
       } catch (e) {
         if (signal.aborted) throw new Aborted();
         problem = (e as Error).message;
+        this.admission.forget(item.id);
         const pause = i < RETRIES ? this.clock.ms('PT10S') * 2 ** i : 0;
         this.event(item.id, 'repo_lookup_failed', { name: repo, error: problem, try: i + 1, tries: RETRIES + 1 });
         if (pause) await this.clock.sleep(pause, signal);
@@ -704,7 +799,9 @@ export class Engine extends EventEmitter {
     // REPO-6: the repository's setup (dependencies) runs once in the new workspace, with network
     if (setup?.length) {
       this.event(item.id, 'setup', { command: setup.join(' ') });
-      const r = await this.runCommand(this.mustItem(item.id), 'script', 'setup', setup, this.baseEnv(this.mustItem(item.id), '', false), this.clock.ms('PT20M'), new AbortController().signal);
+      const ac = new AbortController();
+      this.setups.set(item.id, ac);
+      const r = await this.runCommand(this.mustItem(item.id), 'script', 'setup', setup, this.baseEnv(this.mustItem(item.id), '', false), this.clock.ms('PT20M'), ac.signal).finally(() => this.setups.delete(item.id));
       if (r.code !== 0) {
         this.block(item.id, `setup \`${setup.join(' ')}\` failed${r.timedOut ? ' (timed out after 20 minutes)' : ` (exit ${r.code})`}: ${lastLines(r.tail)}`);
         return false;
@@ -722,7 +819,12 @@ export class Engine extends EventEmitter {
       return { repo: r.path, base: base_branch };
     }
     this.event(item.id, 'repo_sync', { repo: `${r.host.id}:${r.name}` });
-    const sync = () => syncRepo(r, { signal, timeoutMs: this.gitTimeoutMs });
+    const sync = () =>
+      syncRepo(r, { signal, timeoutMs: this.gitTimeoutMs }).catch((e: unknown) => {
+        // ENG-50: a host that does not answer holds no place for this item while it tries again
+        this.admission.forget(item.id);
+        throw e;
+      });
     const how = this.flow(item.version_id).version === 3 ? await this.retried(sync, signal) : await sync();
     this.event(item.id, how === 'cloned' ? 'repo_cloned' : 'repo_fetched', { repo: `${r.host.id}:${r.name}` });
     return { repo: r.cache, base: `origin/${base_branch}` };
@@ -1162,13 +1264,17 @@ export class Engine extends EventEmitter {
     // ENG-32: an item that waits for others has no driver, so no agent, workspace or slot
     if (this.stopping || this.drivers.has(id) || isWaiting(this.mustItem(id))) return;
     const ac = new AbortController();
+    // ENG-50: known to be on its way before any item that comes in with it asks for a place
+    this.admission.expect(id, this.turnOf(this.mustItem(id)));
     const p = this.drive(id, ac.signal)
       .catch((e: unknown) => {
         if (e instanceof Aborted || ac.signal.aborted) return;
         this.block(id, `internal error: ${(e as Error).message}`);
       })
       .finally(() => {
-        if (this.drivers.get(id)?.ac === ac) this.drivers.delete(id);
+        if (this.drivers.get(id)?.ac !== ac) return;
+        this.drivers.delete(id);
+        this.admission.forget(id);
       });
     this.drivers.set(id, { ac, p });
   }
@@ -1176,9 +1282,113 @@ export class Engine extends EventEmitter {
   async stopDriver(id: number) {
     const d = this.drivers.get(id);
     if (!d) return;
-    d.ac.abort(new Aborted());
     this.drivers.delete(id);
+    d.ac.abort(new Aborted());
+    this.admission.forget(id);
     await d.p;
+  }
+
+  /** ENG-9, ENG-50: where the item stands in the line for a place. */
+  private turnOf(item: Item): Turn {
+    return {
+      item: item.id,
+      begun: this.cutOff.has(`${item.id}:${item.entry}`),
+      rank: Math.max(0, this.line(item).indexOf(item.stage)),
+      priority: priorityOf(item),
+      started: this.workedOn(item.id),
+      finishing: !!this.flow(item.version_id).stages[item.stage]?.finishing,
+    };
+  }
+
+  /** ENG-52: no agent has worked on the item yet: it waits for its first place, or is on its way there. */
+  waitsForFirstPlace(item: Item): boolean {
+    if (item.status !== 'active' || item.waits || !this.drivers.has(item.id)) return false;
+    if (!this.admission.waits(item.id)) return false;
+    return !this.agentStarted(item);
+  }
+
+  /** ENG-52: an agent was started for a step, or a GitHub step ran, which others can see. Scripts do not
+   * count: they run again when the item enters its first stage anew. */
+  private agentStarted(item: Item): boolean {
+    const wf = this.flow(item.version_id);
+    const runs = this.store.stepRuns(item.id).filter((r) => r.stage !== INTERVIEW_STAGE);
+    const mine = new Set(runs.map((r) => r.id));
+    return (
+      runs.some((r) => r.status !== 'skipped' && wf.stages[r.stage]?.steps.find((s) => s.id === r.step)?.kind === 'github') ||
+      this.store.sessions(item.id).some((s) => s.role === 'step' && s.step_run !== null && mine.has(s.step_run))
+    );
+  }
+
+  /** ENG-50: a step of the item has run, or an agent was started for one; the interview is not work on it. */
+  private workedOn(id: number): boolean {
+    return this.store.stepRuns(id).some((r) => r.stage !== INTERVIEW_STAGE && r.status !== 'skipped' && (['passed', 'failed', 'waiting'].includes(r.status) || !!r.session_id || !!r.agent_session));
+  }
+
+  /** ENG-52: the item's repository under the name it is fetched by, where the item has its folder. */
+  private repoName(repo: string): string {
+    const cfg = this.repoConfig();
+    const known = Object.keys(cfg.repos).find((n) => {
+      const r = resolveRepo(n, cfg, this.home, this.runDir);
+      return (r.kind === 'local' ? r.path : r.cache) === repo;
+    });
+    if (known || !isCached(repo, this.runDir)) return known ?? repo;
+    const [host, ...name] = relative(join(this.runDir, 'repos'), repo).split('/');
+    return `${host}:${name.join('/').replace(/\.git$/, '')}`;
+  }
+
+  /** ENG-52: removes a workspace nobody worked in, and its branch unless that holds commits of its own. */
+  private dropUnused(item: Item): Partial<Item> {
+    const drop = (r: { repo: string | null; base_branch: string; workspace: string | null }) => {
+      if (!r.workspace) return;
+      removeWorkspace(r.repo, r.workspace);
+      rmSync(r.workspace, { recursive: true, force: true });
+      if (!r.repo || !item.branch) return;
+      try {
+        git(r.repo, ['worktree', 'prune']);
+        git(r.repo, ['merge-base', '--is-ancestor', item.branch, baseRef(r.repo, r.base_branch, this.runDir)]);
+        git(r.repo, ['branch', '-D', item.branch]);
+      } catch {
+        /* it holds commits, or is in use elsewhere: it stays */
+      }
+    };
+    if (item.repos.length) for (const r of item.repos) drop(r);
+    else drop(item);
+    if (item.workspace) rmSync(item.workspace, { recursive: true, force: true });
+    return {
+      workspace: null,
+      branch: null,
+      stage_base: null,
+      repo: item.repo && this.repoName(item.repo),
+      repos: item.repos.map((r) => ({ ...r, repo: this.repoName(r.repo), workspace: null, stage_base: null, ready: false })),
+    };
+  }
+
+  /** ENG-52: the item gives up its turn and waits for what it runs after, as if it had never started.
+   * Its unused checkout goes, so it starts from the repository as it is then. */
+  async lineUp(id: number, run_after: Item['run_after'], log: () => void) {
+    this.setups.get(id)?.abort();
+    await this.restartItem(id, () => {
+      const it = this.mustItem(id);
+      if (it.status !== 'active') throw new OpError(409, `WI-${id} is ${it.status} by now, so its order stays as it was`);
+      const unused = this.dropUnused(it);
+      this.store.tx(() => {
+        this.store.patchItem(id, { ...unused, run_after, waits: 1, step_idx: 0, gate_idx: 0 }, this.now());
+        // it enters its first stage anew, and that is no second visit
+        this.store.resetVisits(id);
+        // ENG-47: who gives it an order keeps it, also when its ticket was closed
+        for (const d of this.store.openDecisions(id)) if (d.kind === 'ticket') this.store.closeDecision(d.id, 'keep_working', 'its order was changed', this.now());
+        log();
+        this.event(id, 'waits', { for: pendingOf(this.store, this.mustItem(id)).map((p) => p.label) });
+      });
+    });
+    // ENG-32: an item that waits for others has no coordinator
+    const sid = coordinatorId(id);
+    if (this.sessions.get(sid)) {
+      this.store.patchSession(sid, { state: 'hibernated' });
+      await this.sessions.stop(sid, 2000);
+      this.store.patchSession(sid, { state: 'hibernated' });
+    }
+    this.releaseWaiting();
   }
 
   isDriving(id: number) {
@@ -1318,6 +1528,8 @@ export class Engine extends EventEmitter {
       const rerunnable = step.on_restart === 'rerun' || (actor?.kind === 'script' && actor.idempotent);
       if (step.kind === 'wait' || step.kind === 'human') resume = prev;
       else if (step.kind === 'agent' && step.on_restart === 'resume' && prev.agent_session) resume = prev;
+      // ENG-50: it only waited for a place, so nothing was interrupted
+      else if (prev.status === 'queued' && !prev.agent_session) this.store.patchStepRun(prev.id, { status: 'cancelled', error: 'interrupted by a restart; rerun', ended_at: this.now() });
       else if (step.on_restart === 'block' || (!rerunnable && step.kind !== 'agent')) {
         this.store.patchStepRun(prev.id, { status: 'failed', error: 'interrupted by a restart', ended_at: this.now() });
         this.block(item.id, `restart interrupted ${stage.id}.${step.id}, which is not safe to rerun`);
@@ -1384,6 +1596,7 @@ export class Engine extends EventEmitter {
       if (last.ok) return last;
       this.event(item.id, 'step_failed', { stage: stage.id, step: step.id, attempt, error: last.error });
       // ENG-28: a technical problem is tried again after a pause that doubles each time
+      this.admission.forget(item.id);
       if (step.retry_pause && tries < step.retry) await this.clock.sleep(this.clock.ms(step.retry_pause) * 2 ** tries, signal);
     }
     return last;
@@ -1391,6 +1604,8 @@ export class Engine extends EventEmitter {
 
   private async runOnce(item: Item, stage: StageDef, step: StepDef, run: StepRun, signal: AbortSignal, resuming: boolean): Promise<StepResult> {
     const wf = this.flow(item.version_id);
+    // ENG-50: other work comes first, so it does not ask for a place now
+    if (step.kind !== 'agent' && step.kind !== 'parallel') this.admission.forget(item.id);
     switch (step.kind) {
       case 'script':
         return this.runScript(item, step, run, wf.actors[step.actor as string] as ScriptActor, signal);
@@ -1407,6 +1622,7 @@ export class Engine extends EventEmitter {
       case 'github':
         return this.runGitHub(item, step, run, signal);
       case 'parallel': {
+        if ((step.actors ?? []).every((a) => wf.actors[a].kind === 'script')) this.admission.forget(item.id);
         const results = await Promise.all(
           (step.actors ?? []).map((a) => {
             const actor = wf.actors[a];
@@ -1980,6 +2196,7 @@ export class Engine extends EventEmitter {
    * with tcb_submit. It waits on the person, so it has no time limit (ENG-19). */
   private async runCoordinatorInterview(item: Item, step: StepDef, run: StepRun, signal: AbortSignal): Promise<StepResult> {
     const sid = coordinatorId(item.id);
+    this.admission.forget(item.id);
     this.store.patchStepRun(run.id, { status: 'running', session_id: sid });
     let finish!: (r: StepResult) => void;
     const done = new Promise<StepResult>((r) => {
@@ -2047,7 +2264,7 @@ export class Engine extends EventEmitter {
     // ENG-16: the interview never edits files
     const actor: AgentActor = stage.id === INTERVIEW_STAGE ? { ...eff, permissions: 'read_only' } : eff;
     const adapter = this.adapterFor(item, actorId, actor.adapter);
-    const route = wf.workflows.find((w) => w.id === item.route)?.stages ?? [];
+    const sid = this.sessionId(item, sub ? `${step.id}-${sub}` : step.id, run);
     const release = await this.admission.acquire(
       signal,
       () => {
@@ -2056,15 +2273,18 @@ export class Engine extends EventEmitter {
         this.store.openWait(item.id, run.id, 'queue', this.now());
         this.changed(item.id);
       },
-      Math.max(0, route.indexOf(item.stage)),
-      !!stage.finishing,
+      this.turnOf(item),
+      // ENG-51: the rule for Needs you, asked about this agent
+      () => sectionOf(this, this.mustItem(item.id), false, sid).section === 'your_move',
     ).finally(() => {
       // a shutdown has ended the open waits itself, and the store may be closed
       if (!this.stopping) this.store.closeWait(item.id, run.id, 'queue', this.now());
     });
     try {
+      if (signal.aborted) throw new Aborted();
+      // ENG-50: what the restart cut off goes on now; what comes after it takes its turn
+      this.cutOff.delete(`${item.id}:${item.entry}`);
       this.store.patchStepRun(run.id, { status: 'running' });
-      const sid = this.sessionId(item, sub ? `${step.id}-${sub}` : step.id, run);
       // session context: fresh, continue (this step's last session), or resume another step's
       let resumeId: string | null = resuming ? run.agent_session : null;
       const sc = step.session?.context ?? 'fresh';
@@ -2200,6 +2420,7 @@ export class Engine extends EventEmitter {
   waitDecision(d: Decision, signal: AbortSignal): Promise<Decision> {
     const cur = this.store.decision(d.id) as Decision;
     if (cur.status === 'closed') return Promise.resolve(cur);
+    this.admission.forget(d.item_id);
     return new Promise((res, rej) => {
       const onAbort = () => {
         this.waiters.delete(d.id);
@@ -2296,6 +2517,8 @@ export class Engine extends EventEmitter {
   // ------------------------------------------------------------ gates (WF-11)
 
   private async runGate(item: Item, stage: StageDef, visit: number, signal: AbortSignal): Promise<string | 'blocked'> {
+    // ENG-50: a check can take long, and the item does not ask for a place meanwhile
+    this.admission.forget(item.id);
     for (const [i, cond] of stage.gate.entries()) {
       const cur = this.mustItem(item.id);
       let r: string;
@@ -2385,9 +2608,13 @@ export class Engine extends EventEmitter {
       if ((['running', 'starting', 'idle', 'queued'].includes(s.state) || (s.role === 'coordinator' && s.state === 'crashed')) && !this.sessions.get(s.id))
         this.store.patchSession(s.id, { state: s.role === 'coordinator' ? 'hibernated' : 'ended', ended_at: this.now() });
     }
-    for (const it of this.store.items()) if (it.status === 'active') this.startDriver(it.id);
+    const active = this.store.items().filter((it) => it.status === 'active');
+    for (const it of active) if (this.store.activeStepRuns(it.id).some((r) => r.agent_session)) this.cutOff.add(`${it.id}:${it.entry}`);
+    for (const it of active) this.startDriver(it.id);
     this.releaseWaiting();
     this.tickets.start();
+    this.lending = setInterval(() => this.reviewPlaces(), Math.max(10, Math.round(1000 / this.clock.scale)));
+    this.lending.unref();
     this.poller.start();
     this.scheduler.start();
     this.meter.start();
@@ -2395,8 +2622,17 @@ export class Engine extends EventEmitter {
     this.facts.start();
   }
 
+  /** ENG-51: agents that wait for the person give their places away, and count again once answered. */
+  private reviewPlaces() {
+    if (this.stopping) return;
+    const before = this.admission.lent;
+    this.admission.review(this.now(), this.clock.ms('PT1M'));
+    if (this.admission.lent !== before) this.changed();
+  }
+
   async shutdown() {
     this.stopping = true;
+    clearInterval(this.lending);
     this.store.closeWaits(this.now());
     this.meter.stop();
     await Promise.all([this.tickets.stop(), this.poller.stop(), this.facts.stop(), this.watch.stop()]);

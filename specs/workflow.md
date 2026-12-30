@@ -84,7 +84,7 @@ An actor is who runs a step, and its kind follows from its keys.
 Global settings steer autonomy levels, concurrency, safety and fallbacks.
 
 - `autonomy`: `levels` (lowest first, WF-16), `default`, `raise_after_start: allow|refuse`.
-- `limits`: `max_running_sessions` (4), `max_live_coordinators` (8), `finishing_slots` (1, ENG-9).
+- `limits`: `max_running_sessions` (4), `max_live_coordinators` (8), `finishing_slots` (1, ENG-9), `waiting_agents` (2, WF-45).
 - A stage may set `finishing: true`: short closing work that may use the finishing slots (ENG-9).
 - `security`: `unsafe_agent_args: refuse|allow`, `env_deny` (globs), `agent_disallowed_commands`, `agent_allowed_commands` (ENG-20),
   `pretrust_workspaces`, `agent_access` (SAF-6), `sandbox: {agents, write, hide}` (SAF-7). `security.allow_push` is an error (E108) that says pushing is set per
@@ -388,7 +388,8 @@ name, without a list in the flow.
 `settings.yaml` says how many agents run at once and which commands agents may run without asking,
 and changing any of the three places is a new flow version.
 
-- `limits`: `running_agents` (default 4), `coordinators` (default 8), `keep_artifacts_of` (default 5, ENG-48). `allowed_commands` adds to
+- `limits`: `running_agents` (default 4), `coordinators` (default 8), `waiting_agents` (default 2, WF-45),
+  `keep_artifacts_of` (default 5, ENG-48). `allowed_commands` adds to
   what Towercab always allows (SAF-8).
 - A valid load whose `workflow.yaml`, `settings.yaml` or agent files changed is a new version
   (ENG-12); items keep the version they started on.
@@ -609,6 +610,16 @@ keeps those (ENG-48).
   key. A flow without it is the same version as before.
 - Verified by: `v3: agent and script steps name their artifacts, and a pattern stays in the workspace`,
   `artifacts: patterns find files, and no link leads out of the workspace`
+
+### WF-45 · How many waiting agents are left out of the count
+
+`waiting_agents` under `limits` says how many agents that wait for the person may give their place to
+other work (ENG-51), so memory stays bounded.
+
+- In `settings.yaml` in version 3 and in the flow file in version 2: a whole number, 0 or more, 2 when it
+  is not there. With 0 every agent keeps its place while it waits. Anything else is an error (E103).
+- Verified by: `workflow: waiting_agents is read and checked, and left out when not given`,
+  `v3: limits take waiting_agents, 0 or more`
 
 ## Out of scope
 

@@ -223,6 +223,11 @@ export function Home({ state, now, reload, seenAt }: { state: State; now: number
           ) : (
             <Hint text={`Towercab checks ${poll.source} every ${poll.every}.`}>{`${poll.source} ${poll.last_at ? `checked ${ago(poll.last_at, now)}` : 'not checked yet'}`}</Hint>
           ))}
+        {s.polls.filter((p) => p.note).map((p) => (
+          <span>
+            {p.source}: {p.note}
+          </span>
+        ))}
         {state.workflow && (
           <span>
             Flow {state.workflow.name}, version {state.workflow.version}

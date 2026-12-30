@@ -498,6 +498,8 @@ export class Tickets {
         if (f[k] === undefined) delete fields[k];
         else fields[k] = f[k];
       }
+      // ENG-50: a ticket that lost its priority has its source's again
+      if (src.defaults.priority !== undefined) fields.priority ??= src.defaults.priority;
       if (text.length) took.push('text');
     } else if (!TEXT.some((k) => differ(item.fields[k], f[k]))) differs.delete('text');
     else if (text.length) differs.add('text');

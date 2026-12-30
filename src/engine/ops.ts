@@ -316,7 +316,9 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
     }
     case 'run_after': {
       // ENG-34: the whole list; without any item nothing is left to wait for, so it starts
-      if (!isWaiting(item)) throw new OpError(409, `WI-${id} has started, so what it runs after cannot change any more`);
+      // ENG-52: nor has one that only waits for its first place
+      const inLine = !isWaiting(item) && e.waitsForFirstPlace(item);
+      if (!isWaiting(item) && !inLine) throw new OpError(409, `WI-${id} has started, so what it runs after cannot change any more`);
       let run_after: Item['run_after'];
       try {
         run_after = parseAfter(e.store, args, Object.keys(e.global().sources), item);
@@ -325,10 +327,18 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
       }
       const loop = circle(e.store, item, run_after);
       if (loop) throw new OpError(409, loop);
+      const names = afterOf(e.store, { source: item.source, run_after }).map((v) => (v.id.startsWith('WI-') || !v.title ? v.id : `'${v.title}'`));
+      const changed = () => {
+        e.tickets.note(id, 'order_changed', req.reason);
+        log({ names });
+      };
+      if (inLine && pendingOf(e.store, { source: item.source, run_after }).length) {
+        await e.lineUp(id, run_after, changed);
+        break;
+      }
       e.store.tx(() => {
         e.store.patchItem(id, { run_after }, now());
-        e.tickets.note(id, 'order_changed', req.reason);
-        log({ names: afterOf(e.store, { source: item.source, run_after }).map((v) => (v.id.startsWith('WI-') || !v.title ? v.id : `'${v.title}'`)) });
+        changed();
       });
       e.releaseWaiting();
       break;
@@ -424,12 +434,14 @@ export const SECTION_TITLES: Record<Section, string> = {
   done: 'Done',
 };
 
-/** One section per item, with a short reason (ENG-14). */
-export function sectionOf(e: Engine, item: Item, coordinatorDown = false): { section: Section; reason: string } {
+/** One section per item, with a short reason (ENG-14). With `only`, a session, reasons that are about
+ * another session are left out: whether this agent waits for the person (ENG-51). */
+export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?: string): { section: Section; reason: string } {
   if (FINAL.includes(item.status)) return { section: 'done', reason: item.status };
   if (isWaiting(item)) return { section: 'waiting', reason: waitReason(pendingOf(e.store, item)) };
   // ENG-47: before anything else that waits, because the answer may end the item
-  if (e.store.openDecisions(item.id).some((d) => d.kind === 'ticket')) return { section: 'your_move', reason: 'its ticket was closed' };
+  // (its agents go on meanwhile, so none of them waits for that answer)
+  if (!only && e.store.openDecisions(item.id).some((d) => d.kind === 'ticket')) return { section: 'your_move', reason: 'its ticket was closed' };
   if (item.status === 'blocked') return { section: 'your_move', reason: `blocked: ${item.blocked_reason ?? ''}` };
   const open = e.store.openDecisions(item.id);
   const pick = (k: string) => open.find((d) => d.kind === k);
@@ -441,10 +453,10 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false): { sec
   if (proposal) return { section: 'your_move', reason: `confirm: ${String(proposal.prompt ?? proposal.ref).slice(0, 60)}` };
   const held = pick('held') ?? pick('complete');
   if (held) return { section: 'your_move', reason: held.kind === 'held' ? `agent finished while you typed (${held.ref})` : `click Done for ${held.ref}` };
-  const question = open.find((d) => d.kind === 'question' && d.data.relayed);
+  const question = open.find((d) => d.kind === 'question' && d.data.relayed && (!only || d.data.from === only));
   if (question) return { section: 'your_move', reason: `agent asks: ${String(question.prompt).slice(0, 60)}` };
   if (item.ask) return { section: 'your_move', reason: `asks: ${item.ask.slice(0, 60)}` };
-  const runs = e.store.activeStepRuns(item.id);
+  const runs = e.store.activeStepRuns(item.id).filter((r) => !only || r.session_id === only);
   const wf = e.flow(item.version_id);
   for (const r of runs) {
     const s = r.session_id ? e.store.session(r.session_id) : undefined;
@@ -462,17 +474,22 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false): { sec
     if (live && r.status === 'running' && step?.kind === 'agent' && e.now() - live.lastOutputAt > idle) return { section: 'your_move', reason: `${r.step} has gone quiet` };
   }
   if (coordinatorDown) return { section: 'your_move', reason: 'the coordinator stopped' };
-  const coord = e.store.sessions(item.id).find((s) => s.role === 'coordinator');
+  const coord = only ? undefined : e.store.sessions(item.id).find((s) => s.role === 'coordinator');
   const coordLive = coord ? e.sessions.get(coord.id) : undefined;
   const coordPatterns = (coord?.flags.prompt_patterns as string[] | undefined) ?? [];
   if (coordLive && atPrompt(coordLive, coordPatterns)) return { section: 'your_move', reason: withAsk('coordinator waits for a permission', coordLive.screen()) };
   const wait = pick('wait');
   if (wait) return wait.data.on === 'person' ? { section: 'waiting', reason: `waits for ${wait.ref}` } : { section: 'agent_working', reason: `polling ${wait.ref}${wait.data.last ? `, last said: ${wait.data.last}` : ''}` };
   const queued = runs.find((r) => r.status === 'queued');
-  if (queued) return { section: 'waiting', reason: `${queued.step} waits for a free slot` };
+  if (queued) return { section: 'waiting', reason: `${queued.step} waits for a free slot${inLine(e.admission.ahead(item.id))}` };
   const running = runs.find((r) => r.status === 'running');
   if (running) return { section: 'agent_working', reason: `${running.step} running` };
   return { section: 'agent_working', reason: 'starting' };
+}
+
+/** ENG-50: how many items get a free slot before this one. */
+function inLine(ahead: number | null): string {
+  return ahead === null ? '' : ahead ? `, ${ahead} ahead` : ', next in line';
 }
 
 /** Terminal output without escape codes, with cursor moves read as spaces (TUIs place words by moving the cursor). */

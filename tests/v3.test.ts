@@ -197,6 +197,18 @@ test('v3: the agreed files load', () => {
   assert.deepEqual(wf.stages.build.needs, { repo: 'the GitHub repository to change, like github:MajidBabaeifar/<name>', acceptance: 'what must be true when this is done' });
 });
 
+test('v3: limits take waiting_agents, 0 or more', () => {
+  const h = v3Home();
+  const f = join(h.home, 'settings.yaml');
+  const text = readFileSync(f, 'utf8');
+  const of = (n: string) => {
+    writeFileSync(f, text.replace('running_agents: 6', `running_agents: 6\n  waiting_agents: ${n}`));
+    return loadWorkflowFile(h.home, 'workflow.yaml');
+  };
+  assert.equal(of('0').workflow?.limits.waiting_agents, 0);
+  assert.match(of('-1').diagnostics.map((d) => d.message).join(), /limits: waiting_agents must be a whole number, 0 or more/);
+});
+
 test('v3: owner words may have spaces; an unknown key is an error that names it', () => {
   const h = v3Home({
     'workflow.yaml': readFileSync(join(FIXTURE, 'workflow.yaml'), 'utf8').replace('    max_tries: 6', '    max_tries: 6\n    retries: 2').replace('        method: squash', '        method: squash\n        when: true'),

@@ -170,7 +170,8 @@ export class Hub {
     if (!host || this.e.stopping) return;
     const item = this.e.mustItem(itemId);
     const sid = this.coordId(itemId);
-    if (this.e.sessions.get(sid)) return;
+    // ENG-32: an item that waits for others has no coordinator
+    if (this.e.sessions.get(sid) || isWaiting(item)) return;
     // max_live_coordinators: hibernate the stalest unviewed one, or wait hibernated
     const live = this.liveCoordinators();
     if (live.length >= this.e.global().limits.max_live_coordinators) {
@@ -576,6 +577,8 @@ export class Hub {
       waited_by: some(waitedBy(this.e.store, item.id)),
       // UI-53: only on items made from a ticket
       ticket: this.e.tickets.view(item) ?? undefined,
+      // ENG-52: nobody has started it, so its order can still be set
+      can_line_up: this.e.waitsForFirstPlace(item) || undefined,
       coordinator: { configured: !!this.e.global().coordinator, started: !!this.e.store.session(this.coordId(item.id)) },
       usage: this.usage(sessions),
       created_at: item.created_at,

@@ -445,19 +445,27 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
 
   // limits and commands (WF-28, WF-22)
   const lim = isObj(settings.limits) ? settings.limits : {};
-  if (settings.limits !== undefined && !isObj(settings.limits)) s.say(['limits'], 'E103', 'limits must have running_agents, coordinators or keep_artifacts_of.');
-  s.keys(['limits'], lim, ['running_agents', 'coordinators', 'keep_artifacts_of'], 'limits');
-  const count = (k: string, fallback: number) => {
+  if (settings.limits !== undefined && !isObj(settings.limits)) s.say(['limits'], 'E103', 'limits must have running_agents, coordinators, waiting_agents or keep_artifacts_of.');
+  s.keys(['limits'], lim, ['running_agents', 'coordinators', 'waiting_agents', 'keep_artifacts_of'], 'limits');
+  const count = (k: string, fallback: number, least = 1) => {
     const v = lim[k];
     if (v === undefined) return fallback;
-    if (Number.isInteger(v) && (v as number) > 0) return v as number;
-    s.say(['limits', k], 'E103', `limits: ${k} must be a whole number above 0.`);
+    if (Number.isInteger(v) && (v as number) >= least) return v as number;
+    s.say(['limits', k], 'E103', `limits: ${k} must be a whole number${least ? ' above 0' : ', 0 or more'}.`);
     return fallback;
   };
   // left out unless set, so an update alone makes no new version of the flow
   const keepOf = lim.keep_artifacts_of;
   const keepOk = Number.isInteger(keepOf) && (keepOf as number) >= 0;
   if (keepOf !== undefined && !keepOk) s.say(['limits', 'keep_artifacts_of'], 'E103', 'limits: keep_artifacts_of must be a whole number, 0 or more: how many finished items of each flow keep their artifacts.');
+  // read here, before the problems are counted; waiting_agents is left out unless set, as above
+  const limits = {
+    max_running_sessions: count('running_agents', 4),
+    max_live_coordinators: count('coordinators', 8),
+    finishing_slots: 1,
+    ...(lim.waiting_agents === undefined ? {} : { waiting_agents: count('waiting_agents', 2, 0) }),
+    ...(keepOk ? { keep_artifacts_of: keepOf as number } : {}),
+  };
   const allowed = s.list(['allowed_commands'], settings.allowed_commands, 'allowed_commands');
   const facts = readFacts(s, settings.facts, home);
   const stands_for = readNumbers(s, settings.numbers);
@@ -498,7 +506,7 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
       actors,
       adapters: {},
       autonomy: { levels, defs, default: defaultLevel, raise_after_start: 'allow' },
-      limits: { max_running_sessions: count('running_agents', 4), max_live_coordinators: count('coordinators', 8), finishing_slots: 1, ...(keepOk ? { keep_artifacts_of: keepOf as number } : {}) },
+      limits,
       security,
       defaults,
       workflows: routes,
