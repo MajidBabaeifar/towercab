@@ -11,10 +11,10 @@ like any other code. Using it comes down to three things:
 
 ```mermaid
 flowchart LR
-  F["Step 1 · Write your factory<br/>workflow.yaml and agents/<br/>in your repository"] --> T["Step 2 · Run it<br/>tcb app, on your machine"]
+  F["Write your factory<br/>workflow.yaml and agents/<br/>in your repository"] --> T["Run it<br/>tcb app, on your machine"]
   T --> A["Agents build, review<br/>and check each task<br/>in its own worktree"]
   A --> P(["Pull requests,<br/>merged"])
-  A -- "a question, an approval" --> Y["Step 3 · Answer<br/>on one page"]
+  A -- "a question, an approval" --> Y["Answer<br/>on one page"]
   Y -- "your answer" --> A
 ```
 

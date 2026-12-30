@@ -1,14 +1,13 @@
 # Observability
 
-The Observability tab, in the left column of the page, shows where your flow is stuck and why, from the
-question to its cause.
+The Observability tab shows where your flow is stuck and why.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/observability-dark.png">
   <img src="assets/observability-light.png" alt="The Observability tab. The flow as five boxes, plan, build, review, checks and merge, with checks marked as the bottleneck and arrows that show how often review and checks sent work back to build. Below it, charts of where the time goes: agents working and waiting for you.">
 </picture>
 
-The panels are:
+Open it in the left column of the page. The panels are:
 
 - **Where is it stuck?** Your flow as a diagram, under your own step names: the items in each step now,
   how long a step usually takes, how much it sends back and to where. The bottleneck is marked, with
