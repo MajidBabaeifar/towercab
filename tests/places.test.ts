@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -349,6 +349,91 @@ stages:
     // it began anew, so the script ran again
     assert.equal(b.store.stepRuns(two.id).filter((r) => r.step === 'script' && r.status === 'passed').length, 2);
     await assert.rejects(op(b, two.id, 'run_after', 'WI-1'), /has started/);
+  } finally {
+    await b.close();
+  }
+});
+
+/** A tracker that lists what `tickets.json` holds, and writes down every change it gets. */
+const TRACKER = `import { appendFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+export const handles = ['started', 'order_changed'];
+export const load = (o, { home }) => JSON.parse(readFileSync(join(home, 'tickets.json'), 'utf8'));
+export const update = (o, change, { home }) => (appendFileSync(join(home, 'told.jsonl'), JSON.stringify(change) + '\\n'), 'done');
+`;
+function trackerHome(limits: string, defaults = ''): { home: string; list: (tickets: object[]) => void } {
+  const yaml = flow(limits).replace('manual }\n', `manual }\n  tr: { kind: plugin, module: tracker.mjs${defaults} }\n`);
+  const home = tmpHome(yaml, { 'tracker.mjs': TRACKER });
+  return { home, list: (tickets) => writeFileSync(join(home, 'tickets.json'), JSON.stringify(tickets)) };
+}
+const ticketCard = (b: Booted, id: number) => b.store.openDecisions(id).find((d) => d.kind === 'ticket');
+
+test('places: an agent that goes on while its closed ticket is asked about keeps its place', async () => {
+  const { home, list } = trackerHome('max_running_sessions: 1');
+  const b = await boot(home, { mock: false });
+  try {
+    const T = { ref: 'T-1', title: 'at work', ...BUSY };
+    list([T]);
+    await loadSource(b.e, 'tr');
+    await until(() => runs(b, 1), 10_000, 'the agent');
+    list([{ ...T, closed: 'dropped' }]);
+    await loadSource(b.e, 'tr');
+    assert.ok(ticketCard(b, 1));
+    assert.equal(b.hub.section(b.e.mustItem(1)).section, 'your_move');
+    const far = b.e.now() + 3_600_000;
+    b.e.admission.review(far, 60_000);
+    b.e.admission.review(far + 120_000, 60_000);
+    assert.deepEqual([b.e.admission.lent, b.e.admission.running], [0, 1]);
+  } finally {
+    await b.close();
+  }
+});
+
+test('places: lining up tells the ticket its order and keeps an item whose ticket was closed', async () => {
+  const { home, list } = trackerHome('max_running_sessions: 1');
+  const b = await boot(home, { mock: false });
+  try {
+    const one = b.e.create({ title: 'first', fields: BUSY });
+    await until(() => runs(b, one.id), 10_000, 'the first agent');
+    const T = { ref: 'T-1', title: 'second', ...BUSY };
+    list([T]);
+    await loadSource(b.e, 'tr');
+    await until(() => b.e.admission.queue.length === 1, 10_000, 'the second in line');
+    list([{ ...T, closed: 'dropped' }]);
+    await loadSource(b.e, 'tr');
+    assert.ok(ticketCard(b, 2));
+    await op(b, 2, 'run_after', 'WI-1');
+    assert.equal(ticketCard(b, 2), undefined);
+    assert.equal(reason(b, 2), 'waits for WI-1: first');
+    const told = () => (existsSync(join(home, 'told.jsonl')) ? readFileSync(join(home, 'told.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+    const order = await until(() => told().find((c) => c.what === 'order_changed'), 10_000, 'the order at the tracker');
+    assert.deepEqual(order.item.after.map((a: { item: string }) => a.item), ['WI-1']);
+    await loadSource(b.e, 'tr');
+    assert.equal(b.e.mustItem(2).status, 'active');
+    // it starts anew, which is no second start of work for its ticket
+    await op(b, one.id, 'cancel');
+    await op(b, 2, 'start_now');
+    await until(() => runs(b, 2), 10_000, 'the second agent');
+    await until(() => b.store.unsettledChanges('tr').length === 0, 10_000, 'every change settled');
+    assert.deepEqual(told().map((c) => c.what), ['started', 'order_changed']);
+  } finally {
+    await b.close();
+  }
+});
+
+test("places: a waiting item takes over its ticket's priority, or its source's default", async () => {
+  const { home, list } = trackerHome('max_running_sessions: 1', ', defaults: { priority: 2 }');
+  const b = await boot(home, { mock: false });
+  try {
+    const one = b.e.create({ title: 'first', fields: BUSY });
+    const T = { ref: 'T-1', title: 'waits', after: ['T-2'] };
+    const other = { ref: 'T-2', title: 'other', not_ready: 'not merged yet' };
+    const read = async (t: object) => {
+      list([t, other]);
+      await loadSource(b.e, 'tr');
+      return b.e.mustItem(one.id + 1).fields.priority;
+    };
+    assert.deepEqual([await read({ ...T, priority: 7 }), await read({ ...T, priority: 9 }), await read(T)], [7, 9, 2]);
   } finally {
     await b.close();
   }

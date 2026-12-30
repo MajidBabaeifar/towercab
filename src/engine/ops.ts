@@ -440,7 +440,8 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?:
   if (FINAL.includes(item.status)) return { section: 'done', reason: item.status };
   if (isWaiting(item)) return { section: 'waiting', reason: waitReason(pendingOf(e.store, item)) };
   // ENG-47: before anything else that waits, because the answer may end the item
-  if (e.store.openDecisions(item.id).some((d) => d.kind === 'ticket')) return { section: 'your_move', reason: 'its ticket was closed' };
+  // (its agents go on meanwhile, so none of them waits for that answer)
+  if (!only && e.store.openDecisions(item.id).some((d) => d.kind === 'ticket')) return { section: 'your_move', reason: 'its ticket was closed' };
   if (item.status === 'blocked') return { section: 'your_move', reason: `blocked: ${item.blocked_reason ?? ''}` };
   const open = e.store.openDecisions(item.id);
   const pick = (k: string) => open.find((d) => d.kind === k);

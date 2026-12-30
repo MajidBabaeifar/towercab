@@ -1370,11 +1370,16 @@ export class Engine extends EventEmitter {
     await this.restartItem(id, () => {
       const it = this.mustItem(id);
       if (it.status !== 'active') throw new OpError(409, `WI-${id} is ${it.status} by now, so its order stays as it was`);
-      this.store.patchItem(id, { ...this.dropUnused(it), run_after, waits: 1, step_idx: 0, gate_idx: 0 }, this.now());
-      // it enters its first stage anew, and that is no second visit
-      this.store.resetVisits(id);
-      log();
-      this.event(id, 'waits', { for: pendingOf(this.store, this.mustItem(id)).map((p) => p.label) });
+      const unused = this.dropUnused(it);
+      this.store.tx(() => {
+        this.store.patchItem(id, { ...unused, run_after, waits: 1, step_idx: 0, gate_idx: 0 }, this.now());
+        // it enters its first stage anew, and that is no second visit
+        this.store.resetVisits(id);
+        // ENG-47: who gives it an order keeps it, also when its ticket was closed
+        for (const d of this.store.openDecisions(id)) if (d.kind === 'ticket') this.store.closeDecision(d.id, 'keep_working', 'its order was changed', this.now());
+        log();
+        this.event(id, 'waits', { for: pendingOf(this.store, this.mustItem(id)).map((p) => p.label) });
+      });
     });
     // ENG-32: an item that waits for others has no coordinator
     const sid = coordinatorId(id);
