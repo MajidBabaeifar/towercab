@@ -2,7 +2,7 @@
 // choice leads to, and informs as sentences instead of JSON.
 
 import type { Post } from './engine.ts';
-import { Outside } from './outside.ts';
+import { Outside, outsideLine } from './outside.ts';
 import type { Edge, Workflow } from '../config/types.ts';
 import { joinAnd } from '../config/v3.ts';
 import { FINAL, type Item, type Store, type StepRun } from '../store.ts';
@@ -45,10 +45,9 @@ export interface EntryContext {
   step: string | null;
 }
 
-/** Why the item entered its current stage. */
-export function entryContext(store: Store, wf: Workflow, item: Item): EntryContext {
-  const trail = store.trail(item.id);
-  const entry = trail.at(-1);
+/** Why the item entered its current stage. With `outside`, for an agent: what cloud agents wrote is marked (AGT-19). */
+export function entryContext(store: Store, wf: Workflow, item: Item, outside?: Outside | null): EntryContext {
+  const entry = store.trail(item.id).at(-1);
   const reason = entry?.reason ?? '';
   const m = /^([\w-]+): ([\w@-]+)/.exec(reason);
   const from = m && wf.stages[m[1]] ? m[1] : null;
@@ -57,7 +56,7 @@ export function entryContext(store: Store, wf: Workflow, item: Item): EntryConte
   const runs = store.stepRuns(item.id).filter((r) => r.stage === from && r.entry < item.entry && r.status !== 'skipped');
   const deciding = runs.filter((r) => r.outcome === outcome).at(-1) ?? runs.at(-1);
   const q = store.openDecisions(item.id).find((d) => d.kind === 'question');
-  return { from, fromTitle: from ? stageTitle(wf, from) : null, outcome, reason, text: runText(deciding), question: q ? String(q.prompt) : null, step: deciding?.step ?? null };
+  return { from, fromTitle: from ? stageTitle(wf, from) : null, outcome, reason: entry && outside ? outside.trail([entry])[0].reason : reason, text: runText(deciding && (outside?.run(deciding) ?? deciding)), question: q ? String((outside?.decision(q) ?? q).prompt) : null, step: deciding?.step ?? null };
 }
 
 /** What each choice of a decision leads to, as a short label: "Rework → Spec". */
@@ -558,14 +557,11 @@ export function runMeaning(wf: Workflow, item: Item, trail: { id: number; stage:
 }
 
 /** One inform as a sentence (AGT-3). */
-export function informText(e: Engine, item: Item, type: string, data: Record<string, unknown>): string {
+export function informText(e: Engine, item: Item, type: string, raw: Record<string, unknown>): string {
   const wf = e.flow(item.version_id);
-  // AGT-19: words of a cloud agent are marked for the agent that hears them
-  const outside = Outside.of(e, item);
-  const say = (v: unknown, n?: number, sure = false) => {
-    const text = String(v ?? '');
-    return outside ? outside.line(text, short(text, n), sure) : short(text, n);
-  };
+  // AGT-19: words of a cloud agent are marked for the agent that hears them, and shortened before that
+  const data = Outside.of(e, item)?.event(type, raw, outsideLine) ?? raw;
+  const say = (v: unknown, n?: number) => (data === raw ? short(String(v ?? ''), n) : String(v ?? ''));
   switch (type) {
     case 'gate_opened': {
       const choices = (data.choices as string[] | undefined) ?? [];
@@ -578,7 +574,7 @@ export function informText(e: Engine, item: Item, type: string, data: Record<str
     case 'verdict':
       return `${String(data.step)} gave verdict ${String(data.value)}${data.outcome !== data.value ? ` (→ ${String(data.outcome)})` : ''}`;
     case 'child_question':
-      return `${String(data.from)} asks: "${say(data.question, undefined, !!e.cloud.of(String(data.from)))}". Answer it yourself if you can, else ask the owner here; pass the answer on with tcb_message to "${String(data.from)}"`;
+      return `${String(data.from)} asks: "${say(data.question)}". Answer it yourself if you can, else ask the owner here; pass the answer on with tcb_message to "${String(data.from)}"`;
     case 'child_prompt':
       return `${String(data.from)} stopped at a prompt in its terminal ("${say(data.screen, 200)}"). Ask the owner if needed, then answer it with tcb_message to "${String(data.from)}" and keys: true`;
     case 'interview_waiting': {
@@ -598,7 +594,7 @@ export function informText(e: Engine, item: Item, type: string, data: Record<str
     case 'cancelled':
       return `${type} (${say(data.reason)})`;
     default:
-      return `${type} ${short(JSON.stringify(outside?.deep(data) ?? data))}`;
+      return `${type} ${short(JSON.stringify(data))}`;
   }
 }
 

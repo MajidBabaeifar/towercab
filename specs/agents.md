@@ -363,7 +363,9 @@ the agent the reason and what it needs to fix it.
   A file over 256 KB is not read and counts as not valid.
 - A report is a claim by an agent that ran the project's code. Only the known fields are read, they are
   shown as text, and another agent gets them marked as text from outside: in its instructions, in what the
-  coordinator hears and in every answer of a `tcb_*` tool (`src/engine/outside.ts`). Words that are the item's own are not marked. A link to the cloud session is
+  coordinator hears and in every answer of a `tcb_*` tool (`src/engine/outside.ts`). What is marked depends on
+  where a text comes from, never on what it says: the outputs and questions of a cloud run, and in a sentence only the
+  part taken from them. The agent's own instructions, Towercab's words and the person's words are never marked. A link to the cloud session is
   taken out of the pull request's text.
 - When work comes back, the message holds the reason (`{{feedback}}`) and, after failed checks, the text
   that an agent here finds in `.tcb/ci-failure.txt` (ENG-30, ENG-55). For an agent without `remembers` it is part
@@ -389,6 +391,8 @@ the agent the reason and what it needs to fix it.
   `cloud safety: no sign-in, variable or key is in what is sent, and the history keeps what was`,
   `cloud safety: a key on the cut of a shortened log is not sent`,
   `cloud safety: a cloud agent's words reach another agent marked as text from outside`,
+  `cloud safety: after a cloud review an agent here gets its own instructions unmarked and only the reviewer's words marked`,
+  `cloud safety: when a cloud agent's no stops the item, only its words are marked in what other agents get`,
   `cloud safety: long logs are shortened evenly with their ends kept, and a too long task starts no session`,
   `cloud safety: a link to the session is taken out of the pull request's text`
 

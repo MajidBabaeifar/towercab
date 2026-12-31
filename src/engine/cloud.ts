@@ -15,11 +15,10 @@ import { type CloudRow, type Decision, FINAL, type Item, type SessionRow, type S
 import { span } from '../util/span.ts';
 import { headCommit, NO_FILES, NO_HOOKS, slugify } from '../workspace.ts';
 import { cloudTask, MOST_REPORT, readReport, type Told } from './cloud-text.ts';
-import type { ExprEnv } from '../expr.ts';
 import { exprEnv, renderTemplate } from './context.ts';
 import { Aborted, Admission, dropParentClaudeEnv, type Engine, gitOut, type StepResult } from './engine.ts';
 import { stripAnsi } from './ops.ts';
-import { Outside } from './outside.ts';
+import { ending, Outside, type Part } from './outside.ts';
 import { hide } from './scrub.ts';
 
 const START_MS = 60_000;
@@ -335,7 +334,7 @@ export class Cloud {
       if ('url' in r) {
         store.patchCloud(row.id, { state: 'working', session: r.session, url: r.url, heard_at: at, quiet_since: at });
         this.e.event(item.id, 'cloud_started', { step: step.id, url: r.url });
-      } else this.trouble(this.row(row.id), 'not_started', r.said);
+      } else this.trouble(this.row(row.id), 'not_started', r.said, ending(r.said, r.said));
       return this.row(row.id);
     } catch (e) {
       if (this.row(row.id).state === 'preparing') this.leave(this.row(row.id));
@@ -442,7 +441,7 @@ export class Cloud {
     // nothing about this computer: its folders are not the session's
     const seen: Item = { ...item, workspace: null, branch: row.code, repo: `github:${fork?.fork ?? this.e.githubName(item)}` };
     const why = typeof item.carried.feedback === 'string' ? item.carried.feedback : '';
-    const instructions = session ? '' : renderTemplate(step.prompt_text ?? '', this.outside(item, exprEnv(this.e.store, wf, seen, this.e.mode)));
+    const instructions = session ? '' : renderTemplate(step.prompt_text ?? '', exprEnv(this.e.store, wf, seen, this.e.mode, Outside.of(this.e, item)));
     const file = join(dir, '.tcb', 'ci-failure.txt');
     const base = `refs/remotes/origin/${item.base_branch}`;
     const merge: Told['merge'] = [];
@@ -464,11 +463,6 @@ export class Cloud {
       merge,
       shape: hints.length ? [`What it holds: ${hints.join('; ')}.`] : [],
     };
-  }
-
-  /** AGT-19: what another cloud agent wrote is marked in the instructions too */
-  private outside(item: Item, env: ExprEnv): ExprEnv {
-    return Outside.of(this.e, item)?.env(env) ?? env;
   }
 
   /** the commits of the branches a session is told to merge, by its code branch */
@@ -536,7 +530,7 @@ export class Cloud {
           const r = await this.send(row, signal);
           if (r === 'sent') unsent = 0;
           else if (r === 'gone') this.trouble(this.row(id), 'gone', '');
-          else if (++unsent >= 3) this.trouble(this.row(id), 'unsent', r.why);
+          else if (++unsent >= 3) this.trouble(this.row(id), 'unsent', r.why, ending(r.why, r.why));
         }
         this.judge(this.row(id), w);
         row = this.row(id);
@@ -599,21 +593,24 @@ export class Cloud {
     return this.e.global().limits.cloud_silence ?? CLOUD_SILENCE;
   }
 
-  private trouble(row: CloudRow, why: Trouble, text: string) {
+  /** `words`: which part of the text Towercab did not write itself (AGT-19). */
+  private trouble(row: CloudRow, why: Trouble, text: string, words: { outside?: Part } = {}) {
     this.e.store.patchCloud(row.id, { trouble: why, trouble_text: text });
-    this.e.event(row.item_id, 'cloud_trouble', { step: row.step, why, text, url: row.url });
+    this.e.event(row.item_id, 'cloud_trouble', { row: row.id, step: row.step, why, text, url: row.url, ...words });
   }
 
   private ask(row: CloudRow) {
     const item = this.e.mustItem(row.item_id);
     const t = row.trouble as Trouble;
-    const text = row.trouble_text ?? '';
+    const said = row.trouble_text ?? '';
+    /** where that goes in the card */
+    const text = '\0';
     const long = span(this.e.now() - row.heard_at);
     const say: Record<Trouble, [title: string, reason: string, body: string]> = {
       not_started: [
         `The cloud session of ${row.step} did not start`,
         `the cloud session of ${row.step} did not start`,
-        `Claude Code gave no link to a session. There may be one all the same, so Towercab starts no second one by itself; look at claude.ai/code first. This is what it said:\n\n\`\`\`\n${text.replaceAll('```', "'''")}\n\`\`\``,
+        `Claude Code gave no link to a session. There may be one all the same, so Towercab starts no second one by itself; look at claude.ai/code first. This is what it said:\n\n\`\`\`\n${text}\n\`\`\``,
       ],
       silent: [`${row.step} is silent in the cloud`, `${row.step} in the cloud has sent nothing for ${long}`, `Towercab has seen nothing from it for ${long}. It may be working, stopped, broken or waiting for a permission on its own page; Towercab cannot tell which from here.`],
       gone: [`The cloud session of ${row.step} is gone`, `the cloud session of ${row.step} is gone`, 'Claude Code says that this session does not exist any more. What it has pushed so far is not in the item.'],
@@ -624,12 +621,16 @@ export class Cloud {
       unlinked: [
         `Towercab cannot write to ${row.step}`,
         `${row.step} works in the cloud, but Towercab cannot write to it`,
-        `Its session gave no link when it started, but it has pushed work. If it finishes, the item goes on by itself. To talk to it, find it at claude.ai/code.${text ? `\n\n${text}` : ''}`,
+        `Its session gave no link when it started, but it has pushed work. If it finishes, the item goes on by itself. To talk to it, find it at claude.ai/code.${said ? `\n\n${text}` : ''}`,
       ],
     };
-    const [title, reason, body] = say[t];
+    const [title, reason, form] = say[t];
+    const at = form.indexOf(text);
+    const body = form.replace(text, () => (t === 'not_started' ? said.replaceAll('```', "'''") : said));
+    const last = this.e.store.events(item.id).findLast((ev) => ev.type === 'cloud_trouble' && (ev.data as { row?: number }).row === row.id)?.data as { outside?: Part } | undefined;
+    const outside = at >= 0 && last?.outside ? { outside: last.outside.map((n) => n + at) } : {};
     const choices = CHOICES[t].filter((c) => row.session || c !== 'ask_report');
-    this.e.openDecision(item, 'cloud', `cloud:${row.id}:${t}`, `${body}\n\nIf you run it on this computer, the project's code runs here.`, choices, { row: row.id, from: row.sid, title, reason, url: row.url, text: row.trouble_text });
+    this.e.openDecision(item, 'cloud', `cloud:${row.id}:${t}`, `${body}\n\nIf you run it on this computer, the project's code runs here.`, choices, { row: row.id, from: row.sid, title, reason, url: row.url, text: row.trouble_text, ...outside });
   }
 
   /** Its card goes, unanswered. */
@@ -698,7 +699,9 @@ export class Cloud {
     const item = this.e.mustItem(row.item_id);
     if (r.kind === 'question' && !row.session) {
       store.patchCloud(id, { handled: report });
-      this.trouble(row, 'unlinked', `It asks this. Answer it on its own page, or start again:\n\n${this.safe(r.question, row.agent, item)}`);
+      const question = this.safe(r.question, row.agent, item);
+      const text = `It asks this. Answer it on its own page, or start again:\n\n${question}`;
+      this.trouble(row, 'unlinked', text, ending(text, question));
       return null;
     }
     if (r.kind === 'question') {
@@ -742,13 +745,14 @@ export class Cloud {
   private refuse(row: CloudRow, report: string, why: string): null {
     if (!row.session) {
       this.e.store.patchCloud(row.id, { handled: report });
-      this.trouble(row, 'unlinked', `Towercab cannot use its report: ${why}.`);
+      const text = `Towercab cannot use its report: ${why}`;
+      this.trouble(row, 'unlinked', `${text}.`, ending(text, why));
       return null;
     }
     const nudges = row.nudges + 1;
     const most = this.e.global().defaults.output_nudges;
     this.e.store.patchCloud(row.id, { handled: report, nudges, ...(nudges > most ? {} : { outbox: `Towercab cannot use your report: ${why}. Put it right and push a new report, with the task ${row.task}.` }) });
-    if (nudges > most) this.trouble(this.row(row.id), 'invalid', `${why}.`);
+    if (nudges > most) this.trouble(this.row(row.id), 'invalid', `${why}.`, ending(why, why));
     return null;
   }
 

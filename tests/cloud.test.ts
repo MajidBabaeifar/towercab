@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, renameSync } from 'node:fs';
 import { test } from 'node:test';
 import { Store } from '../src/store.ts';
+import { Outside } from '../src/engine/outside.ts';
 import { built, card, CHECK, cloudHome, cloudOf, create, judged, REPORT, run, section, session, status, WAIT } from './cloud-home.ts';
 import { until } from './helpers.ts';
 
@@ -413,6 +414,10 @@ test('cloud: work on a project that is not mine goes through my fork, and the it
     const a = await until(() => b.hub.describe(b.e.mustItem(it.id)).attention, WAIT, 'the approval');
     assert.deepEqual([a.what, a.choices[0].label], ['Open this pull request in them/lib?', 'Open pull request']);
     assert.equal(a.posts?.[0].title, REPORT.title);
+    // another agent gets the cloud agent's text marked (AGT-19)
+    const seen = () => b.hub.describe(b.e.mustItem(it.id), Outside.of(b.e, b.e.mustItem(it.id)));
+    assert.match(seen().open[0].posts?.[0].title ?? '', /text from outside[^\n]*\n> feat: mine$/);
+    assert.match(seen().attention?.posts?.[0].body ?? '', /text from outside/);
     assert.deepEqual(b.hub.describe(b.e.mustItem(it.id)).forks, [{ original: 'them/lib', fork: 'me/lib' }]);
     assert.equal(h.github().prs, undefined);
     assert.deepEqual(h.branches('them/lib'), ['main']);
@@ -435,6 +440,9 @@ test('cloud: a session that turns up after a failed start stays with me, because
     h.report('me/app', c.code, { task: c.task, status: 'question', question: 'Which colour?' });
     const asks = await until(() => mine().find((d) => /Which colour\?/.test(d.prompt ?? '')), WAIT, 'the question');
     assert.deepEqual([asks.kind, mine().length], ['cloud', 1]);
+    // for another agent only the question on the card is marked, not what Towercab says around it (AGT-19)
+    const seen = b.hub.describe(b.e.mustItem(it.id), Outside.of(b.e, b.e.mustItem(it.id)));
+    assert.match(seen.open[0].prompt ?? '', /^Its session gave no link[\s\S]*or start again:\n\nThe agent worked in Claude's cloud, [^\n]*\n> Which colour\?\n\nIf you run it on this computer/);
     assert.throws(() => b.hub.answer(b.e.mustItem(it.id), 'Blue.'), /has no link to the cloud session of build/);
     // an invalid report leaves nothing waiting to be sent, and the item stays with me
     h.report('me/app', c.code, 'no json');

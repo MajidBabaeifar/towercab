@@ -277,8 +277,8 @@ export class Hub {
   }
 
   /** The item's section and since when it has been there (ENG-14, CLI-9). */
-  section(item: Item): { section: Section; reason: string; since: number } {
-    const sec = sectionOf(this.e, item, this.coordinatorDown(item));
+  section(item: Item, outside?: Outside | null): { section: Section; reason: string; since: number } {
+    const sec = sectionOf(this.e, item, this.coordinatorDown(item), undefined, outside);
     const seen = this.e.store.itemSection(item.id);
     if (seen?.section === sec.section) return { ...sec, since: seen.since };
     // first sight of an item from before tracking: its last update if final, else its stage entry
@@ -517,17 +517,19 @@ export class Hub {
     return this.e.mustItem(row.item_id);
   }
 
-  describe(item: Item) {
-    const sec = this.section(item);
+  /** `outside`: for an agent, with what cloud agents wrote marked (AGT-19); null for the page. */
+  describe(item: Item, outside: Outside | null = null) {
+    const sec = this.section(item, outside);
     const wf = this.e.flow(item.version_id);
     const stage = wf.stages[item.stage];
-    const ctx = entryContext(this.e.store, wf, item);
+    const ctx = entryContext(this.e.store, wf, item, outside);
     const route = wf.workflows.find((w) => w.id === item.route);
-    const trail = this.e.store.trail(item.id);
-    const runs = this.e.store.stepRuns(item.id);
+    const way = this.e.store.trail(item.id);
+    const trail = outside?.trail(way) ?? way;
+    const runs = this.e.store.stepRuns(item.id).map((r) => outside?.run(r) ?? r);
     const sessions = this.e.store.sessions(item.id).map((s) => this.sessionView(s));
     const said = this.agentSaid(item);
-    const open = this.e.store.openDecisions(item.id).map((d) => ({
+    const open = this.e.store.openDecisions(item.id).map((d) => outside?.decision(d) ?? d).map((d) => ({
       id: d.id,
       kind: d.kind,
       ref: d.ref,
@@ -574,7 +576,7 @@ export class Hub {
         allowed: item.commands.allowed ?? [],
       },
       // UI-13, UI-14: questions agents asked and what was passed on to them
-      messages: this.messages(item, said),
+      messages: this.messages(item, said, outside),
       // UI-19, UI-20: what to show at a glance, and the history in sentences
       repo: item.repo ? item.repo.replace(/\.git$/, '') : null,
       branch: item.branch,
@@ -583,9 +585,10 @@ export class Hub {
       // UI-54: only on items that have or had some
       artifacts: this.e.store.artifactCount(item.id),
       summary: summaryOf(runs, (r) => !!r.actor && wf.actors[r.actor]?.kind === 'agent'),
-      ...this.reposAndLinks(item, runs),
+      // an agent reads the links of cloud agents in what they handed in
+      ...this.reposAndLinks(item, outside ? runs.filter((r) => !outside.wrote(r.session_id)) : runs),
       activity: [
-        ...activityOf(wf, this.e.store.events(item.id), (sid) => this.e.store.session(sid)?.name ?? sid),
+        ...activityOf(wf, this.e.store.events(item.id).map((ev) => (outside ? { ...ev, data: outside.event(ev.type, ev.data as Record<string, unknown>) } : ev)), (sid) => this.e.store.session(sid)?.name ?? sid),
         // UI-20: an agent that talks with the person, in its own words
         ...said.map((m, i) => ({ id: -1 - i, ts: m.ts, who: m.from, text: 'said', detail: m.text, tone: 'plain' as const, said: true })),
       ]
@@ -627,11 +630,11 @@ export class Hub {
       section_since: sec.since,
       reason: sec.reason,
       rev: item.rev,
-      carried: shownCarried(item.carried),
+      carried: shownCarried(outside?.carried(item.carried) ?? item.carried),
       progress: this.e.progress(item),
       steps: runs.slice(-60).map((r) => ({
           // AGT-18: a cloud agent that needs you is not called running
-          meaning: sessions.some((s) => s.id === r.session_id && s.cloud && s.glyph === 'needs_you') && r.ended_at === null ? `It waits for you; ${stageTitle(wf, r.stage)} goes on when it finishes.` : runMeaning(wf, item, trail, runs, r),
+          meaning: sessions.some((s) => s.id === r.session_id && s.cloud && s.glyph === 'needs_you') && r.ended_at === null ? `It waits for you; ${stageTitle(wf, r.stage)} goes on when it finishes.` : runMeaning(wf, item, outside?.trail(way, () => '…') ?? way, runs, r),
           id: r.id,
           stage: r.stage,
           stage_title: stageTitle(wf, r.stage),
@@ -721,11 +724,11 @@ export class Hub {
 
   /** UI-13, UI-14, UI-17: the item's conversation: agents' questions, what was passed on to them, what
    * the person typed (clean of what the terminal sent by itself, AGT-14) and what agents said back. */
-  messages(item: Item, said = this.agentSaid(item)) {
+  messages(item: Item, said = this.agentSaid(item), outside: Outside | null = null) {
     const out: { ts: number; kind: 'question' | 'relayed' | 'said'; from: string; to: string; text: string; session: string | null; open: boolean; answer: string | null }[] = [];
     for (const d of this.e.store.decisions(item.id))
       if (d.kind === 'question')
-        out.push({ ts: d.created_at, kind: 'question', from: d.ref, to: 'coordinator', text: String(d.prompt ?? ''), session: (d.data.from as string | undefined) ?? null, open: d.status === 'open', answer: d.comment === null ? null : cleanTyped(d.comment) || null });
+        out.push({ ts: d.created_at, kind: 'question', from: d.ref, to: 'coordinator', text: String((outside?.decision(d) ?? d).prompt ?? ''), session: (d.data.from as string | undefined) ?? null, open: d.status === 'open', answer: d.comment === null ? null : cleanTyped(d.comment) || null });
     for (const m of said) out.push({ ts: m.ts, kind: 'said', from: m.from, to: 'you', text: m.text, session: m.session, open: false, answer: null });
     for (const ev of this.e.store.events(item.id))
       if (ev.type === 'relayed') {
@@ -798,14 +801,12 @@ export class Hub {
     return { ...sum, agent_ms, known: by.size > 0 };
   }
 
-  /** AGT-19: what a tool gives an agent, with the texts of cloud agents marked. */
-  async tool(sid: string, name: string, args: Record<string, unknown>): Promise<unknown> {
-    const r = await this.runTool(sid, name, args);
-    const item = this.e.store.item(this.e.store.session(sid)?.item_id ?? 0);
-    return (item && Outside.of(this.e, item)?.deep(r)) ?? r;
+  /** The item for an agent (AGT-19). */
+  private forAgent(item: Item) {
+    return this.describe(item, Outside.of(this.e, item));
   }
 
-  private async runTool(sid: string, name: string, args: Record<string, unknown>): Promise<unknown> {
+  async tool(sid: string, name: string, args: Record<string, unknown>): Promise<unknown> {
     const row = this.e.store.session(sid);
     if (!row) throw new OpError(403, `unknown session '${sid}'`);
     const role = row.role === 'step' ? 'step' : row.role;
@@ -820,7 +821,7 @@ export class Hub {
             row.role === 'coordinator' && item.stage === INTERVIEW_STAGE && e.submitters.get(sid)
               ? { brief: e.interviewPrompt(item), missing: e.interviewMissing(item), output: { fields: e.outputSchema(INTERVIEW_STAGE, item) } }
               : undefined;
-          return { item: this.describe(item), interview };
+          return { item: this.forAgent(item), interview };
         }
         const run = e.store.stepRun(row.step_run as number);
         const stage = e.flow(item.version_id).stages[run?.stage ?? item.stage];
@@ -831,6 +832,7 @@ export class Hub {
           const n = e.store.stepRuns(item.id).filter((r) => r.step === step?.id && r.status !== 'skipped' && r.id <= (run?.id ?? 0)).length;
           mockField = mockField[Math.min(Math.max(n, 1) - 1, mockField.length - 1)];
         }
+        const outside = Outside.of(e, item);
         return {
           item: { ...e.itemView(item), fields: item.fields },
           stage: stage.id,
@@ -838,8 +840,8 @@ export class Hub {
           attempt: run?.attempt,
           step: step?.id,
           prompt: step ? e.agentPrompt(item, stage, step) : '',
-          inputs: step ? e.inputs(item, step) : {},
-          carried: shownCarried(item.carried),
+          inputs: step ? e.inputs(item, step, outside) : {},
+          carried: shownCarried(outside?.carried(item.carried) ?? item.carried),
           outputs: Object.fromEntries(Object.entries(step?.output ?? {}).map(([k, p]) => [k, e.outputSchema(p, item)])),
           outcomes: step?.outcomes ?? null,
           workspace: item.workspace,
@@ -857,7 +859,7 @@ export class Hub {
         }
       }
       case 'tcb_item':
-        return this.describe(this.itemArg(row, args.item));
+        return this.forAgent(this.itemArg(row, args.item));
       case 'tcb_message': {
         const item = row.item_id ? e.mustItem(row.item_id) : this.itemArg(row, args.item);
         const to = String(args.to ?? '');
@@ -1019,7 +1021,7 @@ export class Hub {
       throw new OpError(400, (err as Error).message);
     }
     this.e.event(item.id, 'relayed', { from: row.name, to: d.ref, text: `the owner said "${quote}": ${choice}${args.comment ? ` (${String(args.comment)})` : ''}`, decision: d.id });
-    return { ok: true, item: this.describe(this.e.mustItem(item.id)) };
+    return { ok: true, item: this.forAgent(this.e.mustItem(item.id)) };
   }
 
   /** True when the quote is part of a line the owner typed in this session in the last hour (AGT-8). */
@@ -1053,7 +1055,7 @@ export class Hub {
     if (!propose && (harmless || quoted)) {
       this.countOwnAction(row, item.id, action, harmless && !quoted);
       const res = await runOp(this.e, item.id, { action, args: opArgs, opts, reason, by: row.id });
-      return { ok: true, item: this.describe(res) };
+      return { ok: true, item: this.forAgent(res) };
     }
     const d = this.e.store.addDecision({
       item_id: item.id,

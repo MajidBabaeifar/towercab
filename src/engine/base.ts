@@ -42,7 +42,7 @@ export interface Left {
 }
 
 /** What Towercab keeps with a step's outputs for itself; the page and the agents do not get it. */
-const OWN_OUTPUTS = ['commit', 'combined', 'conflict', 'waiting_for'];
+export const OWN_OUTPUTS = ['commit', 'combined', 'conflict', 'waiting_for'];
 export const shownOutputs = (o: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(o).filter(([k]) => !OWN_OUTPUTS.includes(k)));
 export const shownCarried = ({ base: _, on_github: __, ...rest }: Record<string, unknown>): Record<string, unknown> => rest;
 

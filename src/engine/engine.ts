@@ -26,7 +26,7 @@ import { BusyAgents } from './busy.ts';
 import { computeName, exprEnv, fillReason, itemView, levelFrom, renderTemplate, resolveRef } from './context.ts';
 import { Cloud } from './cloud.ts';
 import { fromOutside } from './cloud-text.ts';
-import { Outside } from './outside.ts';
+import { ending, Outside, type Part as Words } from './outside.ts';
 import { Forks, type Rules } from './forks.ts';
 import { FactsPoller } from './facts-poller.ts';
 import { GitHubWatch } from './github-watch.ts';
@@ -116,8 +116,10 @@ export interface Post {
   body: string;
   /** the person changed the text, now or in an earlier round */
   edited?: boolean;
+  /** AGT-19: which of the two an agent in the cloud wrote */
+  cloud?: ('title' | 'body')[];
   /** what the agent wrote since, when it is something else */
-  proposal?: { title: string; body: string };
+  proposal?: { title: string; body: string; cloud?: ('title' | 'body')[] };
   rules: Rules;
 }
 
@@ -1179,33 +1181,36 @@ export class Engine extends EventEmitter {
       return this.enterStage(this.mustItem(item.id), checks, CHECKS_AGAIN);
     }
     if (outcome === 'fail') {
-      const no = conflict ? { why: conflict, you: false } : this.whyNo(item, def);
+      const no: ReturnType<Engine['whyNo']> = conflict ? { why: conflict, you: false } : this.whyNo(item, def);
       const conflicts = !!conflict || (!no.you && this.lastRun(item, def)?.outputs.conflict === true);
       if (conflicts) this.upToDate.conflict(item, def, no.why);
       else if (this.upToDate.notes(item).ask || this.upToDate.notes(item).approved) this.upToDate.note(item.id, { ask: undefined, approved: undefined });
       item = this.mustItem(item.id);
       if (def.on_fail) {
         // AGT-19: what a cloud agent wrote is no word of the person
-        const sid = no.you || conflict ? null : this.lastRun(item, def)?.session_id;
-        const said = sid && this.cloud.of(sid) ? fromOutside(no.why) : no.why;
+        const said = no.cloud ? fromOutside(no.why) : no.why;
         const feedback = no.you ? `You sent this back before the step "${def.title}": ${no.why}` : `The step "${def.title}" sent this back: ${said}`;
         this.store.patchItem(item.id, { carried: { ...item.carried, feedback } }, this.now());
-        this.event(item.id, 'sent_back', { from: def.id, to: def.on_fail, why: no.why, by: no.you ? 'you' : def.id, ...(conflicts ? { conflict: true } : {}) });
+        this.event(item.id, 'sent_back', { from: def.id, to: def.on_fail, why: no.why, by: no.you ? 'you' : def.id, ...(conflicts ? { conflict: true } : {}), ...ending(no.why, no.cloud ? no.why : undefined) });
         return this.enterStage(this.mustItem(item.id), def.on_fail, `${def.id}: ${conflicts ? 'conflict' : 'sent back'}`);
       }
-      return this.askPerson(item, def.id, no.you ? `You sent "${def.title}" back: ${no.why}` : `"${def.title}" said no: ${no.why}`);
+      const why = no.you ? `You sent "${def.title}" back: ${no.why}` : `"${def.title}" said no: ${no.why}`;
+      return this.askPerson(item, def.id, why, ending(why, no.cloud ? no.why : undefined));
     }
     return this.askPerson(item, def.id, `"${def.title}" ran into a problem ${RETRIES + 1} times: ${this.lastError(item) ?? 'it failed'}`);
   }
 
   /** WF-21: why the current stage said no: the person's comment, a reviewer's notes, or a step's reason. */
-  private whyNo(item: Item, def: StageDef): { why: string; you: boolean } {
+  private whyNo(item: Item, def: StageDef): { why: string; you: boolean; cloud?: boolean } {
     const d = this.store.findDecision(item.id, 'approval', item.entry, def.id);
     if (d?.choice === 'send_back') return { why: d.comment?.trim() || 'no comment', you: true };
-    const o = this.lastRun(item, def)?.outputs ?? {};
+    const run = this.lastRun(item, def);
+    const o = run?.outputs ?? {};
     const verdict = o.verdict as { notes?: unknown } | undefined;
-    const why = typeof o.why === 'string' && o.why ? o.why : typeof verdict?.notes === 'string' && verdict.notes.trim() ? verdict.notes.trim() : 'it gave no reason';
-    return { why, you: false };
+    if (typeof o.why === 'string' && o.why) return { why: o.why, you: false };
+    // AGT-19: `cloud`: these are the words of an agent in the cloud
+    if (typeof verdict?.notes === 'string' && verdict.notes.trim()) return { why: verdict.notes.trim(), you: false, cloud: !!run?.session_id && !!this.cloud.of(run.session_id) };
+    return { why: 'it gave no reason', you: false };
   }
 
   private lastRun(item: Item, def: StageDef): StepRun | undefined {
@@ -1213,9 +1218,9 @@ export class Engine extends EventEmitter {
   }
 
   /** ENG-29: the item stops at "Your call": try the step again, skip it, or drop the item. */
-  askPerson(item: Item, stage: string, why: string): 'entered' | 'final' | 'blocked' {
-    this.store.patchItem(item.id, { carried: { ...item.carried, stuck: { stage, why } } }, this.now());
-    this.event(item.id, 'asks_you', { stage, why });
+  askPerson(item: Item, stage: string, why: string, words: { outside?: Words } = {}): 'entered' | 'final' | 'blocked' {
+    this.store.patchItem(item.id, { carried: { ...item.carried, stuck: { stage, why, ...words } } }, this.now());
+    this.event(item.id, 'asks_you', { stage, why, ...words });
     return this.enterStage(this.mustItem(item.id), ASK_STAGE, why);
   }
 
@@ -1352,7 +1357,7 @@ export class Engine extends EventEmitter {
       if (at.name && !Number(await git('rev-list', '--count', `${base}..HEAD`))) continue;
       const own = this.pullRequestText(item, step, at.name || undefined);
       const kept = (before?.data.posts as Post[] | undefined)?.find((p) => p.repo === fork.original && p.edited);
-      const text = kept ? { title: kept.title, body: kept.body } : own;
+      const text = kept ? { title: kept.title, body: kept.body, cloud: kept.cloud } : own;
       out.push({
         repo: fork.original,
         fork: fork.fork,
@@ -2237,15 +2242,15 @@ export class Engine extends EventEmitter {
   }
 
   /** The title and body the agent wrote, or the ones it wrote for the repository `name` (REPO-9). */
-  private pullRequestText(item: Item, step: StepDef, name?: string): { title: string; body: string } {
+  private pullRequestText(item: Item, step: StepDef, name?: string): { title: string; body: string; cloud?: ('title' | 'body')[] } {
     const from = step.github?.pr_from ? this.store.stepRuns(item.id).filter((x) => x.step === step.github?.pr_from && x.status === 'passed').at(-1) : undefined;
     const report = (from?.outputs.report ?? {}) as { title?: unknown; body?: unknown; summary?: unknown; pull_requests?: Record<string, { title?: unknown; body?: unknown } | null> };
     const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
     const own = name && report.pull_requests && typeof report.pull_requests === 'object' ? report.pull_requests[name] : undefined;
-    return {
-      title: text(own?.title)?.trim() ?? text(report.title)?.trim() ?? item.title,
-      body: text(own?.body) ?? text(report.body) ?? (typeof report.summary === 'string' ? report.summary : item.title),
-    };
+    const title = text(own?.title)?.trim() ?? text(report.title)?.trim();
+    const body = text(own?.body) ?? text(report.body) ?? (typeof report.summary === 'string' ? report.summary : undefined);
+    const cloud = from?.session_id && this.cloud.of(from.session_id) ? { cloud: [...(title === undefined ? [] : ['title' as const]), ...(body === undefined ? [] : ['body' as const])] } : {};
+    return { title: title ?? item.title, body: body ?? item.title, ...cloud };
   }
 
   /** ENG-25: a GitHub step of an item with several repositories, done in all of them together. */
@@ -2358,9 +2363,10 @@ export class Engine extends EventEmitter {
     return { ok: true, outcome };
   }
 
-  inputs(item: Item, step: StepDef): Record<string, unknown> {
+  inputs(item: Item, step: StepDef, outside?: Outside | null): Record<string, unknown> {
     const out: Record<string, unknown> = {};
-    for (const [k, ref] of Object.entries(step.inputs)) out[k] = ref.startsWith('carried.') ? item.carried[ref.slice(8)] : resolveRef(this.store, item, ref.split('.'));
+    const carried = outside?.carried(item.carried) ?? item.carried;
+    for (const [k, ref] of Object.entries(step.inputs)) out[k] = ref.startsWith('carried.') ? carried[ref.slice(8)] : resolveRef(this.store, item, ref.split('.'), outside);
     return out;
   }
 
@@ -2439,7 +2445,7 @@ export class Engine extends EventEmitter {
   interviewPrompt(item: Item): string {
     const wf = this.flow(item.version_id);
     const missing = this.interviewMissing(item);
-    const own = wf.interview?.prompt ? renderTemplate(readFileSync(resolve(this.home, wf.interview.prompt), 'utf8'), exprEnv(this.store, wf, item, this.mode)) : '';
+    const own = wf.interview?.prompt ? renderTemplate(readFileSync(resolve(this.home, wf.interview.prompt), 'utf8'), exprEnv(this.store, wf, item, this.mode, Outside.of(this, item))) : '';
     const stages = this.routeNeeds(item).map((s) => `- ${s.title}${Object.keys(s.needs).length ? `: needs ${Object.entries(s.needs).map(([k, w]) => `${k} (${w})`).join(', ')}` : ''}`);
     const repos = Object.keys(wf.repos);
     return [
@@ -2477,9 +2483,9 @@ export class Engine extends EventEmitter {
 
   agentPrompt(item: Item, stage: StageDef, step: StepDef): string {
     const wf = this.flow(item.version_id);
-    const env = exprEnv(this.store, wf, item, this.mode);
+    const env = exprEnv(this.store, wf, item, this.mode, Outside.of(this, item));
     const text = step.prompt_text ?? (step.prompt ? readFileSync(resolve(this.home, step.prompt), 'utf8') : '');
-    const body = stage.id === INTERVIEW_STAGE ? this.interviewPrompt(item) : renderTemplate(text, Outside.of(this, item)?.env(env) ?? env);
+    const body = stage.id === INTERVIEW_STAGE ? this.interviewPrompt(item) : renderTemplate(text, env);
     const outs = this.reportHints(step);
     return [
       body.trim(),
@@ -2784,7 +2790,8 @@ export class Engine extends EventEmitter {
         const t = texts.find((x) => x.repo === p.repo);
         if (!t || (t.title === p.title && t.body === p.body)) return p;
         if (!t.title.trim()) throw new Error(`The pull request for ${p.repo} needs a title.`);
-        return { ...p, title: t.title.trim(), body: t.body, edited: true };
+        // what the person did not change is still the agent's
+        return { ...p, title: t.title.trim(), body: t.body, edited: true, cloud: p.cloud?.filter((k) => t[k] === p[k]) };
       });
       this.store.patchDecision(d.id, { data: { ...d.data, posts } });
     }
@@ -2799,13 +2806,13 @@ export class Engine extends EventEmitter {
 
   private async runHuman(item: Item, stage: StageDef, step: StepDef, run: StepRun, signal: AbortSignal): Promise<StepResult> {
     const actor = this.flow(item.version_id).actors[step.actor as string];
-    const stuck = stage.id === ASK_STAGE ? (item.carried.stuck as { why?: string } | undefined) : undefined;
+    const stuck = stage.id === ASK_STAGE ? (item.carried.stuck as { why?: string; outside?: Words } | undefined) : undefined;
     const prompt = stuck
       ? `${stuck.why ?? 'The item stopped.'}\n\nTry this step again, skip it and go on to the next one, or drop the item.`
       : step.prompt && existsSync(resolve(this.home, step.prompt))
         ? readFileSync(resolve(this.home, step.prompt), 'utf8')
         : (actor?.kind === 'human' ? actor.description : undefined) ?? `${stage.title}: ${step.id}`;
-    const d = this.openDecision(item, 'person', step.id, prompt, step.outcomes ?? ['pass'], { step_run: run.id });
+    const d = this.openDecision(item, 'person', step.id, prompt, step.outcomes ?? ['pass'], { step_run: run.id, ...(stuck?.outside ? { outside: stuck.outside } : {}) });
     this.store.patchStepRun(run.id, { status: 'waiting' });
     this.changed(item.id);
     const closed = await this.waitDecision(d, signal);
