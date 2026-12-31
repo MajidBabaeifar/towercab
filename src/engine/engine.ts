@@ -26,6 +26,7 @@ import { BusyAgents } from './busy.ts';
 import { computeName, exprEnv, fillReason, itemView, levelFrom, renderTemplate, resolveRef } from './context.ts';
 import { Cloud } from './cloud.ts';
 import { fromOutside } from './cloud-text.ts';
+import { Outside } from './outside.ts';
 import { Forks, type Rules } from './forks.ts';
 import { FactsPoller } from './facts-poller.ts';
 import { GitHubWatch } from './github-watch.ts';
@@ -2478,7 +2479,7 @@ export class Engine extends EventEmitter {
     const wf = this.flow(item.version_id);
     const env = exprEnv(this.store, wf, item, this.mode);
     const text = step.prompt_text ?? (step.prompt ? readFileSync(resolve(this.home, step.prompt), 'utf8') : '');
-    const body = stage.id === INTERVIEW_STAGE ? this.interviewPrompt(item) : renderTemplate(text, env);
+    const body = stage.id === INTERVIEW_STAGE ? this.interviewPrompt(item) : renderTemplate(text, Outside.of(this, item)?.env(env) ?? env);
     const outs = this.reportHints(step);
     return [
       body.trim(),
@@ -2488,6 +2489,7 @@ export class Engine extends EventEmitter {
       ...(item.repos.length ? [reposNote(item)] : []),
       ...this.upToDate.reviewNote(item, stage, step),
       ...this.forks.note(item, step.actor ? wf.actors[step.actor] : undefined),
+      ...this.cloud.note(item),
       `Read the full context with the tcb_context tool. When finished, call tcb_submit` +
         (outs.length ? ` with outputs ${outs.join(', ')}` : '') +
         (step.outcomes ? ` and an outcome (${step.outcomes.join(' | ')})` : '') +

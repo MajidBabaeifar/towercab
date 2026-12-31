@@ -15,6 +15,7 @@ import { cleanTyped, menuPick, newTyping, readTyped, type Typing } from '../util
 import { shownCarried, shownOutputs } from './base.ts';
 import { coordinatorId, type Engine, type Post } from './engine.ts';
 import { CLOUD_LABELS } from './cloud.ts';
+import { Outside } from './outside.ts';
 import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, pullRequestIn, relayedText, runMeaning, stageTitle, summaryOf } from './explain.ts';
 import { afterOf, isWaiting, pendingOf, waitedBy } from './order.ts';
 import { atPrompt, bottomRows, OpError, runOp, sectionOf, stepsNoLongerAsked, type OpAction, type Section } from './ops.ts';
@@ -466,6 +467,8 @@ export class Hub {
     const body = text.trim();
     if (!row || !body) throw new OpError(400, 'nothing to send');
     const cloud = this.e.cloud.of(sid);
+    const mute = cloud && this.e.cloud.mute(cloud);
+    if (mute) throw new OpError(409, mute);
     if (cloud ? !this.e.cloud.listens(cloud) : !this.e.sessions.get(sid)) throw new OpError(409, `${row.name} is not running, so it cannot read a message`);
     const now = this.e.now();
     // a whole message, not someone mid-sentence: it must not hold back an agent that is finishing (ENG-6)
@@ -795,7 +798,14 @@ export class Hub {
     return { ...sum, agent_ms, known: by.size > 0 };
   }
 
+  /** AGT-19: what a tool gives an agent, with the texts of cloud agents marked. */
   async tool(sid: string, name: string, args: Record<string, unknown>): Promise<unknown> {
+    const r = await this.runTool(sid, name, args);
+    const item = this.e.store.item(this.e.store.session(sid)?.item_id ?? 0);
+    return (item && Outside.of(this.e, item)?.deep(r)) ?? r;
+  }
+
+  private async runTool(sid: string, name: string, args: Record<string, unknown>): Promise<unknown> {
     const row = this.e.store.session(sid);
     if (!row) throw new OpError(403, `unknown session '${sid}'`);
     const role = row.role === 'step' ? 'step' : row.role;

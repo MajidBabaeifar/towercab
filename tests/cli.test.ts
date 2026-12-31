@@ -1,3 +1,4 @@
+import { cloudHome, run as withCloud } from './cloud-home.ts';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -572,6 +573,19 @@ test('cli: the validate action pins its actions and runs tcb validate', () => {
   assert.equal(job.name, 'Towercab: validate the flow');
   assert.ok(job.steps.some((s) => s.uses?.startsWith('MajidBabaeifar/towercab/validate@')));
   assert.match(readFileSync('.github/workflows/ci.yml', 'utf8'), /- uses: \.\/validate\n\s+with:\n\s+path: examples\/delivery\n/);
+});
+
+test('cli: create --where goes with a title and with a line', async () => {
+  const h = cloudHome();
+  await withCloud(h, async (b) => {
+    for (const [i, form] of [['--title', 'one'], ['--line', 'free two']].entries()) {
+      const r = await runAsync(h.home, 'create', ...form, '--where', 'cloud');
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(b.store.item(i + 1)?.fields.where, 'cloud');
+    }
+    const bad = await runAsync(h.home, 'create', '--line', 'three', '--where', 'clowd');
+    assert.match(bad.stderr + bad.stdout, /clowd/);
+  });
 });
 
 test('cli: create --after, op and status show and change the order', async () => {

@@ -418,3 +418,35 @@ test('cloud: work on a project that is not mine goes through my fork, and the it
     assert.deepEqual(h.branches('them/lib'), ['main']);
   });
 });
+
+test('cloud: a session that turns up after a failed start stays with me, because nothing can be sent to it', async () => {
+  const h = cloudHome({ settings: 'limits:\n  cloud_silence: 1h\n' });
+  h.setClaude({ start: 'silent' });
+  await run(h, async (b) => {
+    const it = create(b);
+    await card(b, it.id, /did not start/);
+    const c = cloudOf(b, it.id, 1);
+    const mine = () => b.store.openDecisions(it.id);
+    // a commit alone: it lives, and still needs me
+    h.commit('me/app', c.code, 'a.txt', 'a');
+    assert.deepEqual((await card(b, it.id, /cannot write to build/)).choices, ['start_again', 'run_here']);
+    assert.equal(section(b, it.id).section, 'your_move');
+    // its question is on the card, with no field for an answer that cannot arrive
+    h.report('me/app', c.code, { task: c.task, status: 'question', question: 'Which colour?' });
+    const asks = await until(() => mine().find((d) => /Which colour\?/.test(d.prompt ?? '')), WAIT, 'the question');
+    assert.deepEqual([asks.kind, mine().length], ['cloud', 1]);
+    assert.throws(() => b.hub.answer(b.e.mustItem(it.id), 'Blue.'), /has no link to the cloud session of build/);
+    // an invalid report leaves nothing waiting to be sent, and the item stays with me
+    h.report('me/app', c.code, 'no json');
+    await until(() => mine().find((d) => /cannot use its report/.test(d.prompt ?? '')), WAIT, 'what is wrong');
+    await pause(4500);
+    assert.equal(cloudOf(b, it.id, 1).outbox, null);
+    assert.equal(section(b, it.id).section, 'your_move');
+    assert.equal(b.hub.describe(b.e.mustItem(it.id)).sessions[0].glyph, 'needs_you');
+    // what it finishes still counts
+    h.setClaude({ start: 'ok' });
+    built(h, b, it.id, 1);
+    await session(h, b, it.id, 2);
+    assert.deepEqual(mine(), []);
+  });
+});

@@ -2,6 +2,7 @@
 // choice leads to, and informs as sentences instead of JSON.
 
 import type { Post } from './engine.ts';
+import { Outside } from './outside.ts';
 import type { Edge, Workflow } from '../config/types.ts';
 import { joinAnd } from '../config/v3.ts';
 import { FINAL, type Item, type Store, type StepRun } from '../store.ts';
@@ -305,6 +306,7 @@ const CLOUD_TROUBLE: Record<string, string> = {
   unfit: 'made commits in the cloud that do not fit this item',
   invalid: 'keeps sending a report from the cloud that is not valid',
   unreachable: 'could not be followed, because GitHub did not answer',
+  unlinked: 'works in the cloud, but Towercab cannot write to it',
 };
 
 export function activityOf(wf: Workflow, events: { id: number; ts: number; type: string; data: unknown }[], names: (session: string) => string): Activity[] {
@@ -558,21 +560,27 @@ export function runMeaning(wf: Workflow, item: Item, trail: { id: number; stage:
 /** One inform as a sentence (AGT-3). */
 export function informText(e: Engine, item: Item, type: string, data: Record<string, unknown>): string {
   const wf = e.flow(item.version_id);
+  // AGT-19: words of a cloud agent are marked for the agent that hears them
+  const outside = Outside.of(e, item);
+  const say = (v: unknown, n?: number, sure = false) => {
+    const text = String(v ?? '');
+    return outside ? outside.line(text, short(text, n), sure) : short(text, n);
+  };
   switch (type) {
     case 'gate_opened': {
       const choices = (data.choices as string[] | undefined) ?? [];
       return `${stageTitle(wf, item.stage)} is open and waits for the owner (${choices.join(' | ')})`;
     }
     case 'blocked':
-      return `blocked: ${short(String(data.reason ?? ''))}`;
+      return `blocked: ${say(data.reason)}`;
     case 'step_failed':
-      return `${String(data.step)} failed on try ${String(data.attempt)}: ${short(String(data.error ?? ''))}`;
+      return `${String(data.step)} failed on try ${String(data.attempt)}: ${say(data.error)}`;
     case 'verdict':
       return `${String(data.step)} gave verdict ${String(data.value)}${data.outcome !== data.value ? ` (→ ${String(data.outcome)})` : ''}`;
     case 'child_question':
-      return `${String(data.from)} asks: "${short(String(data.question ?? ''))}". Answer it yourself if you can, else ask the owner here; pass the answer on with tcb_message to "${String(data.from)}"`;
+      return `${String(data.from)} asks: "${say(data.question, undefined, !!e.cloud.of(String(data.from)))}". Answer it yourself if you can, else ask the owner here; pass the answer on with tcb_message to "${String(data.from)}"`;
     case 'child_prompt':
-      return `${String(data.from)} stopped at a prompt in its terminal ("${short(String(data.screen ?? ''), 200)}"). Ask the owner if needed, then answer it with tcb_message to "${String(data.from)}" and keys: true`;
+      return `${String(data.from)} stopped at a prompt in its terminal ("${say(data.screen, 200)}"). Ask the owner if needed, then answer it with tcb_message to "${String(data.from)}" and keys: true`;
     case 'interview_waiting': {
       const missing = (data.missing as string[] | undefined) ?? [];
       return `before work starts, interview the owner in this terminal for: ${missing.join(', ')}. Read the brief with tcb_context (interview), ask one short question at a time, then call tcb_submit with outputs { fields: { ${missing.map((m) => `${m}: ...`).join(', ')} } }`;
@@ -580,17 +588,17 @@ export function informText(e: Engine, item: Item, type: string, data: Record<str
     case 'talk_required':
       return `${String(data.step)} needs the owner to talk to it before it can finish`;
     case 'done':
-      return `finished (${short(String(data.reason ?? ''))})`;
+      return `finished (${say(data.reason)})`;
     case 'sent_back':
-      if (data.conflict) return `the base moved and conflicts with this work, so it went back to ${stageTitle(wf, String(data.to))}: ${short(String(data.why ?? ''))}`;
-      return `${data.by === 'you' ? `the owner sent the work back before ${stageTitle(wf, String(data.from))}` : `${stageTitle(wf, String(data.from))} said no and sent the work back`} to ${stageTitle(wf, String(data.to))}: ${short(String(data.why ?? ''))}`;
+      if (data.conflict) return `the base moved and conflicts with this work, so it went back to ${stageTitle(wf, String(data.to))}: ${say(data.why)}`;
+      return `${data.by === 'you' ? `the owner sent the work back before ${stageTitle(wf, String(data.from))}` : `${stageTitle(wf, String(data.from))} said no and sent the work back`} to ${stageTitle(wf, String(data.to))}: ${say(data.why)}`;
     case 'asks_you':
-      return `stopped at ${stageTitle(wf, String(data.stage))} and asks the owner to try again, skip the step or drop the item: ${short(String(data.why ?? ''))}`;
+      return `stopped at ${stageTitle(wf, String(data.stage))} and asks the owner to try again, skip the step or drop the item: ${say(data.why)}`;
     case 'dropped':
     case 'cancelled':
-      return `${type} (${short(String(data.reason ?? ''))})`;
+      return `${type} (${say(data.reason)})`;
     default:
-      return `${type} ${short(JSON.stringify(data))}`;
+      return `${type} ${short(JSON.stringify(outside?.deep(data) ?? data))}`;
   }
 }
 

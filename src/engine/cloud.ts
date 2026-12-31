@@ -15,9 +15,11 @@ import { type CloudRow, type Decision, FINAL, type Item, type SessionRow, type S
 import { span } from '../util/span.ts';
 import { headCommit, NO_FILES, NO_HOOKS, slugify } from '../workspace.ts';
 import { cloudTask, MOST_REPORT, readReport, type Told } from './cloud-text.ts';
+import type { ExprEnv } from '../expr.ts';
 import { exprEnv, renderTemplate } from './context.ts';
 import { Aborted, Admission, dropParentClaudeEnv, type Engine, gitOut, type StepResult } from './engine.ts';
 import { stripAnsi } from './ops.ts';
+import { Outside } from './outside.ts';
 import { hide } from './scrub.ts';
 
 const START_MS = 60_000;
@@ -25,7 +27,7 @@ const LINK = /https:\/\/claude\.ai\/code\/(session_\w+)/;
 /** where the branches of sessions are kept in the clone: no agent's `origin/*` shows them */
 const REFS = 'refs/tcb-cloud';
 
-type Trouble = 'not_started' | 'silent' | 'gone' | 'unsent' | 'unfit' | 'invalid' | 'unreachable';
+type Trouble = 'not_started' | 'silent' | 'gone' | 'unsent' | 'unfit' | 'invalid' | 'unreachable' | 'unlinked';
 const CHOICES: Record<Trouble, string[]> = {
   not_started: ['start_again', 'run_here'],
   silent: ['ask_report', 'wait_longer', 'start_again', 'run_here'],
@@ -34,6 +36,7 @@ const CHOICES: Record<Trouble, string[]> = {
   unfit: ['ask_report', 'start_again', 'run_here'],
   invalid: ['ask_report', 'start_again', 'run_here'],
   unreachable: ['run_here'],
+  unlinked: ['start_again', 'run_here'],
 };
 export const CLOUD_LABELS: Record<string, string> = {
   ask_report: 'Ask for its report',
@@ -439,7 +442,7 @@ export class Cloud {
     // nothing about this computer: its folders are not the session's
     const seen: Item = { ...item, workspace: null, branch: row.code, repo: `github:${fork?.fork ?? this.e.githubName(item)}` };
     const why = typeof item.carried.feedback === 'string' ? item.carried.feedback : '';
-    const instructions = session ? '' : renderTemplate(step.prompt_text ?? '', exprEnv(this.e.store, wf, seen, this.e.mode));
+    const instructions = session ? '' : renderTemplate(step.prompt_text ?? '', this.outside(item, exprEnv(this.e.store, wf, seen, this.e.mode)));
     const file = join(dir, '.tcb', 'ci-failure.txt');
     const base = `refs/remotes/origin/${item.base_branch}`;
     const merge: Told['merge'] = [];
@@ -455,11 +458,17 @@ export class Cloud {
       instructions,
       notes: [...this.e.upToDate.reviewNote(item, stage, step), ...(session ? [] : this.e.forks.note(item, wf.actors[step.actor as string]))],
       why: why && !instructions.includes(why) ? why : '',
-      logs: why.includes('ci-failure.txt') && existsSync(file) ? readFileSync(file, 'utf8') : '',
+      // before they are shortened: half a key looks like no key
+      logs: why.includes('ci-failure.txt') && existsSync(file) ? this.safe(readFileSync(file, 'utf8'), step.actor as string, item) : '',
       from: await git('merge-base', base, row.given).catch(() => null),
       merge,
       shape: hints.length ? [`What it holds: ${hints.join('; ')}.`] : [],
     };
+  }
+
+  /** AGT-19: what another cloud agent wrote is marked in the instructions too */
+  private outside(item: Item, env: ExprEnv): ExprEnv {
+    return Outside.of(this.e, item)?.env(env) ?? env;
   }
 
   /** the commits of the branches a session is told to merge, by its code branch */
@@ -532,7 +541,7 @@ export class Cloud {
         this.judge(this.row(id), w);
         row = this.row(id);
         let card = this.cardOf(row);
-        if (card && !String(card.ref).endsWith(`:${row.trouble}`)) {
+        if (card && (!String(card.ref).endsWith(`:${row.trouble}`) || card.data.text !== row.trouble_text)) {
           this.settle(id, row.trouble ? 'something else is wrong now' : 'it was heard from');
           card = undefined;
         }
@@ -582,8 +591,8 @@ export class Cloud {
     if (row.trouble === 'unreachable' && !w.failed) this.e.store.patchCloud(row.id, { trouble: null, trouble_text: null, quiet_since: now });
     else if (row.trouble) return;
     else if (w.failed >= 3) this.trouble(row, 'unreachable', w.why);
-    // nothing is said about silence before Towercab has looked, or while the person's answer is awaited
-    else if (row.state === 'working' && w.looked && !row.outbox && now - row.quiet_since >= this.e.clock.ms(this.silence())) this.trouble(row, 'silent', '');
+    // nothing is said about silence before Towercab has looked, or while a message is on its way
+    else if (row.state === 'working' && w.looked && !(row.outbox && row.session) && now - row.quiet_since >= this.e.clock.ms(this.silence())) this.trouble(row, 'silent', '');
   }
 
   private silence(): string {
@@ -612,9 +621,15 @@ export class Cloud {
       unfit: [`The work of ${row.step} does not fit this item`, `the work of ${row.step} in the cloud does not fit`, `${text} Nothing was changed here.`],
       invalid: [`${row.step} sends no valid report`, `${row.step} in the cloud sends no valid report`, `Towercab sent its report back ${row.nudges - 1} times. The last one: ${text}`],
       unreachable: ['GitHub cannot be reached', 'GitHub cannot be reached', `Towercab could not fetch what ${row.step} pushed three times in a row: ${text} It keeps trying, and the item goes on by itself once GitHub answers.`],
+      unlinked: [
+        `Towercab cannot write to ${row.step}`,
+        `${row.step} works in the cloud, but Towercab cannot write to it`,
+        `Its session gave no link when it started, but it has pushed work. If it finishes, the item goes on by itself. To talk to it, find it at claude.ai/code.${text ? `\n\n${text}` : ''}`,
+      ],
     };
     const [title, reason, body] = say[t];
-    this.e.openDecision(item, 'cloud', `cloud:${row.id}:${t}`, `${body}\n\nIf you run it on this computer, the project's code runs here.`, CHOICES[t], { row: row.id, from: row.sid, title, reason, url: row.url });
+    const choices = CHOICES[t].filter((c) => row.session || c !== 'ask_report');
+    this.e.openDecision(item, 'cloud', `cloud:${row.id}:${t}`, `${body}\n\nIf you run it on this computer, the project's code runs here.`, choices, { row: row.id, from: row.sid, title, reason, url: row.url, text: row.trouble_text });
   }
 
   /** Its card goes, unanswered. */
@@ -658,21 +673,34 @@ export class Cloud {
     const tip = async (branch: string) => (await git('rev-parse', '--verify', '--quiet', `${REFS}/${branch}^{commit}`).catch(() => '')).trim() || null;
     const code = await tip(row.code);
     const report = await tip(`${row.code}-report`);
+    let heard = false;
     if ((code && code !== row.code_tip) || (report && report !== row.report_tip)) {
+      heard = true;
       const now = this.e.now();
-      const heard = ['silent', 'gone', 'not_started', 'unreachable'].includes(row.trouble ?? '') ? { trouble: null, trouble_text: null } : {};
-      store.patchCloud(id, { code_tip: code ?? row.code_tip, report_tip: report ?? row.report_tip, heard_at: now, quiet_since: now, ...(row.state === 'starting' ? { state: 'working' as const } : {}), ...heard });
+      // without its id nothing can be sent to it, so it stays with the person
+      const well = row.session && ['silent', 'gone', 'unreachable'].includes(row.trouble ?? '') ? { trouble: null, trouble_text: null } : {};
+      store.patchCloud(id, { code_tip: code ?? row.code_tip, report_tip: report ?? row.report_tip, heard_at: now, quiet_since: now, ...(row.state === 'starting' ? { state: 'working' as const } : {}), ...well });
       this.e.changed(row.item_id);
       row = this.row(id);
     }
-    if (!report || report === row.handled || row.state === 'asks') return null;
+    /** what it pushed ends nothing */
+    const goesOn = () => {
+      if (heard && !row.session && (row.trouble === 'not_started' || (row.trouble === 'unlinked' && row.trouble_text))) this.trouble(row, 'unlinked', '');
+      return null;
+    };
+    if (!report || report === row.handled || row.state === 'asks') return goesOn();
     const size = Number((await git('cat-file', '-s', `${report}:report.json`).catch(() => '-1')).trim());
     if (size < 0) return this.refuse(row, report, 'the branch holds no report.json');
     if (size > MOST_REPORT) return this.refuse(row, report, `report.json is ${Math.ceil(size / 1024)} KB, and at most ${MOST_REPORT / 1024} KB are read`);
     const r = readReport(await git('show', `${report}:report.json`), row.task);
-    if (r.kind === 'other') return null;
+    if (r.kind === 'other') return goesOn();
     if (r.kind === 'invalid') return this.refuse(row, report, r.why);
     const item = this.e.mustItem(row.item_id);
+    if (r.kind === 'question' && !row.session) {
+      store.patchCloud(id, { handled: report });
+      this.trouble(row, 'unlinked', `It asks this. Answer it on its own page, or start again:\n\n${this.safe(r.question, row.agent, item)}`);
+      return null;
+    }
     if (r.kind === 'question') {
       store.tx(() => {
         store.patchCloud(id, { handled: report, state: 'asks', trouble: null, trouble_text: null });
@@ -683,7 +711,7 @@ export class Cloud {
     }
     const reads = !!step.output.verdict;
     // the code branch and the report can arrive one after the other
-    if (r.commit !== (reads ? row.given : code)) return null;
+    if (r.commit !== (reads ? row.given : code)) return goesOn();
     const errs = this.e.validateOutputs(step, r.outputs, item);
     if (errs.length) return this.refuse(row, report, errs.join('; '));
     if (!reads) {
@@ -712,6 +740,11 @@ export class Cloud {
 
   /** AGT-19: a report that is not valid goes back with what is wrong, only so many times. */
   private refuse(row: CloudRow, report: string, why: string): null {
+    if (!row.session) {
+      this.e.store.patchCloud(row.id, { handled: report });
+      this.trouble(row, 'unlinked', `Towercab cannot use its report: ${why}.`);
+      return null;
+    }
     const nudges = row.nudges + 1;
     const most = this.e.global().defaults.output_nudges;
     this.e.store.patchCloud(row.id, { handled: report, nudges, ...(nudges > most ? {} : { outbox: `Towercab cannot use your report: ${why}. Put it right and push a new report, with the task ${row.task}.` }) });
@@ -731,6 +764,11 @@ export class Cloud {
   goesOn(s: SessionRow): boolean {
     const row = this.of(s.id);
     return !!row && !['left', 'done'].includes(row.state);
+  }
+
+  /** Why a message cannot reach a session that a step still waits for. */
+  mute(row: CloudRow): string | null {
+    return this.watchers.has(row.id) && !row.session ? `Towercab has no link to the cloud session of ${row.step}, so it cannot send to it. Find the session at claude.ai/code, or start again.` : null;
   }
 
   /** Whether a step waits for this session now, so a message still matters. */
@@ -856,6 +894,12 @@ export class Cloud {
   view(sid: string): CloudView | null {
     const row = this.of(sid);
     return row ? { url: row.url, heard_at: row.heard_at, left: row.state === 'left' } : null;
+  }
+
+  /** For an agent here, when a step before it was done in the cloud. */
+  note(item: Item): string[] {
+    const steps = [...new Set(this.e.store.clouds(item.id).flatMap((r) => (r.state === 'done' ? [`"${r.step}"`] : [])))];
+    return steps.length ? [`Done in Claude's cloud: ${steps.join(', ')}. Files outside git, such as those in .tcb/, did not come from there. Do not ask for them or say no because they are missing.`] : [];
   }
 
   /** Links to earlier sessions of this agent that may still be at work, until its step ends; it may be here now. */

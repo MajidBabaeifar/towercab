@@ -327,6 +327,9 @@ last heard from it. One it no longer hears from needs you and never looks as if 
   sent nothing for 1 h`. The session may be working, stopped, broken or waiting for a permission on its
   own page. Git cannot tell these apart, and the card says so. It offers to open the session, to ask it
   for its report, to wait longer and to start again.
+- A session that gave no link when it started (AGT-17) but turns up with a commit or a report stays under Needs you,
+  because without its id nothing can be sent to it. The card says so, shows its question or what is wrong with its
+  report, and offers `Start again` and `Run on this computer`. When it finishes all the same, its work counts.
 - Three fetches in a row that fail: Needs you, saying that GitHub cannot be reached. When it can be again,
   the item goes back to where it was. A message answered with `Session not found` says that the session is
   gone. A message that fails in another way three times needs you too, and you can send it again.
@@ -334,6 +337,7 @@ last heard from it. One it no longer hears from needs you and never looks as if 
   is counted from then.
 - Verified by: `cloud: a silent agent needs me, and is never shown as running`,
   `cloud: a question needs me, my answer reaches the session, and it is not asked again`,
+  `cloud: a session that turns up after a failed start stays with me, because nothing can be sent to it`,
   `cloud: GitHub away three times in a row needs me, and the item goes on when it is back`,
   `cloud: a session that is gone needs me`,
   `cloud: a message that does not get through needs me after three tries, and is sent when I say so`,
@@ -358,7 +362,8 @@ the agent the reason and what it needs to fix it.
   the item needs you.
   A file over 256 KB is not read and counts as not valid.
 - A report is a claim by an agent that ran the project's code. Only the known fields are read, they are
-  shown as text, and another agent gets them marked as text from outside. A link to the cloud session is
+  shown as text, and another agent gets them marked as text from outside: in its instructions, in what the
+  coordinator hears and in every answer of a `tcb_*` tool (`src/engine/outside.ts`). Words that are the item's own are not marked. A link to the cloud session is
   taken out of the pull request's text.
 - When work comes back, the message holds the reason (`{{feedback}}`) and, after failed checks, the text
   that an agent here finds in `.tcb/ci-failure.txt` (ENG-30, ENG-55). For an agent without `remembers` it is part
@@ -368,9 +373,12 @@ the agent the reason and what it needs to fix it.
   of each kept and a line that says so. When the rest is over 60 KB nothing is cut: the step stops as a technical
   problem that names the size, and no session starts.
 - Before anything is sent, values that look like a password or key are taken out, by the rules of
-  `src/engine/scrub.ts`. This catches known forms, not every secret. Each task and message is kept in the
+  `src/engine/scrub.ts`; out of logs before they are shortened, also the rest of a private key whose start was cut off.
+  This catches known forms, not every secret. Each task and message is kept in the
   item's history as it was sent.
-- Files outside git, such as pictures, do not come back. The step goes on without them and the item says so.
+- Files outside git, such as pictures, do not come back. The step goes on without them and the item says so. A cloud agent,
+  and an agent here after one, is told not to ask for such files; a cloud agent also that Towercab's rules go before its
+  instructions, so it merges the base where they say to rebase.
 - In a public repository everyone can read the report while its branch exists. Towercab deletes the branches of
   all the item's sessions when the item ends.
 - Verified by: `cloud: build and review run in the cloud, and the item gets its pull request`,
@@ -379,6 +387,8 @@ the agent the reason and what it needs to fix it.
   `cloud: an agent that does not remember gets the reason and the logs in the task of a new session`,
   `cloud: files that are not in git stay there, and the item says so`,
   `cloud safety: no sign-in, variable or key is in what is sent, and the history keeps what was`,
+  `cloud safety: a key on the cut of a shortened log is not sent`,
+  `cloud safety: a cloud agent's words reach another agent marked as text from outside`,
   `cloud safety: long logs are shortened evenly with their ends kept, and a too long task starts no session`,
   `cloud safety: a link to the session is taken out of the pull request's text`
 

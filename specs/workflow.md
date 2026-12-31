@@ -629,7 +629,7 @@ work on this computer, as before.
 
 - Version 3 flows only.
 - `where` is `cloud` or `computer`. The most specific one wins: the item's own (a field of a plugin's ticket,
-  or `tcb create --where`), then the agent's (`agents/<agent>.md`), then the flow's (`flows.<flow>.where`),
+  or `tcb create --where`, also with `--line`), then the agent's (`agents/<agent>.md`), then the flow's (`flows.<flow>.where`),
   then `computer`. So an item set to `cloud` has all its agents there. Any other word is an error (E103);
   from a ticket it keeps the item from starting, with the reason.
 - It is settled when a step starts and stays for that step's tries, unless you choose `Run on this computer`
@@ -653,6 +653,7 @@ work on this computer, as before.
 - Verified by: `where: the item's word wins over the agent's, and that over the flow's`,
   `where: a wrong word in a ticket keeps the item from starting, with the reason`,
   `where: an item that cannot work in the cloud stops before its first step and names the agent`,
+  `cli: create --where goes with a title and with a line`,
   `v3: where is read for agents and flows, and what cannot work in the cloud is an error`,
   `v3: limits take cloud_agents and cloud_silence, and are left out when not given`,
   `cloud: limits.cloud_silence says when a silent agent needs me, and limits.cloud_agents how many run`

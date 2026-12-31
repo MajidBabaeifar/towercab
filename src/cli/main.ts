@@ -439,10 +439,11 @@ export async function main(argv: string[]): Promise<number> {
     }
     case 'create': {
       let body: Record<string, unknown>;
-      if (a.flags.line) body = { line: String(a.flags.line) };
+      const where = a.flags.where === undefined ? {} : { fields: { where: String(a.flags.where) } };
+      if (a.flags.line) body = { line: String(a.flags.line), ...where };
       else {
         if (!a.flags.title) throw new Usage('create needs --title T or --line "a3 KEY title"');
-        body = { title: a.flags.title, key: a.flags.key, autonomy: a.flags.autonomy, labels: a.multi.label, repo: a.flags.repo, workflow: a.flags.workflow, source: a.flags.source, ...(a.flags.where === undefined ? {} : { fields: { where: String(a.flags.where) } }) };
+        body = { title: a.flags.title, key: a.flags.key, autonomy: a.flags.autonomy, labels: a.multi.label, repo: a.flags.repo, workflow: a.flags.workflow, source: a.flags.source, ...where };
       }
       // CLI-16
       if (a.multi.after) body.after = a.multi.after;

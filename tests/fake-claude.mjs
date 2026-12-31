@@ -47,6 +47,8 @@ if (argv.includes('-p')) {
     const id = `session_${String(s.starts).padStart(4, '0')}`;
     s.sessions.push({ id, task: after('--cloud'), name: after('--name'), cwd: process.cwd(), files: readdirSync('.'), env: Object.keys(process.env), messages: [] });
     save(s);
+    // `silent`: there is a session, and nothing says so
+    if (s.start === 'silent') process.exit(1);
     console.log(`Created cloud session: ${after('--name')}\nView: https://claude.ai/code/${id}?from=cli&m=0\nResume with: claude --teleport ${id}`);
   }
 } else {

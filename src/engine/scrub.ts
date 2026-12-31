@@ -16,6 +16,8 @@ const PATTERNS: [RegExp, string][] = [
   [/\b(?:gh[pousr]_|github_pat_|glpat-|glrt-|lin_api_|lin_oauth_|ATATT|sk-|xox[a-z]-)[\w=-]{8,}/g, HIDDEN],
 ];
 
+const KEY_END = /-----END [A-Z ]*PRIVATE KEY-----/;
+
 /** The values of settings whose name says that they are secret, however deep. */
 function secretsIn(v: unknown, named = false): string[] {
   if (typeof v === 'string') return named ? [v] : [];
@@ -37,5 +39,22 @@ export function hide(text: string, options: unknown, deny: string[]): string {
   // the longest first, so no part of one is left
   for (const s of [...env, ...secretsIn(options)].map((x) => x.trim()).filter((x) => x.length >= 6).sort((a, b) => b.length - a.length)) out = out.replaceAll(s, HIDDEN);
   for (const [re, to] of PATTERNS) out = out.replace(re, to);
-  return out;
+  return withoutEnds(out);
+}
+
+/** The rest of a private key whose first line was cut off, as in the end of a log. */
+function withoutEnds(text: string): string {
+  if (!KEY_END.test(text)) return text;
+  const lines = text.split('\n');
+  for (const [i, l] of lines.entries()) {
+    if (!KEY_END.test(l)) continue;
+    lines[i] = HIDDEN;
+    for (let j = i - 1; j >= 0; j--) {
+      const last = lines[j].trimEnd().split(/\s/).at(-1) ?? '';
+      // full lines of a key are long; only its last one can be short
+      if (!/^[A-Za-z0-9+/=]+$/.test(last) || (last.length < 40 && j < i - 1)) break;
+      lines[j] = HIDDEN;
+    }
+  }
+  return lines.join('\n');
 }
