@@ -370,6 +370,15 @@ the agent the reason and what it needs to fix it.
 
 ## Decisions
 
+- 2026-12-31: cloud sessions start from a git folder that has the history and none of the project's files. A
+  test on a real repository came first (Claude Code 2.1.358, git 2.53.0, one session):
+  - It started from that folder, printed its link after 4 seconds and ended with exit code 0.
+  - The agent's commit and its report arrived on the two branches it was given. A second message sent from the
+    same folder reached the same session, and the second report arrived too.
+  - The branch had Claude hooks that would have left a mark on this computer. There was none after the start and
+    none at the end, and the folder still held only `.git`.
+  - A message to a session that does not exist ends with exit code 1 and
+    `{"ok":false,…,"error":"Session not found: …"}`.
 - 2026-12-31: cloud agents report through a file in git. A trial with about 40 real sessions (Claude Code
   2.1.358) came first:
   - Start: no session failed to start, but only in a pseudo-terminal. Without one Claude Code says
