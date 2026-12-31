@@ -1,6 +1,6 @@
 # Workflow file
 
-Status: Live
+Status: Live, except WF-46 (Draft)
 Prefix: WF
 
 ## Purpose
@@ -621,6 +621,31 @@ other work (ENG-51), so memory stays bounded.
   is not there. With 0 every agent keeps its place while it waits. Anything else is an error (E103).
 - Verified by: `workflow: waiting_agents is read and checked, and left out when not given`,
   `v3: limits take waiting_agents, 0 or more`
+
+### WF-46 · Where an agent works
+
+`where: cloud` lets agents work in Claude's cloud, for one item, one agent or a whole flow. Without it they
+work on this computer, as before.
+
+- Draft: agreed, not built. Version 3 flows only.
+- `where` is `cloud` or `computer`. The most specific one wins: the item's own (a field of a plugin's ticket,
+  or `tcb create --where`), then the agent's (`agents/<agent>.md`), then the flow's (`flows.<flow>.where`),
+  then `computer`. So an item set to `cloud` has all its agents there. Any other word is an error (E103);
+  from a ticket it keeps the item from starting, with the reason.
+- It is settled when a step starts and stays for that step's tries, unless you choose `Run on this computer`
+  (SAF-10).
+- Only agents on `runs_on: claude` that work without you. An agent with `talks_to_me: true` works on this
+  computer whatever the item or flow says; `where: cloud` in its own file is an error. The coordinator always
+  works on this computer.
+- In the cloud `network`, `sandbox`, `keep_env`, `caches`, `may_push` and `allowed_commands` have no effect:
+  Claude's cloud settings decide there. `tcb validate` says so for an agent that has both.
+- An item needs exactly one repository, on GitHub, for the cloud. One with several stops before its first step
+  and says that a cloud session takes only one. You can then run it on this computer or change its
+  repositories.
+- Cloud agents do not count towards `limits.running_agents`. `limits.cloud_agents` (default 4) says how many
+  run at once, and `limits.cloud_silence` (default 1h) when a silent one needs you (AGT-18).
+- To be verified by tests: each level of the order, a wrong word, an agent that talks with you, several
+  repositories, and both limits.
 
 ## Out of scope
 

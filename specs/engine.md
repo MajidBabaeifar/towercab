@@ -1,6 +1,6 @@
 # Engine
 
-Status: Live
+Status: Live, except ENG-57 (Draft)
 Prefix: ENG
 
 ## Purpose
@@ -1016,6 +1016,34 @@ on by itself.
   `merged: a wait before the merge ends when the pull request is merged on GitHub`,
   `merged: one question per repository, fewer after errors, and none when nothing waits`,
   `merged: Towercab looks by itself while an item waits`, `merged: what GitHub said survives a restart`
+
+### ENG-57 · You approve what is posted to somebody else's project
+
+Before anything appears in a project that isn't yours (REPO-11), Towercab shows it to you and waits for your
+approval, at every level. It never tries to merge there.
+
+- Draft: agreed, not built.
+- Before `open_pull_request` the card shows the title and text, both of which you can edit, the changes, and
+  the project's rules for contributions. What you approve is posted as it stands. No level, remembered answer
+  or skipped step replaces this approval.
+- The rules are `CONTRIBUTING`, the pull request template and rules for AI (`AI_POLICY`, `AGENTS.md`), in the
+  root, `.github` or `docs`, else those in the owner's `.github` repository. Each is linked and shown as text.
+  When there are none the card says that none were found; when they could not be read, it says that instead.
+  The builder gets them with its task, as text from outside.
+- The approval is for that commit and that text. A pushed branch shows in an open pull request at once, so
+  after work that came back Towercab asks again before it pushes or changes the text. Text you edited is kept,
+  and the agent's new proposal is shown beside it.
+- Before your approval the work is only in your fork. The fork of a public project is public too, and the card
+  says so.
+- `wait_for_checks` works as in ENG-30, and a failed check goes back to the builder. Checks that wait for a
+  maintainer's permission put the item under Waiting with that reason, and `give_up_after` does not count that
+  time.
+- `merge` never merges there and asks you nothing: it waits for the maintainers, asking GitHub as ENG-56 does.
+  Merged: the step passes, and the item says that the maintainers merged it. Closed: the item needs you, says
+  that they closed it, and offers to finish the item or send the work back.
+- Towercab reads no comments there and posts none.
+- To be verified by tests: the approval at each level, edited text, a second round, rules found, not found and
+  unreadable, checks waiting for permission, merged and closed, and no merge call.
 
 ## Out of scope
 

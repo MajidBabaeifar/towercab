@@ -1,6 +1,6 @@
 # Agents and sessions
 
-Status: Live
+Status: Live, except AGT-17 to AGT-19 (Draft)
 Prefix: AGT
 
 ## Purpose
@@ -266,8 +266,104 @@ without such a command, or whose command hangs, has gone quiet and needs you.
   `busy: a real command is found, and is gone once it ends`,
   `busy: ps stands in where there is no /proc`
 
+### AGT-17 · An agent can run in Claude's cloud
+
+An agent that works without you can do its step in a session in Claude's cloud. Towercab stays on your
+computer: it pushes the item's branch, starts the session from it and fetches what comes back.
+
+- Draft: agreed, not built. WF-46 says which agents run there, SAF-10 what never happens on this computer.
+- One session per agent of an item. Build and review each have their own, so one that dies takes no other
+  work with it. An agent that keeps its conversation (`remembers`) gets later rounds in the same session.
+- Start: Towercab pushes the item's branch, then runs `claude --cloud <task> --name <item and step>` with
+  the person's own sign-in, in a pseudo-terminal (as `src/sessions.ts` does for agents here), because
+  Claude Code 2.1.358 refuses without a terminal. It reads the session's id and link from the text it
+  prints. The folder is the one of SAF-10, trusted beforehand as in SAF-4.
+- No link within 60 seconds, a question on the screen or text Towercab does not know is a technical
+  problem (ENG-28): it says that the cloud session could not be started and shows what Claude Code
+  printed. A session may exist all the same, so Towercab does not start a second one by itself.
+- The task is at most 100 KB: the agent's instructions, the item, how to report (AGT-19), and that it may
+  not open a pull request, issue or comment, attach another repository, or write anything private in
+  its report.
+- The builder commits to the item's branch and pushes it. Towercab fetches it and takes only commits on top
+  of the one it pushed; anything else is a technical problem, and nothing is overwritten. After a conflict
+  the agent merges the base instead of rebasing. When a read-only agent moved the item's branch, its
+  verdict is refused and you are asked.
+- Later messages (your answers, work that came back) go with `claude -p --output-format json --cloud <id>`,
+  the text on standard input. This is documented and needs no terminal.
+- Claude Code has no documented command to stop a cloud session. When an item is cancelled or a step starts
+  again, the card links to the session and says to stop it there. Whatever it still reports is ignored.
+- To be verified by tests with a stand-in for `claude` and local git repositories: the start and its
+  failures, commits taken or refused, a later round in the same session; and by hand with one real build
+  and review.
+
+### AGT-18 · What Towercab knows about a cloud agent
+
+Towercab says about a cloud agent only what it has seen: finished, waiting for your answer, or when it
+last heard from it. One it no longer hears from needs you and never looks as if it were running.
+
+- Draft: agreed, not built.
+- Every minute Towercab fetches the item's branch and the agent's report branch (AGT-19), once per
+  repository. No model reads the session.
+- Finished: a valid report for this round. Waiting for you: a report with a question; the item is under
+  Needs you with the question, and your answer goes to the session.
+- Neither: the item is under Working with the reason `build runs in the cloud, last heard from 12 min ago`.
+  The start, a new commit and a message the session accepted count as hearing from it.
+- Nothing heard for `limits.cloud_silence` (default 1h): Needs you, with the reason `build in the cloud has
+  sent nothing for 1 h`. The session may be working, stopped, broken or waiting for a permission on its
+  own page. Git cannot tell these apart, and the card says so. It offers to open the session, to ask it
+  for its report, to wait longer and to start again.
+- Three fetches in a row that fail: Needs you, saying that GitHub cannot be reached. When it can be again,
+  the item goes back to where it was. A message answered with `Session not found` says that the session is
+  gone.
+- After Towercab was off it looks at the branches first, so work finished meanwhile counts, and the silence
+  is counted from then.
+- To be verified by tests with a set clock: each state, silence, GitHub away and back, and a restart.
+
+### AGT-19 · A cloud agent reports like any other
+
+What a cloud agent made reaches the next step just as from an agent here, and work that comes back brings
+the agent the reason and what it needs to fix it.
+
+- Draft: agreed, not built.
+- A cloud agent cannot reach Towercab's tools. It writes `report.json` on a branch of its own,
+  `claude/tcb-<item>-<step>`, which holds only that file and is never merged:
+  `{task, status: "finished", commit, report}`, with `verdict` in place of `report` for a read-only agent,
+  or `{task, status: "question", question}`. `report` and `verdict` have the shape and checks of AGT-13.
+- `task` names the item, step and round, so a report of an earlier round is never taken. `commit` has to be
+  the newest commit of the item's branch. Until both match, Towercab keeps waiting.
+- A report that is not valid goes back to the session with what is wrong (ENG-5). A file over 256 KB is
+  refused.
+- A report is a claim by an agent that ran the project's code. Only the known fields are read, they are
+  shown as text, and another agent gets them marked as text from outside. A link to the cloud session is
+  taken out of the pull request's text.
+- When work comes back, the message holds the reason (`{{feedback}}`) and, after failed checks, the text
+  that an agent here finds in `.tcb/ci-failure.txt` (ENG-30, ENG-55), shortened to 100 KB with the end of
+  each log kept.
+- Before anything is sent, values that look like a password or key are taken out, by the rules of
+  `src/engine/scrub.ts`. This catches known forms, not every secret. Each task and message is kept in the
+  item's history as it was sent.
+- Files outside git, such as pictures, do not come back. The step goes on without them and the item says so.
+- In a public repository everyone can read the report while its branch exists. Towercab deletes the branch
+  when the item ends.
+- To be verified by tests: a report, a verdict and a question; an old round, a wrong commit, a broken and a
+  too large file; logs in the message; a key taken out; the branch deleted.
+
 ## Decisions
 
+- 2026-12-31: cloud agents report through a file in git. A trial with about 40 real sessions (Claude Code
+  2.1.358) came first:
+  - Start: no session failed to start, but only in a pseudo-terminal. Without one Claude Code says
+    `--cloud requires an interactive terminal`. An update can break this, so a failed start asks the person.
+  - State: no way to read it is documented. A model reading the transcript got no answer in 3 of 9 readings
+    of one pass, and once took a wait for a permission for work. A file on a branch was right for 3 of 3
+    builders, 3 of 3 reviewers and 3 of 3 questions, and 3 of 3 sessions stopped halfway left none.
+  - Sending work back worked at once and after 68 minutes idle (one try each).
+  - A new fork took a session 8 seconds after it was made (one try).
+  - Not tested: a session whose machine dies by itself, longer idle times, and starting through a routine's
+    API trigger, which is documented and could replace the pseudo-terminal.
+- 2026-12-31: one session per agent, not one long session that hands out work. That would put all work on
+  one machine and lose it all at once. No service between the cloud and Towercab either: everyone who uses
+  the cloud has GitHub already.
 - The coordinator is on call (2026-12-22). One coordinator per item, started with the item, meant
   a running agent and its cost for every item, a hop that could reword or lose an answer, and a
   terminal to read for each decision. One coordinator for everything would hold every item's
