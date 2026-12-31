@@ -24,7 +24,6 @@ const START_MS = 60_000;
 const LINK = /https:\/\/claude\.ai\/code\/(session_\w+)/;
 /** where the branches of sessions are kept in the clone: no agent's `origin/*` shows them */
 const REFS = 'refs/tcb-cloud';
-const RUN_HERE = "The project's code then runs on this computer.";
 
 type Trouble = 'not_started' | 'silent' | 'gone' | 'unsent' | 'unfit' | 'invalid' | 'unreachable';
 const CHOICES: Record<Trouble, string[]> = {
@@ -60,8 +59,8 @@ interface Watcher {
 export interface CloudView {
   url: string | null;
   heard_at: number;
-  /** sessions of this step that Towercab no longer reads and nobody stopped */
-  old: string[];
+  /** Towercab stopped reading it, and nothing stopped the session itself */
+  left: boolean;
 }
 
 export class Cloud {
@@ -152,7 +151,7 @@ export class Cloud {
       const p = this.problem(item);
       if (!p) return true;
       const names = p.agents.length > 1 ? 'its agents' : `"${p.agents[0]}"`;
-      const d = this.e.openDecision(item, 'cloud', `cannot:${p.agents.join(',')}`, `${p.why}\n\nRun ${names} on this computer, or cancel the item. ${RUN_HERE}`, ['run_here', 'cancel'], { reason: 'an agent cannot work in the cloud', title: 'This item cannot work in the cloud as it is' });
+      const d = this.e.openDecision(item, 'cloud', `cannot:${p.agents.join(',')}`, `${p.why}\n\nRun ${names} on this computer, where the project's code then runs, or cancel the item.`, ['run_here', 'cancel'], { reason: 'an agent cannot work in the cloud', title: 'This item cannot work in the cloud as it is' });
       const closed = await this.e.waitDecision(d, signal);
       if (closed.choice === 'cancel') {
         this.e.finish(item.id, 'cancelled', 'you cancelled it, because it cannot work in the cloud');
@@ -736,7 +735,7 @@ export class Cloud {
 
   /** Whether a step waits for this session now, so a message still matters. */
   listens(row: CloudRow): boolean {
-    return this.watchers.has(row.id);
+    return this.watchers.has(row.id) && !!row.session;
   }
 
   /** The person's or the coordinator's words. They go out right away; a second one before that joins the first. */
@@ -856,15 +855,14 @@ export class Cloud {
 
   view(sid: string): CloudView | null {
     const row = this.of(sid);
-    if (!row) return null;
-    const item = this.e.store.item(row.item_id);
-    const going = item?.entry === row.entry && !FINAL.includes(item.status) && row.state !== 'done';
-    return { url: row.url, heard_at: row.heard_at, old: going ? this.old(row.item_id, row.step, row.entry).filter((u) => u !== row.url || row.state === 'left') : [] };
+    return row ? { url: row.url, heard_at: row.heard_at, left: row.state === 'left' } : null;
   }
 
-  /** Links to sessions that were left on this visit of the step and may still be at work. */
-  old(item: number, step: string, entry: number): string[] {
-    return this.e.store.clouds(item).flatMap((r) => (r.state === 'left' && r.step === step && r.entry === entry && r.url ? [r.url] : []));
+  /** Links to earlier sessions of this agent that may still be at work, until its step ends; it may be here now. */
+  old(s: SessionRow): string[] {
+    const run = s.role === 'step' && s.step_run !== null ? this.e.store.stepRun(s.step_run) : undefined;
+    if (!run || run.ended_at !== null) return [];
+    return this.e.store.clouds(run.item_id).flatMap((r) => (r.state === 'left' && r.step === run.step && r.entry === run.entry && r.url && r.sid !== s.id ? [r.url] : []));
   }
 
   /** What Towercab sent it, in order. */

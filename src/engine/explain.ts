@@ -1,6 +1,7 @@
 // Plain-language context for people (UI-4, UI-8, AGT-3): why an item is where it is, what a
 // choice leads to, and informs as sentences instead of JSON.
 
+import type { Post } from './engine.ts';
 import type { Edge, Workflow } from '../config/types.ts';
 import { joinAnd } from '../config/v3.ts';
 import { FINAL, type Item, type Store, type StepRun } from '../store.ts';
@@ -105,6 +106,8 @@ export interface Attention {
   fields: InterviewField[];
   /** UI-58: the page of the session in Claude's cloud */
   url?: string | null;
+  /** ENG-57: what the person approves before it appears in somebody else's project */
+  posts?: Post[];
 }
 
 /** ENG-16: one thing the interview needs, with the choices when there are only so many. */
@@ -124,7 +127,7 @@ export interface AttentionInput {
   ask: string | null;
   stage_title: string;
   context: EntryContext;
-  open: { id: number; kind: string; ref: string; prompt: string | null; relayed: boolean; by: string | null; choices: string[]; labels: Record<string, string>; comment: unknown; from_session?: string | null; title?: string; url?: string | null }[];
+  open: { id: number; kind: string; ref: string; prompt: string | null; relayed: boolean; by: string | null; choices: string[]; labels: Record<string, string>; comment: unknown; from_session?: string | null; title?: string; url?: string | null; posts?: Post[] }[];
   sessions: { id: string; role: string; name: string; glyph: string; cloud?: unknown }[];
   /** ENG-16: what the interview still needs, when the item is in it */
   interview?: InterviewField[];
@@ -162,6 +165,20 @@ export function attentionOf(a: AttentionInput): Attention | null {
   }
   const pick = (k: string) => a.open.find((o) => o.kind === k);
   const approval = pick('approval');
+  if (approval?.posts?.length) {
+    const many = approval.posts.length > 1;
+    const b = buttons(approval);
+    return {
+      ...base,
+      ...b,
+      choices: b.choices.map((x) => (x.id === 'approve' ? { ...x, label: many ? 'Open pull requests' : 'Open pull request' } : x)),
+      kind: 'approval',
+      what: many ? 'Open these pull requests?' : `Open this pull request in ${approval.posts[0].repo}?`,
+      who: about,
+      why: approval.prompt && !/: approve\?$/.test(approval.prompt) ? approval.prompt : null,
+      posts: approval.posts,
+    };
+  }
   if (approval) return { ...base, ...buttons(approval), kind: 'approval', what: /^approve\b/i.test(a.stage_title) ? `${a.stage_title}?` : `Approve ${a.stage_title}?`, who: about, why: approval.prompt && !/: approve\?$/.test(approval.prompt) ? approval.prompt : null };
   const person = pick('person');
   // ENG-29, WF-27: version 3 asks for a level, a repository, or what to do after a stop, with its own words
@@ -174,7 +191,7 @@ export function attentionOf(a: AttentionInput): Attention | null {
   const held = pick('held') ?? pick('complete');
   if (held) return { ...base, ...buttons(held), kind: 'held', what: held.kind === 'held' ? `${held.ref} finished while you were typing` : `Is ${held.ref} finished?`, who: held.ref, why: held.prompt };
   const question = a.open.find((o) => o.kind === 'question' && o.relayed);
-  if (question) return { ...base, kind: 'question', what: `A question from ${question.ref}`, who: question.ref, why: question.prompt, session: question.from_session ?? null, decision: question.id, reply: true };
+  if (question) return { ...base, ...(question.url ? { url: question.url } : {}), kind: 'question', what: `A question from ${question.ref}`, who: question.ref, why: question.prompt, session: question.from_session ?? null, decision: question.id, reply: true };
   if (a.ask) return { ...base, kind: 'ask', what: 'The coordinator has a question', who: 'the coordinator', why: a.ask, session: a.sessions.find((s) => s.role === 'coordinator')?.id ?? null, reply: true };
   const cloud = pick('cloud');
   if (cloud) {
@@ -429,7 +446,7 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         add(str('step'), "started in Claude's cloud", 'plain', str('url') || null);
         break;
       case 'cloud_sent':
-        add('tcb', d.first ? `Sent ${str('step')} its task in the cloud` : `Sent ${str('step')} a message in the cloud`, 'plain', str('text'));
+        add('tcb', d.first ? `Sent ${str('step')} its task in the cloud` : `Sent ${str('step')} a message in the cloud`, 'plain');
         break;
       case 'cloud_trouble':
         add(str('step'), CLOUD_TROUBLE[str('why')] ?? 'needs you', 'bad', str('text') || null);

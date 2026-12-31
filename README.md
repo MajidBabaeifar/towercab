@@ -114,6 +114,13 @@ sandbox. It cannot push, cannot run remote tools such as `gh`, `curl` or `ssh`, 
 secrets. It can still reach the network in other ways, starting with its model. You open each limit per
 agent, and only you answer permission prompts.
 
+### Work in Claude's cloud
+
+For a project you don't know, `where: cloud` on an agent, a flow or one item (`tcb create --where cloud`) keeps
+its code off your computer. Towercab sends the instructions, the item, your replies and failed logs, with
+anything that looks like a key taken out. Sign-ins, variables and files stay here. It takes one repository on
+GitHub, and only agents that work without you. [How it works](docs/flow-file.md#work-in-claudes-cloud).
+
 ## Status
 
 Early: it works day to day for its author on Linux, so expect rough edges and breaking changes. Towercab is

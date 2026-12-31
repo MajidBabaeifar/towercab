@@ -151,7 +151,7 @@ test('cloud: an old session that pushes after Start again never reaches the item
     await session(h, b, it.id, 2);
     built(h, b, it.id, 1, { file: 'old.txt' });
     const line = b.hub.describe(b.e.mustItem(it.id)).sessions.find((s) => s.live && s.cloud);
-    assert.deepEqual(line?.cloud?.old, [cloudOf(b, it.id, 1).url]);
+    assert.deepEqual(line?.old_sessions, [cloudOf(b, it.id, 1).url]);
     await pause(400);
     assert.equal(b.e.mustItem(it.id).stage, 'build');
     const commit = built(h, b, it.id, 2, { file: 'new.txt' });
@@ -369,5 +369,51 @@ test('cloud: files that are not in git stay there, and the item says so', async 
     built(h, b, it.id, 1);
     await session(h, b, it.id, 2);
     assert.ok(b.hub.describe(b.e.mustItem(it.id)).activity.some((a) => /stayed in the cloud/.test(a.text)));
+  });
+});
+
+test('cloud: the item says where each agent runs, with the link, and has what was sent in place of a terminal', async () => {
+  const h = cloudHome({ reviewer: 'where: computer\n' });
+  await run(h, async (b) => {
+    const it = create(b, { fields: { where: undefined } });
+    await until(() => h.claude().local?.length, WAIT, 'the builder here');
+    assert.equal(b.hub.describe(b.e.mustItem(it.id)).sessions[0].cloud, undefined);
+    const far = create(b, { title: 'Far' });
+    const s = await session(h, b, far.id, 1);
+    const url = `https://claude.ai/code/${s.id}`;
+    const view = () => b.hub.describe(b.e.mustItem(far.id));
+    const line = view().sessions.find((x) => x.cloud);
+    assert.deepEqual([line?.live, line?.cloud?.url, line?.cloud?.left], [true, url, false]);
+    assert.deepEqual(b.e.cloud.sent(line?.id as string).map((x) => x.text), [s.task]);
+    // the card of a silent one has what can work, and nothing filled in for me
+    await card(b, far.id, /silent/);
+    const a = view().attention;
+    assert.deepEqual([a?.kind, a?.url], ['cloud', url]);
+    assert.deepEqual(a?.choices.map((c) => c.label), ['Ask for its report', 'Wait longer', 'Start again', 'Run on this computer']);
+    assert.match(a?.why ?? '', /the project's code runs here/);
+    // here now: its line keeps the link to the session nobody stopped
+    b.e.decide(a?.decision as number, 'run_here');
+    const here = await until(() => view().sessions.find((x) => x.live && !x.cloud), WAIT, 'the agent here');
+    assert.deepEqual(here.old_sessions, [url]);
+    assert.equal(view().sessions.find((x) => x.cloud)?.cloud?.left, true);
+  });
+});
+
+test('cloud: work on a project that is not mine goes through my fork, and the item names both', async () => {
+  const h = cloudHome({ github: { forks: {} } });
+  await run(h, async (b) => {
+    const it = create(b, { repo: 'github:them/lib' });
+    const s = await session(h, b, it.id, 1);
+    assert.match(s.task, /Work only in me\/lib/);
+    assert.match(s.task, /somebody else's project/);
+    built(h, b, it.id, 1, { repo: 'me/lib' });
+    await session(h, b, it.id, 2);
+    judged(h, b, it.id, 2, 'pass', '', 'me/lib');
+    const a = await until(() => b.hub.describe(b.e.mustItem(it.id)).attention, WAIT, 'the approval');
+    assert.deepEqual([a.what, a.choices[0].label], ['Open this pull request in them/lib?', 'Open pull request']);
+    assert.equal(a.posts?.[0].title, REPORT.title);
+    assert.deepEqual(b.hub.describe(b.e.mustItem(it.id)).forks, [{ original: 'them/lib', fork: 'me/lib' }]);
+    assert.equal(h.github().prs, undefined);
+    assert.deepEqual(h.branches('them/lib'), ['main']);
   });
 });

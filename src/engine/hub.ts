@@ -13,7 +13,7 @@ import { FINAL, type Decision, type Item, type SessionRow, type StepRun } from '
 import { saidOf, usageOf, type Said, type Usage } from '../usage.ts';
 import { cleanTyped, menuPick, newTyping, readTyped, type Typing } from '../util/typed.ts';
 import { shownCarried, shownOutputs } from './base.ts';
-import { coordinatorId, type Engine } from './engine.ts';
+import { coordinatorId, type Engine, type Post } from './engine.ts';
 import { CLOUD_LABELS } from './cloud.ts';
 import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, pullRequestIn, relayedText, runMeaning, stageTitle, summaryOf } from './explain.ts';
 import { afterOf, isWaiting, pendingOf, waitedBy } from './order.ts';
@@ -535,7 +535,9 @@ export class Hub {
       relayed: !!d.data.relayed,
       from: (d.data.from as string | undefined) ?? null,
       title: d.data.title as string | undefined,
-      url: d.data.url as string | undefined,
+      url: (d.data.url as string | undefined) ?? (d.kind === 'question' ? (this.e.cloud.of(String(d.data.from))?.url ?? undefined) : undefined),
+      // ENG-57
+      posts: d.data.posts as Post[] | undefined,
       from_session: d.kind === 'question' || d.kind === 'cloud' ? ((d.data.from as string | undefined) ?? null) : null,
       by: d.data.by ? (this.e.store.session(String(d.data.by))?.name ?? String(d.data.by)) : null,
     }));
@@ -573,6 +575,8 @@ export class Hub {
       // UI-19, UI-20: what to show at a glance, and the history in sentences
       repo: item.repo ? item.repo.replace(/\.git$/, '') : null,
       branch: item.branch,
+      // UI-58: only when it works in the person's fork of somebody else's project
+      forks: some(Object.values(item.forks ?? {}).map((f) => ({ original: f.original, fork: f.fork }))),
       // UI-54: only on items that have or had some
       artifacts: this.e.store.artifactCount(item.id),
       summary: summaryOf(runs, (r) => !!r.actor && wf.actors[r.actor]?.kind === 'agent'),
@@ -758,6 +762,7 @@ export class Hub {
       live: !!live || (!!cloud && this.e.cloud.listens(cloud)),
       // UI-58: only for an agent in Claude's cloud
       cloud: this.e.cloud.view(s.id) ?? undefined,
+      old_sessions: some(this.e.cloud.old(s)),
       adapter: s.adapter,
       actor: s.actor,
       permissions: (s.flags.permissions as string | undefined) ?? null,

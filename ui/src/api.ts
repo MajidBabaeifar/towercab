@@ -53,10 +53,25 @@ export type SessionView = {
   ended_at: number | null;
   exit_code: number | null;
   usage: Usage | null;
+  /** UI-58: only for an agent in Claude's cloud; `left`: Towercab no longer reads the session */
+  cloud?: { url: string | null; heard_at: number; left: boolean };
+  /** earlier cloud sessions of this agent that may still be at work */
+  old_sessions?: string[];
+};
+/** ENG-57: a pull request for somebody else's project, before it is opened */
+export type Post = {
+  repo: string;
+  fork: string;
+  public: boolean;
+  name: string;
+  title: string;
+  body: string;
+  proposal?: { title: string; body: string };
+  rules: { files: { path: string; url: string; text: string }[]; unreadable?: string };
 };
 export type Usage = { output: number; input: number; cached: number; turns: number; model?: string | null };
 export type Attention = {
-  kind: 'blocked' | 'prompt' | 'approval' | 'person' | 'proposal' | 'held' | 'question' | 'ask' | 'interview' | 'talk' | 'idle' | 'other';
+  kind: 'blocked' | 'prompt' | 'approval' | 'person' | 'proposal' | 'held' | 'question' | 'ask' | 'interview' | 'talk' | 'idle' | 'cloud' | 'other';
   what: string;
   who: string;
   why: string | null;
@@ -68,6 +83,9 @@ export type Attention = {
   /** UI-57: the last thing a quiet agent said */
   said?: string | null;
   fields: { id: string; what: string; options: { id: string; label: string }[]; free: boolean }[];
+  /** UI-58 */
+  url?: string | null;
+  posts?: Post[];
 };
 export type Activity = { id: number; ts: number; who: string; text: string; detail: string | null; tone: 'good' | 'bad' | 'you' | 'ask' | 'plain'; said?: boolean };
 export type Link = { url: string; label: string };
@@ -130,6 +148,8 @@ export type Detail = {
   /** UI-27: each repository of an item with several, in the order they merge */
   repos?: ItemRepo[];
   branch: string | null;
+  /** UI-58: only when it works in your fork of somebody else's project */
+  forks?: { original: string; fork: string }[];
   /** UI-54: only when the item has or had artifacts */
   artifacts?: { kept: number; removed: boolean };
   summary: string | null;

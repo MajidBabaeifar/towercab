@@ -160,8 +160,10 @@ type ItemDetail = {
   rev: number;
   progress: { phase: string; state: string; gate: boolean }[];
   steps: { stage: string; visit: number; step: string; attempt: number; status: string; outcome: string | null; error: string | null }[];
-  open: { id: number; kind: string; ref: string; prompt: string | null; choices: string[] }[];
-  sessions: { id: string; role: string; name: string; state: string }[];
+  open: { id: number; kind: string; ref: string; prompt: string | null; choices: string[]; posts?: { repo: string; title: string; body: string }[] }[];
+  sessions: { id: string; role: string; name: string; state: string; cloud?: { url: string | null }; old_sessions?: string[] }[];
+  /** UI-58, REPO-11 */
+  forks?: { original: string; fork: string }[];
   /** only on items with an order (UI-31) */
   waits_for?: unknown[];
   runs_after?: { label: string; finished: boolean; url?: string; wrote?: { url?: string } }[];
@@ -421,15 +423,16 @@ export async function main(argv: string[]): Promise<number> {
           `status ${d.status} · autonomy ${d.autonomy} · route ${d.route} · stage ${d.stage} · rev ${d.rev}`,
           `${bar(d.progress)}  ${d.progress.map((p) => p.phase).join(' › ')}`,
           `section: ${d.section} — ${d.reason}`,
+          ...(d.forks ?? []).map((f) => `works on ${f.original} in your fork ${f.fork}`),
           ...(d.runs_after ? ['runs after:', ...d.runs_after.map((x) => `  ${x.label}${x.finished ? ' (finished)' : (x.url ?? x.wrote?.url) ? ` (${x.url ?? x.wrote?.url})` : ''}`)] : []),
           ...(d.waited_by ? ['waits for this:', ...d.waited_by.map((x) => `  ${x.id}: ${x.title}`)] : []),
           ...(d.ticket?.text ? [`ticket: ${d.ticket.text}${d.ticket.reason ? `: ${d.ticket.reason}` : ''}${d.ticket.link ? ` (${d.ticket.link.url})` : ''}`] : []),
           ...(d.ticket?.retry ? [`  try again: tcb op ${d.id} update_ticket --reason "try again"`] : []),
           'steps:',
           ...d.steps.slice(-10).map((s) => `  ${s.stage}#${s.visit} ${s.step} try ${s.attempt}: ${s.status}${s.outcome ? ` (${s.outcome})` : ''}${s.error ? ` — ${s.error}` : ''}`),
-          ...(d.open.length ? ['open decisions:', ...d.open.map((o) => `  [${o.id}] ${o.kind} ${o.ref}: ${o.choices.join(' | ')}`)] : []),
+          ...(d.open.length ? ['open decisions:', ...d.open.flatMap((o) => [`  [${o.id}] ${o.kind} ${o.ref}: ${o.choices.join(' | ')}`, ...(o.posts ?? []).map((p) => `    approve opens this pull request in ${p.repo}:\n${`${p.title}\n\n${p.body}`.replace(/^/gm, '      ')}`)])] : []),
           'sessions:',
-          ...d.sessions.map((s) => `  ${s.id} (${s.role}, ${s.state})`),
+          ...d.sessions.map((s) => `  ${s.id} (${s.role}, ${s.state}) ${s.cloud ? `in Claude's cloud${s.cloud.url ? `: ${s.cloud.url}` : ''}` : 'on this computer'}${(s.old_sessions ?? []).map((u) => `\n    an earlier session may still work, stop it there: ${u}`).join('')}`),
         ].join('\n'),
       );
       return 0;

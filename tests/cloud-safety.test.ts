@@ -230,7 +230,7 @@ test('where: an item that cannot work in the cloud stops before its first step a
       const it = create(b, item.repo === '@local' ? { repo: join(h.root, 'src', 'me/app') } : item);
       const d = await card(b, it.id, /cannot work in the cloud/);
       assert.match(d.prompt ?? '', why);
-      assert.match(d.prompt ?? '', /The project's code then runs on this computer/);
+      assert.match(d.prompt ?? '', /on this computer, where the project's code then runs/);
       assert.deepEqual(d.choices, ['run_here', 'cancel']);
       assert.equal(b.e.mustItem(it.id).workspace, null);
       assert.deepEqual(b.store.stepRuns(it.id), []);

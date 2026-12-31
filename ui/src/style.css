@@ -250,6 +250,11 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: a
 .choice.sel { background: var(--sel); }
 .choice input { width: auto; margin-top: 3px; }
 .evidence { margin-top: 6px; }
+.post { display: flex; flex-direction: column; gap: 12px; }
+.post .field { margin: 0; flex: none; }
+.post p { margin: 0; font-size: 13px; }
+.rules > summary { cursor: pointer; font-size: 13.5px; }
+.rules .ev { margin-top: 10px; overflow-wrap: anywhere; }
 .ev { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; padding: 8px 0; font-size: 13.5px; }
 .ev-k { color: var(--muted); display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .ev-links { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding-top: 6px; font-size: 13.5px; }
@@ -393,6 +398,10 @@ button.artifact-img { display: block; width: fit-content; max-width: 100%; paddi
 .agent-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .agent-ask { flex: none; max-height: 50%; overflow-y: auto; padding: 12px; border-bottom: 1px solid var(--line); }
 .agent-ask .needs { margin: 0; }
+.agent-ask > p { margin: 0; font-size: 13.5px; }
+.cloud-agent { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px; }
+.cloud-agent > p { margin: 10px 0 0; }
+.cloud-agent .block { margin: 18px 0 0; overflow-wrap: anywhere; }
 .term { flex: 1; min-height: 0; padding: 8px 4px 4px 12px; }
 .term .xterm { height: 100%; }
 

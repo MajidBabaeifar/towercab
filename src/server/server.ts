@@ -364,6 +364,8 @@ export class WfServer {
         const live = e.sessions.get(b);
         return { data: e.sessions.replay(row.log), live: !!live, cols: live?.cols ?? 120, rows: live?.rows ?? 32 };
       }
+      // UI-58: a cloud agent has no terminal; this is what it was told
+      if (c === 'sent' && method === 'GET') return { sent: e.cloud.sent(b) };
       if (c === 'tell' && method === 'POST') {
         this.hub.tell(b, String(body.text ?? ''));
         return { ok: true };

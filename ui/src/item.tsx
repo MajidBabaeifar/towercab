@@ -232,7 +232,12 @@ function Header({ d, state, reload, now }: { d: Detail; state: State | null; rel
         )}
         {/* "Working" and the stages below already say that the stage's own step runs */}
         {!final && !d.waits_for && !d.attention && besideStage(d.stage_title, d.reason) !== 'running' && <span>{d.reason}</span>}
-        {d.repo && !d.repos && <span>{repoName(d.repo)}</span>}
+        {d.repo && !d.repos && !d.forks && <span>{repoName(d.repo)}</span>}
+        {d.forks?.map((f) => (
+          <span>
+            {f.original}, in your fork {f.fork}
+          </span>
+        ))}
         <Hint text={d.autonomy ? (note ?? 'The level decides which approvals wait for you.') : 'Asks you before every step.'}>{d.autonomy ? `Level ${d.autonomy}` : 'No level'}</Hint>
         {d.started_by && <span>Started by the schedule {d.started_by}</span>}
         {d.commands.mode && <Hint text={d.commands.modes[d.commands.mode] || 'Which commands its agents may run.'}>{`Commands: ${d.commands.mode}`}</Hint>}
@@ -267,7 +272,7 @@ function Value({ v }: { v: unknown }) {
   return typeof v === 'string' && v.length > 60 ? <Md text={v} /> : <span>{String(v)}</span>;
 }
 
-function Result({ r, item, now }: { r: StepView; item: string; now: number }) {
+function Result({ r, item, far, now }: { r: StepView; item: string; far: boolean; now: number }) {
   // finishing is no news: the sentence below says it (UI-33). Only what went wrong gets a badge.
   const status = r.status === 'passed' ? (r.outcome && r.outcome !== 'pass' ? words(r.outcome) : null) : words(r.status);
   // what a step did in each repository is in the header (UI-27)
@@ -282,7 +287,7 @@ function Result({ r, item, now }: { r: StepView; item: string; now: number }) {
         {r.attempt > 1 && <span class="muted">try {r.attempt}</span>}
         <span class="muted">{r.ended_at ? `${ago(r.ended_at, now)}, took ${age(r.started_at, r.ended_at).replace('now', 'under a minute')}` : `started ${ago(r.started_at, now)}`}</span>
         <span class="spacer" />
-        {r.session && <a href={`#/${item}/agents/${r.session}`}>Open terminal</a>}
+        {r.session && <a href={`#/${item}/agents/${r.session}`}>{far ? 'Open agent' : 'Open terminal'}</a>}
       </header>
       {outs.map(([name, value]) => {
         const o = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -487,7 +492,7 @@ function Overview({ d, now, since, reload }: { d: Detail; now: number; since: nu
                 {!isOpen && rs.length > 1 && <span class="muted">{rs.length} steps</span>}
                 {!isOpen && bad && <span class="badge bad">Failed</span>}
               </button>
-              {isOpen && rs.slice().reverse().map((r) => <Result r={r} item={d.id} now={now} />)}
+              {isOpen && rs.slice().reverse().map((r) => <Result r={r} item={d.id} far={!!d.sessions.find((s) => s.id === r.session)?.cloud} now={now} />)}
             </div>
           );
         })}
@@ -653,6 +658,63 @@ function roleText(s: SessionView): string {
   return words(s.role);
 }
 
+/** UI-58: sessions nobody stopped, which only their own page can. */
+function OldSessions({ urls }: { urls: string[] }) {
+  return (
+    <p>
+      {urls.length > 1 ? 'Earlier cloud sessions' : 'An earlier cloud session'} of this agent may still be working. Stop {urls.length > 1 ? 'them' : 'it'} there:{' '}
+      {urls.map((u, i) => (
+        <>
+          {i > 0 && ', '}
+          <a href={u} target="_blank" rel="noreferrer">
+            open {urls.length > 1 ? `session ${i + 1}` : 'it'} ↗
+          </a>
+        </>
+      ))}
+    </p>
+  );
+}
+
+/** UI-58: a cloud agent has no terminal here: where it works, and what Towercab sent it. */
+function CloudAgent({ s, now }: { s: SessionView; now: number }) {
+  const [sent, setSent] = useState<{ ts: number; text: string }[] | null>(null);
+  const [err, setErr] = useState('');
+  const c = s.cloud as NonNullable<SessionView['cloud']>;
+  useEffect(() => {
+    api<{ sent: { ts: number; text: string }[] }>('GET', `/api/sessions/${s.id}/sent`).then(
+      (r) => setSent(r.sent),
+      (e: Error) => setErr(e.message),
+    );
+    // a message it accepted is also when it was last heard from
+  }, [s.id, c.heard_at]);
+  return (
+    <div class="cloud-agent">
+      <div class="facts">
+        <b>{s.name}</b>
+        <span>{s.live ? "Runs in Claude's cloud" : "Ran in Claude's cloud"}</span>
+        <span class="muted">Last heard from {ago(c.heard_at, now)}</span>
+        {c.url && (
+          <a href={c.url} target="_blank" rel="noreferrer">
+            Open session ↗
+          </a>
+        )}
+      </div>
+      {c.left && c.url && <p>Towercab no longer reads this session. If it still works, stop it on its own page.</p>}
+      {s.old_sessions && <OldSessions urls={s.old_sessions} />}
+      {err && <div class="act-err">{err}</div>}
+      {sent?.map((m, i) => (
+        <section class="block">
+          <h2>{i === 0 ? 'Task' : 'Message'}</h2>
+          <span class="muted">Sent {ago(m.ts, now)}</span>
+          <Fold lines={12}>
+            <Md text={m.text} />
+          </Fold>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function Agents({ d, session, now, reload }: { d: Detail; session?: string; now: number; reload: () => void }) {
   // the latest session of each name
   const latest = useMemo(() => {
@@ -674,6 +736,7 @@ function Agents({ d, session, now, reload }: { d: Detail; session?: string; now:
                 <div class="agent-n">{s.name}</div>
                 <div class="muted">{roleText(s)}</div>
                 <div class="muted">{s.live ? `Running ${age(s.started_at, now).replace('now', 'since just now')}` : s.ended_at ? `Ended ${ago(s.ended_at, now)}` : s.glyph === 'asleep' ? 'Asleep' : 'Ended'}</div>
+                {s.cloud && <div class="muted">In Claude's cloud</div>}
                 {s.sandboxed && <div class="muted">Sandboxed</div>}
               </div>
             </a>
@@ -695,7 +758,12 @@ function Agents({ d, session, now, reload }: { d: Detail; session?: string; now:
               <NeedsCard d={d} now={now} onDone={reload} />
             </div>
           )}
-          <Term key={chosen.id} session={chosen.id} view={chosen} />
+          {!chosen.cloud && chosen.old_sessions && (
+            <div class="agent-ask">
+              <OldSessions urls={chosen.old_sessions} />
+            </div>
+          )}
+          {chosen.cloud ? <CloudAgent key={chosen.id} s={chosen} now={now} /> : <Term key={chosen.id} session={chosen.id} view={chosen} />}
         </div>
       ) : <div class="page"><Empty title="No agent has started yet" /></div>}
     </div>

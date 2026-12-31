@@ -28,6 +28,7 @@ to your tracker.
 | `key` | A short name to show, when the `ref` is not one. |
 | `repo` | The repository to work in, if the ticket knows it. |
 | `autonomy` | The level, if the ticket has one. |
+| `where` | `cloud` to have it done in [Claude's cloud](flow-file.md#work-in-claudes-cloud), or `computer`. |
 | `after` | The `ref`s of the tickets this one runs after. |
 | `not_ready` | Why this ticket cannot start yet, such as `not merged yet`. It makes no item, and holds back the work that runs after it. |
 | `url` | A web page about the ticket. |
