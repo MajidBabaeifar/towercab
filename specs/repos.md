@@ -162,8 +162,9 @@ updates the one you have.
   no forks or is archived blocks the item with the reason.
 - The item starts from the newest base of the original project. The fork's base branch is brought up to date
   only when that loses nothing: commits of your own on it are never overwritten, and the item does not need it.
-- The item's branch is pushed to the fork, and nothing is ever pushed to the original. When the base moves,
-  Towercab pushes it to the fork as `tcb/<item>-base`, so a cloud session needs only the fork.
+- The item's branch is pushed to the fork, only after your approval (ENG-57), and nothing is ever pushed to the
+  original. Cloud sessions work on branches of their own in the fork and find a moved base there too (AGT-17), so
+  they need only the fork.
 - The cache holds one repository for both: `origin` is the original project and `fork` the fork. `item.repo`
   stays the original, and the item says which fork it uses.
 - An item with several repositories can have forks for some of them; each follows its own rules.

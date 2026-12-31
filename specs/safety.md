@@ -194,9 +194,9 @@ wrong. Only you can move the work here.
   files to run. A script that needs them fails with a sentence that says so.
 - An item with some agents here and some in the cloud gets its checkout and setup only when the first agent
   that was set to run here starts.
-- When a session cannot start, is lost or stays silent, the item asks you (AGT-17, AGT-18). `Run on this
-  computer` is one of the choices and says that the project's code will then run here. A retry, a time limit,
-  an autonomy level or a remembered answer never chooses it.
+- When an agent cannot work in the cloud (WF-46), or its session cannot start, is lost or stays silent, the item
+  asks you (AGT-17, AGT-18). `Run on this computer` is one of the choices and says that the project's code will
+  then run here. A retry, a time limit, an autonomy level or a remembered answer never chooses it.
 - Towercab sends no sign-in, environment variable (`keep_env` included) or file from this computer, only the
   texts of AGT-19. The session gets the code from GitHub. Towercab never uses `/web-setup`, which gives
   Anthropic the `gh` sign-in.
@@ -208,6 +208,9 @@ wrong. Only you can move the work here.
 - Making sure that a cloud agent's report is true. Code in the project can act as the agent there, so it can
   fake a report or a verdict. Behind it stand the project's checks and your approval, which is always asked for
   somebody else's project (ENG-57). In your own, a level that merges without asking relies on the checks.
+- Keeping a cloud session from pushing to other branches of the repository it works on. It is told to use only its
+  own (AGT-17), but in the trial sessions could push to other branches too, so code in the project could push to an open
+  pull request's branch. Towercab never takes such a commit and says that it is there.
 - How Anthropic keeps the GitHub access it was given. Whether it holds a `gh` sign-in from an earlier
   `/web-setup` cannot be seen from here. By the documentation, disconnecting GitHub in Claude's settings and
   connecting it again in the browser removes one.

@@ -812,7 +812,10 @@ An item with an agent in the cloud says so, links to its session, and shows its 
 - A question is the usual card with a reply field (UI-16); the answer goes to the session.
 - The card of a session that is silent, gone or did not start says what is known and offers `Open session`,
   `Ask for its report`, `Wait longer`, `Start again` and `Run on this computer`, each only where it can work.
-  `Run on this computer` says first that the project's code will then run here (SAF-10).
+  `Run on this computer` says first that the project's code will then run here (SAF-10). After it or `Start again`,
+  the agent's line keeps a link to the old session until the step ends, with the words to stop it there.
+- The card of an item with an agent that cannot work in the cloud (WF-46) names the agent and offers `Run on this
+  computer` and `Cancel this item`.
 - There is no terminal for a cloud agent. In its place are the tasks and messages Towercab sent, and the link.
 - The card before a pull request to somebody else's project (ENG-57) has the title and text in fields, the
   project's rules folded under them, and one filled button, `Open pull request`. An item on a fork names the

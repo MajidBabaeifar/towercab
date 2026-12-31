@@ -1030,11 +1030,12 @@ approval, at every level. It never tries to merge there.
   root, `.github` or `docs`, else those in the owner's `.github` repository. Each is linked and shown as text.
   When there are none the card says that none were found; when they could not be read, it says that instead.
   The builder gets them with its task, as text from outside.
-- The approval is for that commit and that text. A pushed branch shows in an open pull request at once, so
-  after work that came back Towercab asks again before it pushes or changes the text. Text you edited is kept,
-  and the agent's new proposal is shown beside it.
-- Before your approval the work is only in your fork. The fork of a public project is public too, and the card
-  says so.
+- The approval is for that commit and that text. The item's branch shows in an open pull request as soon as it is
+  pushed, so only Towercab pushes it, and only after your approval: also after failed checks, a conflict, a moved
+  base or other work that came back. Until then the new commits are on this computer or on a cloud session's own
+  branch (AGT-17). Text you edited is kept, and the agent's new proposal is shown beside it.
+- Work done in the cloud is in your fork before your approval, on the session's branch, where no pull request
+  shows it. The fork of a public project is public too, and the card says so.
 - `wait_for_checks` works as in ENG-30, and a failed check goes back to the builder. Checks that wait for a
   maintainer's permission put the item under Waiting with that reason, and `give_up_after` does not count that
   time.
@@ -1042,7 +1043,8 @@ approval, at every level. It never tries to merge there.
   Merged: the step passes, and the item says that the maintainers merged it. Closed: the item needs you, says
   that they closed it, and offers to finish the item or send the work back.
 - Towercab reads no comments there and posts none.
-- To be verified by tests: the approval at each level, edited text, a second round, rules found, not found and
+- To be verified by tests: the approval at each level, edited text, a second round and a moved base with nothing
+  pushed to the pull request's branch before the approval, also from the cloud, rules found, not found and
   unreadable, checks waiting for permission, merged and closed, and no merge call.
 
 ## Out of scope

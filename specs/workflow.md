@@ -634,9 +634,13 @@ work on this computer, as before.
   from a ticket it keeps the item from starting, with the reason.
 - It is settled when a step starts and stays for that step's tries, unless you choose `Run on this computer`
   (SAF-10).
-- Only agents on `runs_on: claude` that work without you. An agent with `talks_to_me: true` works on this
-  computer whatever the item or flow says; `where: cloud` in its own file is an error. The coordinator always
-  works on this computer.
+- Only agents on `runs_on: claude` that work without you can work in the cloud. For one that runs on something else or
+  has `talks_to_me: true`, `where: cloud` in its own file is an error, and `where: cloud` for its flow is one
+  too unless its file says `where: computer`.
+- An item set to `cloud` whose flow has such an agent stops before its first step and names the agent. It never
+  works here by itself: you choose `Run on this computer` for that agent, which says that the project's code will
+  then run here (SAF-10), or cancel the item. The coordinator always works on this computer, and starts only
+  when you ask for it (AGT-9).
 - In the cloud `network`, `sandbox`, `keep_env`, `caches`, `may_push` and `allowed_commands` have no effect:
   Claude's cloud settings decide there. `tcb validate` says so for an agent that has both.
 - An item needs exactly one repository, on GitHub, for the cloud. One with several stops before its first step
@@ -644,8 +648,8 @@ work on this computer, as before.
   repositories.
 - Cloud agents do not count towards `limits.running_agents`. `limits.cloud_agents` (default 4) says how many
   run at once, and `limits.cloud_silence` (default 1h) when a silent one needs you (AGT-18).
-- To be verified by tests: each level of the order, a wrong word, an agent that talks with you, several
-  repositories, and both limits.
+- To be verified by tests: each level of the order, a wrong word, an agent that talks with you and one that is
+  not Claude (for the item, the flow and its own file), several repositories, and both limits.
 
 ## Out of scope
 
