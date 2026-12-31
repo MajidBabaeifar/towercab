@@ -1,6 +1,6 @@
 # Engine
 
-Status: Live, except ENG-57 (Draft)
+Status: Live
 Prefix: ENG
 
 ## Purpose
@@ -1022,7 +1022,6 @@ on by itself.
 Before anything appears in a project that isn't yours (REPO-11), Towercab shows it to you and waits for your
 approval, at every level. It never tries to merge there.
 
-- Draft: agreed, not built.
 - Before `open_pull_request` the card shows the title and text, both of which you can edit, the changes, and
   the project's rules for contributions. What you approve is posted as it stands. No level, remembered answer
   or skipped step replaces this approval.
@@ -1041,11 +1040,17 @@ approval, at every level. It never tries to merge there.
   time.
 - `merge` never merges there and asks you nothing: it waits for the maintainers, asking GitHub as ENG-56 does.
   Merged: the step passes, and the item says that the maintainers merged it. Closed: the item needs you, says
-  that they closed it, and offers to finish the item or send the work back.
+  that they closed it, and offers to finish the item or send the work back. Work sent back gets a new pull request, after a
+  new approval.
 - Towercab reads no comments there and posts none.
-- To be verified by tests: the approval at each level, edited text, a second round and a moved base with nothing
-  pushed to the pull request's branch before the approval, also from the cloud, rules found, not found and
-  unreadable, checks waiting for permission, merged and closed, and no merge call.
+- Verified by: `abroad: every level asks before the pull request, and the text is posted as the person left it`,
+  `abroad: work that came back is not pushed before a new approval, and edited text stays beside the new proposal`,
+  `abroad: a moved base is combined before the approval and never pushed without it`,
+  `abroad: the card has the project's rules, else those of its owner, or says that there are none or they cannot be read`,
+  `abroad: the builder gets the rules as text from outside`,
+  `abroad: checks that wait for a maintainer put the item under Waiting, and that time does not count`,
+  `abroad: the maintainers merge, never Towercab, and the item says so`,
+  `abroad: a pull request the maintainers closed needs me: finish, or send the work back`
 
 ## Out of scope
 

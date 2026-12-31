@@ -101,7 +101,26 @@ export interface PullRequestState {
   head: string;
 }
 
+/** REPO-11: what the sign-in may do with a repository */
+export interface RepoRights {
+  /** GitHub's word: ADMIN, MAINTAIN, WRITE, TRIAGE, READ; null when it did not say */
+  permission: string | null;
+  archived: boolean;
+  private: boolean;
+  forkable: boolean;
+}
+
 export interface GitHubApi {
+  /** REPO-11 */
+  rights(repo: string, signal?: AbortSignal): Promise<RepoRights>;
+  /** the fork of this repository under the person's own account, whatever its name; null without one */
+  findFork(repo: string, signal?: AbortSignal): Promise<string | null>;
+  /** asks GitHub for a fork; it can take a while until it is there */
+  makeFork(repo: string, signal?: AbortSignal): Promise<void>;
+  /** ENG-57: the files of a repository's folder on its main branch, with their text; none when there is no such folder */
+  filesIn(repo: string, folder: string, which: (name: string) => boolean, signal?: AbortSignal): Promise<{ path: string; url: string; text: string }[]>;
+  /** ENG-57: whether checks of this commit wait until a maintainer lets them run */
+  waitsForMaintainer(repo: string, sha: string, signal?: AbortSignal): Promise<boolean>;
   /** ENG-56: how these pull requests stand, in one question; one GitHub no longer has is left out */
   pullRequestStates(repo: string, numbers: number[], signal?: AbortSignal): Promise<PullRequestState[]>;
   /** ENG-41: what became of pull requests, with the main branch's commits and the deployments */
@@ -335,6 +354,40 @@ export class GhCli implements GitHubApi {
     return (await this.run(['repo', 'view', repo, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'], signal)).trim() || 'main';
   }
 
+  async rights(repo: string, signal?: AbortSignal): Promise<RepoRights> {
+    const r = await this.query<{ viewerPermission?: string | null; isArchived?: boolean; isPrivate?: boolean; forkingAllowed?: boolean }>(repo, 'viewerPermission isArchived isPrivate forkingAllowed', signal);
+    return { permission: r.viewerPermission ?? null, archived: r.isArchived === true, private: r.isPrivate !== false, forkable: r.forkingAllowed !== false };
+  }
+
+  async findFork(repo: string, signal?: AbortSignal): Promise<string | null> {
+    const me = (await this.run(['api', 'user', '--jq', '.login'], signal)).trim().toLowerCase();
+    if (!me) throw new Error('GitHub did not say whose sign-in this is');
+    const r = await this.query<{ forks?: { nodes?: ({ nameWithOwner: string } | null)[] } }>(repo, 'forks(first: 100, ownerAffiliations: [OWNER]) { nodes { nameWithOwner } }', signal);
+    return (r.forks?.nodes ?? []).find((n) => n?.nameWithOwner.toLowerCase().startsWith(`${me}/`))?.nameWithOwner ?? null;
+  }
+
+  async makeFork(repo: string, signal?: AbortSignal): Promise<void> {
+    await this.run(['repo', 'fork', repo, '--clone=false'], signal);
+  }
+
+  async filesIn(repo: string, folder: string, which: (name: string) => boolean, signal?: AbortSignal): Promise<{ path: string; url: string; text: string }[]> {
+    let list: { type: string; name: string; path: string; html_url: string }[];
+    try {
+      list = JSON.parse(await this.run(['api', `repos/${repo}/contents/${folder}`], signal));
+    } catch (e) {
+      if (/HTTP 404|Not Found/i.test((e as Error).message)) return [];
+      throw e;
+    }
+    const out = [];
+    for (const f of Array.isArray(list) ? list.filter((x) => x.type === 'file' && which(x.name)) : [])
+      out.push({ path: f.path, url: f.html_url, text: await this.run(['api', '-H', 'Accept: application/vnd.github.raw+json', `repos/${repo}/contents/${f.path.split('/').map(encodeURIComponent).join('/')}`], signal) });
+    return out;
+  }
+
+  async waitsForMaintainer(repo: string, sha: string, signal?: AbortSignal): Promise<boolean> {
+    return Number(await this.run(['api', `repos/${repo}/actions/runs?head_sha=${sha}&status=action_required`, '--jq', '.total_count'], signal)) > 0;
+  }
+
   gitAuth(url: string): string[] {
     return url.startsWith('https://') ? ['-c', 'credential.helper=', '-c', `credential.helper=!${typeof this.bin === 'string' ? this.bin : this.bin.join(' ')} auth git-credential`] : [];
   }
@@ -365,6 +418,16 @@ export interface StepEnv {
   branch: string;
   base: string;
   workspace: string;
+  /** REPO-11: where the branch is pushed: `origin`, or `fork` for somebody else's project */
+  remote: string;
+  /** the pull request's branch as GitHub names it from the project: `<owner>:<branch>` from a fork */
+  head: string;
+  /** ENG-57: this is somebody else's project */
+  foreign?: boolean;
+  /** ENG-57: what holds the step up that nobody here can end; null when nothing does any more */
+  hold?(why: string | null): void;
+  /** AGT-17: the work of an item with an agent in the cloud is merged with its base, never rebased */
+  merges?: boolean;
   /** REPO-8: the checkout's folder in the item's workspace, when the item has several repositories */
   folder?: string;
   /** stops every call when the step is cancelled, the item upgraded or Towercab shut down */
@@ -407,18 +470,19 @@ async function isAncestor(env: StepEnv, a: string, b: string): Promise<boolean> 
  * ever moved forward, or replaced when what is on GitHub is exactly the commit Towercab pushed last
  * (`pushed`, a rebased branch); a commit someone else pushed is never overwritten. */
 export async function openPullRequest(env: StepEnv, text: { title: string; body: string }, pushed: string | null): Promise<GitHubResult> {
-  const existing = await env.api.pullRequest(env.repo, env.branch, env.signal);
-  if (existing?.state === 'CLOSED') throw new Error(`${existing.url} was closed on GitHub. Reopen it there and try again, or drop the item.`);
+  const existing = await env.api.pullRequest(env.repo, env.head, env.signal);
+  // the maintainers closed it and the person sent the work back: what they approve now is a new one
+  if (existing?.state === 'CLOSED' && !env.foreign) throw new Error(`${existing.url} was closed on GitHub. Reopen it there and try again, or drop the item.`);
   const head = (await env.git(['rev-parse', 'HEAD'])).trim();
-  const remote = (await env.git(['ls-remote', 'origin', `refs/heads/${env.branch}`])).trim().split(/\s+/)[0] ?? '';
+  const remote = (await env.git(['ls-remote', env.remote, `refs/heads/${env.branch}`])).trim().split(/\s+/)[0] ?? '';
   const ref = `${head}:refs/heads/${env.branch}`;
   if (remote !== head) {
     if (!remote || (await isAncestor(env, remote, head))) {
       env.signal.throwIfAborted();
-      await env.git(['push', 'origin', ref]);
+      await env.git(['push', env.remote, ref]);
     } else if (pushed && remote === pushed) {
       env.signal.throwIfAborted();
-      await env.git(['push', `--force-with-lease=refs/heads/${env.branch}:${pushed}`, 'origin', ref]);
+      await env.git(['push', `--force-with-lease=refs/heads/${env.branch}:${pushed}`, env.remote, ref]);
     } else
       throw new Error(
         `The branch ${env.branch} on GitHub has a commit Towercab did not push (${short(remote)}), and this workspace does not build on it. Towercab does not overwrite it: bring it into this branch or remove it on GitHub, then try again.`,
@@ -433,7 +497,7 @@ export async function openPullRequest(env: StepEnv, text: { title: string; body:
     url = existing.url;
     summary = `Pushed the branch and updated ${url}`;
   } else {
-    url = await env.api.createPullRequest(env.repo, { head: env.branch, base: env.base, ...text }, env.signal);
+    url = await env.api.createPullRequest(env.repo, { head: env.head, base: env.base, ...text }, env.signal);
     summary = `Opened ${url}`;
   }
   return { outcome: 'pass', outputs: { report: { summary }, pull_request: url, pushed: head } };
@@ -452,7 +516,8 @@ function checkName(c: RawCheck): string {
 }
 
 /** What an agent is told about a conflict, with the pull request or before there is one. */
-export function conflictText(what: string, base: string, folder?: string): string {
+export function conflictText(what: string, base: string, folder?: string, merges = false): string {
+  if (merges) return `${what} conflicts with ${base}. Merge the newest ${base} into this branch (do not rebase it), resolve the conflicts keeping what both sides meant, and run the checks.`;
   return `${what} conflicts with ${base}. ${folder ? `In the folder ${folder}, rebase` : 'Rebase'} this branch onto origin/${base} (already fetched), resolve the conflicts keeping what both sides meant, and run the checks.`;
 }
 
@@ -476,18 +541,19 @@ function headCheck(env: StepEnv, pr: PullRequest, expected: string, since: { at:
  * A repository without workflows passes after a minute; a conflict with the base is a "no", with
  * the base fetched first. */
 export async function waitForChecks(env: StepEnv, giveUpAfter: string, expected: string): Promise<GitHubResult> {
-  const start = env.now();
+  let start = env.now();
+  let looked = start;
   let noChecksSince: number | null = null;
   const stale = { at: null as number | null };
   for (;;) {
-    const pr = await env.api.pullRequest(env.repo, env.branch, env.signal);
+    const pr = await env.api.pullRequest(env.repo, env.head, env.signal);
     if (!pr) throw new Error(`there is no pull request for ${env.branch}; open one first`);
     if (pr.state === 'CLOSED') throw new Error(`${pr.url} was closed on GitHub. Reopen it there and try again, or drop the item.`);
     if (headCheck(env, pr, expected, stale)) {
       if (pr.state === 'MERGED') return { outcome: 'pass', outputs: { report: { summary: `${pr.url} is already merged` }, checked: expected } };
       if (pr.mergeable === 'CONFLICTING') {
         await env.fetchBase();
-        return { outcome: 'fail', why: conflictText(pr.url, pr.baseRefName, env.folder), outputs: { conflict: true } };
+        return { outcome: 'fail', why: conflictText(pr.url, pr.baseRefName, env.folder, env.merges), outputs: { conflict: true } };
       }
       const all = pr.checks.map(result);
       if (all.includes('red')) {
@@ -514,6 +580,13 @@ export async function waitForChecks(env: StepEnv, giveUpAfter: string, expected:
       } else noChecksSince = null;
       env.note(all.length ? `waiting for ${all.filter((r) => r === 'pending').length} of ${all.length} checks` : 'waiting for checks to start');
     }
+    if (env.foreign) {
+      // ENG-57: the time a maintainer takes is not the checks' time
+      const held = pr.state === 'OPEN' && !pr.checks.some((c) => result(c) === 'red') && (await env.api.waitsForMaintainer(env.repo, expected, env.signal));
+      if (held) start += env.now() - looked;
+      env.hold?.(held ? `waits until a maintainer of ${env.repo} lets the checks run` : null);
+    }
+    looked = env.now();
     if (env.now() - start >= env.ms(giveUpAfter)) throw new Error(`the checks of ${pr.url} did not finish in time`);
     await env.sleep(env.ms('PT30S'));
   }
@@ -640,7 +713,7 @@ export function logTail(log: string): string {
 }
 
 async function viewed(env: StepEnv): Promise<PullRequest> {
-  const pr = await env.api.pullRequest(env.repo, env.branch, env.signal);
+  const pr = await env.api.pullRequest(env.repo, env.head, env.signal);
   if (!pr) throw new Error(`there is no pull request for ${env.branch}`);
   return pr;
 }
@@ -667,10 +740,23 @@ function merged(pr: PullRequest, expected: string): GitHubResult {
 
 async function conflicted(env: StepEnv, pr: PullRequest): Promise<GitHubResult> {
   await env.fetchBase();
-  return { outcome: 'fail', why: conflictText(pr.url, pr.baseRefName, env.folder), outputs: { conflict: true } };
+  return { outcome: 'fail', why: conflictText(pr.url, pr.baseRefName, env.folder, env.merges), outputs: { conflict: true } };
 }
 
 const closed = (pr: PullRequest) => new Error(`${pr.url} was closed on GitHub. Reopen it there and try again, or drop the item.`);
+
+/** ENG-57: Towercab never merges in somebody else's project. It waits until the maintainers merged or closed
+ * the pull request; a conflict with the base goes back to the builder. */
+export async function waitForMaintainers(env: StepEnv, expected: string): Promise<GitHubResult | { outcome: 'closed'; url: string; outputs: Record<string, unknown> }> {
+  for (;;) {
+    const pr = await viewed(env);
+    if (pr.state === 'MERGED') return { outcome: 'pass', outputs: { report: { summary: `The maintainers of ${env.repo} merged ${pr.url}` }, merged: expected } };
+    if (pr.state === 'CLOSED') return { outcome: 'closed', url: pr.url, outputs: {} };
+    if (pr.mergeable === 'CONFLICTING') return conflicted(env, pr);
+    env.hold?.(`waits for the maintainers of ${env.repo} to merge it`);
+    await env.sleep(env.ms('PT1M'));
+  }
+}
 
 /** REPO-10: whether GitHub would take the merge of `expected` now, asked for every pull request of an
  * item before the first one merges: a pass, or a conflict as a "no". Anything else throws. */

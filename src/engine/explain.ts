@@ -163,8 +163,8 @@ export function attentionOf(a: AttentionInput): Attention | null {
   if (approval) return { ...base, ...buttons(approval), kind: 'approval', what: /^approve\b/i.test(a.stage_title) ? `${a.stage_title}?` : `Approve ${a.stage_title}?`, who: about, why: approval.prompt && !/: approve\?$/.test(approval.prompt) ? approval.prompt : null };
   const person = pick('person');
   // ENG-29, WF-27: version 3 asks for a level, a repository, or what to do after a stop, with its own words
-  const asks: Record<string, string> = { level: 'Pick a level for this item', repo: 'Which repository is this item for?', 'your call': 'What should happen now?' };
-  const ask = person ? asks[/^(level|repo):/.exec(person.ref)?.[1] ?? person.ref] : undefined;
+  const asks: Record<string, string> = { level: 'Pick a level for this item', repo: 'Which repository is this item for?', 'your call': 'What should happen now?', closed: 'The maintainers closed the pull request' };
+  const ask = person ? asks[/^(level|repo|closed):/.exec(person.ref)?.[1] ?? person.ref] : undefined;
   if (person && ask) return { ...base, ...buttons(person), kind: 'person', what: ask, who: about, why: person.prompt };
   if (person) return { ...base, ...buttons(person), kind: 'person', what: 'Where should this go next?', who: about, why: cameFrom ?? person.prompt };
   const proposal = pick('proposal');

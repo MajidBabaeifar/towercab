@@ -162,6 +162,8 @@ export class GitHubWatch {
       const older = [...(before.older ?? []), ...(answers[0].rest ? [{ since, after: answers[0].rest }] : [])];
       this.note(repo, { at: now, error: null, read: now, older });
     });
+    // REPO-11
+    for (const id of new Set(ask.map((p) => p.item))) void this.e.forks.tidy(id);
     // what was left from an earlier time, one part each time
     const part = before.older?.[0];
     if (!part) return;

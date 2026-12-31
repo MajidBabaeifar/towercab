@@ -11,7 +11,8 @@ import { isDuration, parseDuration, plainDuration } from '../util/duration.ts';
 import { EVERY_FORMS, type PlainTime, readEvery } from '../util/schedule.ts';
 import { buildDefaults, buildSecurity, Ctx, INTERVIEW_STAGE, interviewStage, isObj, isPlaybookNumber, type Obj, type Path } from './load.ts';
 import { PLAYBOOK_NUMBERS } from './types.ts';
-import type { AgentActor, AgentHostDef, Command, Diagnostic, FactsDef, GateCond, GitHubStepDef, LevelDef, RouteDef, SourceDef, StageDef, StepDef, Workflow } from './types.ts';
+import type { AgentActor, AgentHostDef, Command, Diagnostic, FactsDef, GateCond, GitHubStepDef, LevelDef, RouteDef, SourceDef, StageDef, StepDef, Where, Workflow } from './types.ts';
+import { CLOUD_AGENTS, isWhere, onlyHere, whereProblem } from './where.ts';
 
 /** ENG-29: the stage where an item asks the person: try again, skip this step, or drop. */
 export const ASK_STAGE = '@ask';
@@ -64,7 +65,9 @@ export const V3_INFORM = ['gate_opened', 'blocked', 'step_failed', 'verdict', 'c
 
 const TOP_KEYS = ['version', 'name', 'description', 'autonomy', 'flows'];
 const SETTINGS_KEYS = ['sources', 'coordinator', 'limits', 'allowed_commands', 'facts', 'numbers', 'offer_metrics'];
-const AGENT_KEYS = ['runs_on', 'model', 'remembers', 'caches', 'read_only', 'talks_to_me', 'network', 'sandbox', 'keep_env', 'allowed_commands', 'may_push'];
+const AGENT_KEYS = ['runs_on', 'model', 'remembers', 'caches', 'read_only', 'talks_to_me', 'network', 'sandbox', 'keep_env', 'allowed_commands', 'may_push', 'where'];
+/** WF-46: what Claude's cloud settings decide instead */
+const NOT_IN_CLOUD = ['network', 'sandbox', 'keep_env', 'caches', 'may_push', 'allowed_commands'];
 const RUNS_ON = ['claude', 'mock', 'codex', 'opencode'];
 const STEP_KEYS = { agent: ['name', 'agent', 'writes_ticket_for', 'artifacts'], script: ['name', 'script', 'repeat_every', 'give_up_after', 'may_push', 'network', 'each_repository', 'artifacts'], github: ['name', 'github', 'give_up_after', 'method'] };
 const GITHUB_ACTIONS = ['open_pull_request', 'wait_for_checks', 'merge'];
@@ -97,6 +100,10 @@ class Reader {
   say(path: Path, code: string, message: string) {
     this.c.say(path, code, message);
   }
+  /** something to know that is no mistake */
+  note(path: Path, rule: string, message: string) {
+    this.c.diags.push({ code: `W:${rule}`, message, file: this.c.file, ...this.c.pos(path), severity: 'warning' });
+  }
   keys(path: Path, o: Obj, allowed: string[], who: string) {
     for (const k of Object.keys(o))
       if (!allowed.includes(k)) this.say([...path, k], 'E101', `${who} has '${k}', which Towercab does not know. Use one of: ${allowed.join(', ')}.`);
@@ -122,6 +129,13 @@ class Reader {
       return [];
     }
     return v.map(String);
+  }
+  /** WF-46 */
+  where(path: Path, v: unknown, who: string): Where | undefined {
+    if (v === undefined || v === null) return undefined;
+    if (isWhere(v)) return v;
+    this.say(path, 'E103', `${who}: ${whereProblem(v)}`);
+    return undefined;
   }
   duration(path: Path, v: unknown, what: string): string | undefined {
     if (v === undefined || v === null) return undefined;
@@ -154,6 +168,9 @@ interface AgentFile {
   actor: AgentActor;
   remembers: boolean;
   talks: boolean;
+  r: Reader;
+  /** settings in its file that have no effect in the cloud (WF-46) */
+  not_in_cloud: string[];
 }
 
 /** WF-22: agents/<name>.md: settings between --- lines, the instructions below. */
@@ -195,9 +212,15 @@ function readAgents(home: string, readers: Reader[], files: string[]): Record<st
       else for (const [k, d] of Object.entries(CACHES[c])) env[k] = join(home, 'run', 'sandbox-cache', d);
     }
     const readOnly = r.flag(['read_only'], a.read_only, false, `${who}: read_only`);
+    const where = r.where(['where'], a.where, who);
+    const talks = r.flag(['talks_to_me'], a.talks_to_me, false, `${who}: talks_to_me`);
+    const why = runsOn !== 'claude' ? `it runs on ${runsOn}` : talks ? 'it talks with you while it works (talks_to_me)' : undefined;
+    if (where === 'cloud' && why) r.say(['where'], 'E103', `${who} cannot work in Claude's cloud, because ${why}. Remove where: cloud from its file.`);
     out[name] = {
+      r,
+      not_in_cloud: NOT_IN_CLOUD.filter((k) => a[k] !== undefined && a[k] !== null),
       remembers: r.flag(['remembers'], a.remembers, false, `${who}: remembers`),
-      talks: r.flag(['talks_to_me'], a.talks_to_me, false, `${who}: talks_to_me`),
+      talks,
       actor: {
         id: name,
         kind: 'agent',
@@ -215,6 +238,9 @@ function readAgents(home: string, readers: Reader[], files: string[]): Record<st
         sandbox: r.flag(['sandbox'], a.sandbox, true, `${who}: sandbox`),
         allowed_commands: r.list(['allowed_commands'], a.allowed_commands, `${who}: allowed_commands`),
         instructions: (m ? rest.slice(m[0].length) : text).trim(),
+        // both left out unless they say something, so an update alone makes no new version of the flow
+        ...(where ? { where } : {}),
+        ...(talks && runsOn === 'claude' ? { only_here: why } : {}),
       },
     };
   }
@@ -276,6 +302,7 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
   const routes: RouteDef[] = [];
   const startsFrom = new Map<string, { flow: string; path: Path }>();
   const flows = raw.flows;
+  const inCloud = new Set<string>();
   if (!isObj(flows) || !Object.keys(flows).length) w.say(['flows'], 'E102', 'workflow.yaml needs flows: at least one flow, with the steps an item goes through.');
   for (const [fname, f] of Object.entries(isObj(flows) ? flows : {})) {
     const p = ['flows', fname];
@@ -284,7 +311,7 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
       w.say(p, 'E103', `The flow '${fname}' must have settings: starts_from and steps.`);
       continue;
     }
-    w.keys(p, f, ['starts_from', 'needs', 'steps', 'on_fail', 'max_tries'], `The flow '${fname}'`);
+    w.keys(p, f, ['starts_from', 'needs', 'steps', 'on_fail', 'max_tries', 'where'], `The flow '${fname}'`);
     const starts = w.list([...p, 'starts_from'], f.starts_from, `starts_from of the flow '${fname}'`);
     if (!starts.length) w.say([...p, 'starts_from'], 'E102', `The flow '${fname}' needs starts_from: the sources in settings.yaml its items come from.`);
     starts.forEach((src, i) => {
@@ -336,7 +363,22 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
       if (back && !ids.includes(back)) w.say([...p, 'on_fail'], 'E104', `on_fail of the flow '${fname}' names '${back}', which is no step of this flow. Use one of: ${ids.join(', ')}.`);
       else if (back) for (const id of ids) stages[id].on_fail = back;
     }
-    routes.push({ id: fname, title: fname, stages: ids });
+    const where = w.where([...p, 'where'], f.where, `The flow '${fname}'`);
+    if (where === 'cloud')
+      for (const an of new Set(ids.map((id) => stages[id].steps[0].actor)))
+        if (an && !agents[an].actor.where) {
+          const why = onlyHere(agents[an].actor);
+          if (why) w.say([...p, 'where'], 'E103', `The flow '${fname}' works in Claude's cloud, but its agent '${an}' cannot, because ${why}. Add where: computer to agents/${an}.md, or remove where: cloud here.`);
+        }
+    for (const id of ids) {
+      const an = stages[id].steps[0].actor;
+      if (an && (agents[an].actor.where ?? where) === 'cloud') inCloud.add(an);
+    }
+    routes.push({ id: fname, title: fname, stages: ids, ...(where ? { where } : {}) });
+  }
+  for (const an of inCloud) {
+    const { r, not_in_cloud: keys } = agents[an];
+    if (keys.length) r.note([keys[0]], 'cloud-settings', `The agent '${an}' works in Claude's cloud, where ${joinAnd(keys)} ${keys.length === 1 ? 'has' : 'have'} no effect: Claude's cloud settings decide there.`);
   }
   const stepNames = Object.keys(stages);
   for (const [lv, d] of Object.entries(defs))
@@ -445,8 +487,8 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
 
   // limits and commands (WF-28, WF-22)
   const lim = isObj(settings.limits) ? settings.limits : {};
-  if (settings.limits !== undefined && !isObj(settings.limits)) s.say(['limits'], 'E103', 'limits must have running_agents, coordinators, waiting_agents or keep_artifacts_of.');
-  s.keys(['limits'], lim, ['running_agents', 'coordinators', 'waiting_agents', 'keep_artifacts_of'], 'limits');
+  if (settings.limits !== undefined && !isObj(settings.limits)) s.say(['limits'], 'E103', 'limits must have running_agents, coordinators, waiting_agents, keep_artifacts_of, cloud_agents or cloud_silence.');
+  s.keys(['limits'], lim, ['running_agents', 'coordinators', 'waiting_agents', 'keep_artifacts_of', 'cloud_agents', 'cloud_silence'], 'limits');
   const count = (k: string, fallback: number, least = 1) => {
     const v = lim[k];
     if (v === undefined) return fallback;
@@ -458,6 +500,7 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
   const keepOf = lim.keep_artifacts_of;
   const keepOk = Number.isInteger(keepOf) && (keepOf as number) >= 0;
   if (keepOf !== undefined && !keepOk) s.say(['limits', 'keep_artifacts_of'], 'E103', 'limits: keep_artifacts_of must be a whole number, 0 or more: how many finished items of each flow keep their artifacts.');
+  const silence = s.duration(['limits', 'cloud_silence'], lim.cloud_silence, 'limits: cloud_silence');
   // read here, before the problems are counted; waiting_agents is left out unless set, as above
   const limits = {
     max_running_sessions: count('running_agents', 4),
@@ -465,6 +508,8 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
     finishing_slots: 1,
     ...(lim.waiting_agents === undefined ? {} : { waiting_agents: count('waiting_agents', 2, 0) }),
     ...(keepOk ? { keep_artifacts_of: keepOf as number } : {}),
+    ...(lim.cloud_agents === undefined ? {} : { cloud_agents: count('cloud_agents', CLOUD_AGENTS) }),
+    ...(silence ? { cloud_silence: silence } : {}),
   };
   const allowed = s.list(['allowed_commands'], settings.allowed_commands, 'allowed_commands');
   const facts = readFacts(s, settings.facts, home);

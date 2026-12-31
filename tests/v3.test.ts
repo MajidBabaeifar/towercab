@@ -222,7 +222,7 @@ test('v3: owner words may have spaces; an unknown key is an error that names it'
   assert.ok(msgs.some((m) => /The step 'merge' has 'when', which Towercab does not know/.test(m)), msgs.join('\n'));
   assert.ok(msgs.some((m) => /^settings\.yaml:\d+ settings\.yaml has 'notify'/.test(m)), msgs.join('\n'));
   // the agent file's line numbers count the --- line
-  assert.ok(msgs.some((m) => m === "reviewer.md:4 The agent 'reviewer' has 'permissions', which Towercab does not know. Use one of: runs_on, model, remembers, caches, read_only, talks_to_me, network, sandbox, keep_env, allowed_commands, may_push."), msgs.join('\n'));
+  assert.ok(msgs.some((m) => m === "reviewer.md:4 The agent 'reviewer' has 'permissions', which Towercab does not know. Use one of: runs_on, model, remembers, caches, read_only, talks_to_me, network, sandbox, keep_env, allowed_commands, may_push, where."), msgs.join('\n'));
 });
 
 test('v3: ask_me_before naming no step is an error naming the level', () => {

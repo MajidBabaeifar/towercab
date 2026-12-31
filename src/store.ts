@@ -3,6 +3,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import type { Rules } from './engine/forks.ts';
 
 export type ItemStatus = 'active' | 'blocked' | 'done' | 'dropped' | 'cancelled';
 export const FINAL: ItemStatus[] = ['done', 'dropped', 'cancelled'];
@@ -27,6 +28,17 @@ export interface ItemRepo {
   stage_base: string | null;
   /** its checkout is made and its setup ran (REPO-6) */
   ready: boolean;
+}
+
+/** REPO-11: where Towercab works on a project that isn't the person's. */
+export interface Fork {
+  /** owner/name of the original project, and of the fork */
+  original: string;
+  fork: string;
+  /** anyone can read the fork */
+  public: boolean;
+  /** ENG-57: the project's rules for contributions when the item started */
+  rules?: Rules;
 }
 
 export interface Item {
@@ -69,6 +81,10 @@ export interface Item {
   waits: number;
   /** ENG-44: the ticket that came out of it */
   ticket?: OwnTicket | null;
+  /** WF-46: the agents the person moved to this computer */
+  here?: string[];
+  /** REPO-11: the repositories of this item that are somebody else's, by their name on GitHub */
+  forks?: Record<string, Fork> | null;
   rev: number;
   created_at: number;
   updated_at: number;
@@ -296,7 +312,7 @@ CREATE TABLE IF NOT EXISTS items (
   autonomy TEXT, route TEXT, stage TEXT, step_idx INTEGER DEFAULT 0, gate_idx INTEGER DEFAULT 0, entry INTEGER DEFAULT 0,
   version_id INTEGER, repo TEXT, base_branch TEXT, branch TEXT, workspace TEXT, stage_base TEXT,
   fields TEXT, labels TEXT, carried TEXT DEFAULT '{}', blocked_reason TEXT, standing_orders TEXT DEFAULT '{}',
-  ask TEXT, escalate INTEGER DEFAULT 0, held TEXT, commands TEXT DEFAULT '{}', run_after TEXT DEFAULT '[]', waits INTEGER DEFAULT 0, repos TEXT DEFAULT '[]', ticket TEXT, rev INTEGER DEFAULT 1, created_at INTEGER, updated_at INTEGER);
+  ask TEXT, escalate INTEGER DEFAULT 0, held TEXT, commands TEXT DEFAULT '{}', run_after TEXT DEFAULT '[]', waits INTEGER DEFAULT 0, repos TEXT DEFAULT '[]', ticket TEXT, here TEXT DEFAULT '[]', forks TEXT, rev INTEGER DEFAULT 1, created_at INTEGER, updated_at INTEGER);
 CREATE TABLE IF NOT EXISTS visits (item_id INTEGER, stage TEXT, count INTEGER, PRIMARY KEY (item_id, stage));
 CREATE TABLE IF NOT EXISTS trail (id INTEGER PRIMARY KEY, item_id INTEGER, ts INTEGER, stage TEXT, visit INTEGER, reason TEXT);
 CREATE TABLE IF NOT EXISTS step_runs (
@@ -347,7 +363,7 @@ CREATE INDEX IF NOT EXISTS events_item ON events (item_id);
 `;
 
 const JSON_COLS: Record<string, string[]> = {
-  items: ['fields', 'labels', 'carried', 'standing_orders', 'commands', 'run_after', 'repos', 'ticket'],
+  items: ['fields', 'labels', 'carried', 'standing_orders', 'commands', 'run_after', 'repos', 'ticket', 'here', 'forks'],
   step_runs: ['outputs'],
   decisions: ['choices', 'data'],
   sessions: ['flags'],
@@ -355,8 +371,8 @@ const JSON_COLS: Record<string, string[]> = {
   tickets: ['ticket', 'differs'],
 };
 
-const LISTS = ['labels', 'choices', 'run_after', 'repos', 'added', 'differs'];
-const NULLABLE = ['ticket'];
+const LISTS = ['labels', 'choices', 'run_after', 'repos', 'added', 'differs', 'here'];
+const NULLABLE = ['ticket', 'forks'];
 
 function decode<T>(table: string, row: Record<string, unknown> | undefined): T | undefined {
   if (!row) return undefined;
@@ -385,6 +401,8 @@ export class Store {
     this.db.exec('CREATE INDEX IF NOT EXISTS items_waits ON items (waits)');
     if (!cols.includes('repos')) this.db.exec("ALTER TABLE items ADD COLUMN repos TEXT DEFAULT '[]'");
     if (!cols.includes('ticket')) this.db.exec('ALTER TABLE items ADD COLUMN ticket TEXT');
+    if (!cols.includes('here')) this.db.exec("ALTER TABLE items ADD COLUMN here TEXT DEFAULT '[]'");
+    if (!cols.includes('forks')) this.db.exec('ALTER TABLE items ADD COLUMN forks TEXT');
   }
   close() {
     this.db.close();

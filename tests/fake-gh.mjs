@@ -14,6 +14,12 @@
 //   alerts:  { 'pr=1' | 'ref=refs/heads/main': […] } open code scanning alerts; what is not here answers 403
 //   merge:   what the next `pr merge` calls answer, in order: ok | conflict | base_modified | refuse
 //   mergeFor: { 'owner/name': […] }: the same, for one repository
+//   rights:  { 'owner/name': { viewerPermission, isArchived, isPrivate, forkingAllowed } }; what is not here may be pushed to (ADMIN)
+//   login:   whose sign-in it is ('me'); forks: { 'owner/name': 'me/fork' }; forkFails: how making one fails
+//   forkAfter: how many looks a new fork takes until it is there
+//   folders: { 'owner/name': { 'docs/CONTRIBUTING.md': text } } files the contents API gives; foldersError: how asking fails
+//   held:    checks wait until a maintainer lets them run
+//   calls:   every call, when it is a list
 //   down:    how many next calls fail as if GitHub were unreachable
 //   slow:    { view | logs | merge: ms }: that call writes <state>.<name> and then takes this long
 // It writes the file only when something changes, so a test can change it while the fake only reads.
@@ -50,7 +56,7 @@ const headOf = (pr) => {
   if (pr.state === 'MERGED') return pr.mergedHead;
   if (s.headOverride) return s.headOverride;
   try {
-    return execFileSync('git', ['--git-dir', join(s.remotes, `${pr.repo}.git`), 'rev-parse', `refs/heads/${pr.head}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return execFileSync('git', ['--git-dir', join(s.remotes, `${pr.head.includes(':') ? Object.values(s.forks ?? {}).find((f) => f.startsWith(`${pr.head.split(':')[0]}/`)) : pr.repo}.git`), 'rev-parse', `refs/heads/${pr.head.split(':').at(-1)}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
     return '';
   }
@@ -62,6 +68,10 @@ if (s.down > 0) {
   fail('error connecting to api.github.com');
 }
 const [a, b] = args;
+if (s.calls) {
+  s.calls.push(args.join(' '));
+  dirty = true;
+}
 const prs = s.prs ?? [];
 const find = (repo, head) => {
   const mine = prs.filter((p) => p.repo === repo && (p.head === head || String(p.number) === head));
@@ -110,9 +120,19 @@ if (a === 'pr' && b === 'merge') {
 //   commits: [{ repo, sha, at, message, paths }]; deployments: [{ repo, id, environment, sha, at, state }]
 if (a === 'api' && b === 'graphql') {
   const q = (opt('-f') ?? '').replace(/^query=/, '');
+  const repo = /owner: "([^"]+)", name: "([^"]+)"/.exec(q).slice(1).join('/');
+  // REPO-11
+  if (q.includes('viewerPermission')) out(JSON.stringify({ data: { repository: { viewerPermission: 'ADMIN', isArchived: false, isPrivate: false, forkingAllowed: true, ...s.rights?.[repo] } } }));
+  if (q.includes('forks(')) {
+    const fork = s.forks?.[repo];
+    if (fork && s.forkAfter > 0) {
+      s.forkAfter--;
+      out(JSON.stringify({ data: { repository: { forks: { nodes: [] } } } }));
+    }
+    out(JSON.stringify({ data: { repository: { forks: { nodes: [{ nameWithOwner: `someone/${repo.split('/')[1]}` }, ...(fork ? [{ nameWithOwner: fork }] : [])] } } } }));
+  }
   s.asked = [...(s.asked ?? []), q];
   dirty = true;
-  const repo = /owner: "([^"]+)", name: "([^"]+)"/.exec(q).slice(1).join('/');
   const r = {};
   for (const [, n] of q.matchAll(/pullRequest\(number: (\d+)\)/g)) {
     const p = prs.find((x) => x.repo === repo && x.number === Number(n));
@@ -140,7 +160,7 @@ if (a === 'api' && b === 'graphql') {
   out(JSON.stringify({ data: { repository: r } }));
 }
 if (a === 'api') {
-  const path = args.find((x, i) => i > 0 && !x.startsWith('-') && !['--jq', '-X', '-f'].includes(args[i - 1]));
+  const path = args.find((x, i) => i > 0 && !x.startsWith('-') && !['--jq', '-X', '-f', '-H'].includes(args[i - 1]));
   const edit = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/.exec(path ?? '');
   if (edit && opt('-X') === 'PATCH') {
     const pr = find(edit[1], edit[2]);
@@ -170,7 +190,27 @@ if (a === 'api') {
     if (s.workflowsError) fail(s.workflowsError);
     s.workflows ? out('[{"name":"ci.yml"}]') : fail('HTTP 404: Not Found');
   }
+  if (path === 'user') out(`${s.login ?? 'me'}\n`);
+  if (/\/actions\/runs$/.test(url.pathname) && url.searchParams.get('status') === 'action_required') out(s.held ? '1\n' : '0\n');
+  // ENG-57
+  const at = /^repos\/([^/]+\/[^/]+)\/contents\/(.*)$/.exec(path ?? '');
+  if (at) {
+    if (s.foldersError) fail(s.foldersError);
+    const files = s.folders?.[at[1]] ?? {};
+    if (files[at[2]] !== undefined) out(files[at[2]]);
+    const here = Object.keys(files).filter((f) => f.split('/').slice(0, -1).join('/') === at[2]);
+    here.length ? out(JSON.stringify(here.map((f) => ({ type: 'file', name: f.split('/').at(-1), path: f, html_url: `https://github.com/${at[1]}/blob/main/${f}` })))) : fail('HTTP 404: Not Found');
+  }
   if ((path ?? '').startsWith('user/repos')) out((s.repos ?? []).map((r) => `${r.name} ${r.base}`).join('\n') + '\n');
+}
+if (a === 'repo' && b === 'fork') {
+  if (s.forkFails) fail(s.forkFails);
+  const fork = `${s.login ?? 'me'}/${args[2].split('/')[1]}`;
+  execFileSync('git', ['clone', '-q', '--bare', join(s.remotes, `${args[2]}.git`), join(s.remotes, `${fork}.git`)]);
+  s.forks = { ...s.forks, [args[2]]: fork };
+  s.made = [...(s.made ?? []), fork];
+  dirty = true;
+  out('');
 }
 if (a === 'repo' && b === 'view') {
   const r = (s.repos ?? []).find((x) => x.name === args[2]);

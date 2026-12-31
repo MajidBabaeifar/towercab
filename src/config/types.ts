@@ -80,6 +80,10 @@ export interface AgentActor {
   allowed_commands?: string[];
   /** WF-22: the agent's instructions (its agents/<name>.md below the settings) */
   instructions?: string;
+  /** WF-46: where it works, when its file says so */
+  where?: Where;
+  /** WF-46: why it can only work on this computer; absent when the cloud can take it */
+  only_here?: string;
 }
 export interface ScriptActor {
   id: string;
@@ -98,6 +102,8 @@ export interface HumanActor {
   kind: 'human';
   description?: string;
 }
+/** WF-46: in Claude's cloud, or on this computer */
+export type Where = 'cloud' | 'computer';
 export type ActorDef = AgentActor | ScriptActor | HumanActor;
 
 export interface AdapterDef {
@@ -224,6 +230,8 @@ export interface RouteDef {
   when?: string;
   type?: string;
   stages: string[];
+  /** WF-46: where its agents work, unless the item or the agent says otherwise */
+  where?: Where;
 }
 
 export interface AgentHostDef {
@@ -295,6 +303,10 @@ export interface Workflow {
     waiting_agents?: number;
     /** ENG-48: how many finished items of each flow keep their artifacts; absent when the flow does not say */
     keep_artifacts_of?: number;
+    /** WF-46: how many agents work in the cloud at once; absent when the flow does not say */
+    cloud_agents?: number;
+    /** AGT-18: how long a cloud agent may be silent; absent when the flow does not say */
+    cloud_silence?: string;
   };
   security: {
     unsafe_agent_args: 'refuse' | 'allow';

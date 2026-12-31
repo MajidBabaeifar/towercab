@@ -42,7 +42,7 @@ export interface Left {
 }
 
 /** What Towercab keeps with a step's outputs for itself; the page and the agents do not get it. */
-const OWN_OUTPUTS = ['commit', 'combined', 'conflict'];
+const OWN_OUTPUTS = ['commit', 'combined', 'conflict', 'waiting_for'];
 export const shownOutputs = (o: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(o).filter(([k]) => !OWN_OUTPUTS.includes(k)));
 export const shownCarried = ({ base: _, on_github: __, ...rest }: Record<string, unknown>): Record<string, unknown> => rest;
 
@@ -88,6 +88,10 @@ interface Checkout {
   dir: string;
   /** owner/name on GitHub */
   repo: string;
+  /** REPO-11: `origin`, or `fork` when the project is somebody else's */
+  remote: string;
+  /** the branch as a pull request of the project names it */
+  head: string;
 }
 
 export class UpToDate {
@@ -108,7 +112,8 @@ export class UpToDate {
   private checkouts(item: Item): Checkout[] {
     return (item.repos.length ? item.repos.map((r) => ({ name: r.name, at: this.e.inRepo(item, r) })) : [{ name: '', at: item }]).flatMap(({ name, at }) => {
       const repo = this.e.githubName(at);
-      return repo && at.workspace && at.branch ? [{ name, at, dir: at.workspace, repo }] : [];
+      const fork = this.e.forkOf(at);
+      return repo && at.workspace && at.branch ? [{ name, at, dir: at.workspace, repo, remote: fork ? 'fork' : 'origin', head: fork ? `${fork.fork.split('/')[0]}:${at.branch}` : at.branch }] : [];
     });
   }
 
@@ -128,7 +133,7 @@ export class UpToDate {
     const step = stage.steps[0];
     try {
       if (step?.kind === 'agent') return await this.beforeAgent(item, stage, null, signal);
-      if (step?.kind === 'github') return await this.beforeGitHub(item, stage, signal);
+      if (step?.kind === 'github') return await this.beforeGitHub(item, stage, signal, true);
     } catch (e) {
       if (signal.aborted || e instanceof Aborted) throw new Aborted();
     }
@@ -155,9 +160,10 @@ export class UpToDate {
     return { did: 'nothing' };
   }
 
-  async beforeGitHub(item: Item, stage: StageDef, signal: AbortSignal): Promise<Up> {
+  /** `asking`: the person has yet to approve, so work for somebody else's project is combined now or not at all (ENG-57). */
+  async beforeGitHub(item: Item, stage: StageDef, signal: AbortSignal, asking = false): Promise<Up> {
     const action = this.actionOf(item, stage.id);
-    if (action === 'open_pull_request') return this.update(item, stage, signal, 'open');
+    if (action === 'open_pull_request') return this.update(item, stage, signal, 'open', asking);
     if (action !== 'merge') return { did: 'nothing' };
     const checks = this.checksBefore(item, stage.id);
     if (!checks && this.e.hasChecks(item)) return { did: 'nothing' };
@@ -213,7 +219,7 @@ export class UpToDate {
   }
 
   private async onGitHub(item: Item, c: Checkout, signal: AbortSignal): Promise<string> {
-    return (await this.e.gitWith(c.dir, ['ls-remote', 'origin', `refs/heads/${item.branch}`], signal)).trim().split(/\s+/)[0] ?? '';
+    return (await this.e.gitWith(c.dir, ['ls-remote', c.remote, `refs/heads/${item.branch}`], signal)).trim().split(/\s+/)[0] ?? '';
   }
 
   /** A combination that a restart or a failed push cut off is undone, or kept when GitHub has it already. */
@@ -228,13 +234,14 @@ export class UpToDate {
     this.under(item, c.name);
   }
 
-  private async update(item: Item, stage: StageDef, signal: AbortSignal, how: 'fetch' | 'agent' | 'open' | 'merge'): Promise<Up> {
+  private async update(item: Item, stage: StageDef, signal: AbortSignal, how: 'fetch' | 'agent' | 'open' | 'merge', asking = false): Promise<Up> {
     const held = this.holds(item, stage.id);
     const agreed = this.agreed(item);
     const conflicts: string[] = [];
     const both: string[] = [];
     let moved = false;
     for (const c of this.checkouts(item)) {
+      if (c.remote === 'fork' && (how === 'merge' || (how === 'open' && !asking))) continue;
       await this.recover(item, c, signal);
       await this.fetch(c.repo, signal);
       const r = await this.one(item, c, signal, how, !!agreed, stage.id);
@@ -275,7 +282,7 @@ export class UpToDate {
       // the merge takes only the commit whose checks passed; anything else is for the merge itself to refuse
       if (how === 'merge' && (head !== s.pushed || (this.e.hasChecks(item) && s.checked !== s.pushed))) return nothing;
       if (head === s.pushed) {
-        const pr = await this.e.github.pullRequest(c.repo, item.branch as string, signal);
+        const pr = await this.e.github.pullRequest(c.repo, c.head, signal);
         if (pr && pr.state !== 'OPEN') return nothing;
         if ((await this.onGitHub(item, c, signal)) !== s.pushed) {
           this.tell(item, c, base, 'left', { why: 'someone else changed the branch on GitHub' });
@@ -290,7 +297,8 @@ export class UpToDate {
       this.under(item, c.name, { from: head, to: r.head });
       // kept before the push, so a restart cannot lose that the person has to be asked again
       if (agreed && r.both.length) this.askAgain(item, stage, r.both);
-      if (head === s.pushed && how !== 'open') {
+      // ENG-57: in somebody else's project a push shows in the pull request, so it waits for the approval
+      if (head === s.pushed && how !== 'open' && c.remote === 'origin') {
         try {
           signal.throwIfAborted();
           await this.e.gitWith(c.dir, ['push', `--force-with-lease=refs/heads/${item.branch}:${head}`, 'origin', `${r.head}:refs/heads/${item.branch}`], signal);

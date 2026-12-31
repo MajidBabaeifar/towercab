@@ -11,8 +11,9 @@ import { canResume, ownedByWf, trustFolder } from '../claude-trust.ts';
 import { numbersOf } from '../facts.ts';
 import { saidOf, usageOf } from '../usage.ts';
 import { INTERVIEW_STAGE, loadWorkflowFile } from '../config/load.ts';
+import { isWhere, whereProblem } from '../config/where.ts';
 import { ASK_STAGE, BUILTIN_SCHEMAS, joinAnd, RETRIES, WITH_TICKET } from '../config/v3.ts';
-import { findRepo, GhCli, type GitHubApi, mergePullRequest, openPullRequest, type StepEnv, waitForChecks } from '../github.ts';
+import { findRepo, GhCli, type GitHubApi, mergePullRequest, openPullRequest, type StepEnv, waitForChecks, waitForMaintainers } from '../github.ts';
 import type { ActorDef, AgentActor, Diagnostic, Edge, EdgeTarget, GateCond, ScriptActor, StageDef, StepDef, Workflow } from '../config/types.ts';
 import { evalExpr } from '../expr.ts';
 import { filterEnv, type Sessions } from '../sessions.ts';
@@ -23,6 +24,7 @@ import { findBwrap, planSandbox, type Probe, probeSandbox, sandboxArgv } from '.
 import { branchName, createWorkspace, diff, git, headCommit, isGitRepo, mergeBase, noPushEnv, removeWorkspace } from '../workspace.ts';
 import { BusyAgents } from './busy.ts';
 import { computeName, exprEnv, fillReason, itemView, levelFrom, renderTemplate, resolveRef } from './context.ts';
+import { Forks, type Rules } from './forks.ts';
 import { FactsPoller } from './facts-poller.ts';
 import { GitHubWatch } from './github-watch.ts';
 import { CHECKS_AGAIN, shownCarried, type Up, UpToDate } from './base.ts';
@@ -96,6 +98,24 @@ export interface CreateInput {
   after?: string[];
   /** WF-34: the tickets of its own source it runs after */
   after_tickets?: string[];
+}
+
+/** ENG-57: what the person approves before it is posted to somebody else's project, kept with the approval. */
+export interface Post {
+  /** the project, the fork the branch is pushed to, and whether everyone can read that */
+  repo: string;
+  fork: string;
+  public: boolean;
+  /** the checkout, when the item has several repositories; else '' */
+  name: string;
+  commit: string;
+  title: string;
+  body: string;
+  /** the person changed the text, now or in an earlier round */
+  edited?: boolean;
+  /** what the agent wrote since, when it is something else */
+  proposal?: { title: string; body: string };
+  rules: Rules;
 }
 
 export interface StepResult {
@@ -299,6 +319,8 @@ export class Engine extends EventEmitter {
   /** ENG-56: pull requests merged or closed on GitHub while their items wait */
   merged: MergedOnGitHub;
   upToDate: UpToDate;
+  /** REPO-11 */
+  forks: Forks;
   /** ENG-42: facts the flow's plugins bring in */
   facts: FactsPoller;
   private flows = new Map<number, Workflow>();
@@ -337,6 +359,7 @@ export class Engine extends EventEmitter {
     this.watch = new GitHubWatch(this);
     this.merged = new MergedOnGitHub(this);
     this.upToDate = new UpToDate(this);
+    this.forks = new Forks(this);
     this.facts = new FactsPoller(this);
     mkdirSync(this.runDir, { recursive: true });
   }
@@ -449,6 +472,9 @@ export class Engine extends EventEmitter {
     autonomy ??= wf.autonomy.default;
     // ENG-29: in version 3 an unknown level is held for the person to pick one, never replaced
     if (wf.version !== 3 && !wf.autonomy.levels.includes(autonomy)) throw new Error(`unknown autonomy level '${autonomy}' (levels: ${wf.autonomy.levels.join(', ')})`);
+    // WF-46: a wrong word never counts as this computer
+    if (fields.where !== undefined && fields.where !== null && !isWhere(fields.where)) throw new Error(`refused: ${whereProblem(fields.where)}`);
+    if (fields.where && wf.version !== 3) throw new Error('refused: only a version 3 flow can say where an item works.');
     const run_after = [...parseAfter(this.store, input.after ?? [], Object.keys(wf.sources), { source: sourceId, run_after: [] }), ...[...new Set(input.after_tickets ?? [])].map((t) => ({ ref: t }))];
     const now = this.now();
     const chosen = this.repoList(wf, input.repo ?? source.defaults.repo ?? wf.defaults.repo, input.base_branch ?? source.defaults.base_branch);
@@ -678,7 +704,7 @@ export class Engine extends EventEmitter {
 
   /** REPO-3, ENG-7: make the item's workspace, cloning or fetching a remote repository first. */
   /** ENG-28: a call to GitHub tried again three times with growing pauses before it counts as failed. */
-  private async retried<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  async retried<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
     for (let i = 0; ; i++) {
       try {
         return await call();
@@ -794,7 +820,8 @@ export class Engine extends EventEmitter {
     if (wf.version === 3) {
       const found = await this.lookupRepo(item, signal);
       if (!found || found === 'again') return found ?? false;
-      item = found;
+      if (!(await this.forks.ensure(found, signal))) return false;
+      item = this.mustItem(item.id);
     }
     if (item.repos.length) return this.ensureCheckouts(item, signal);
     const setup = this.global().repos[item.repo as string]?.setup;
@@ -842,6 +869,12 @@ export class Engine extends EventEmitter {
       });
     const how = this.flow(item.version_id).version === 3 ? await this.retried(sync, signal) : await sync();
     this.event(item.id, how === 'cloned' ? 'repo_cloned' : 'repo_fetched', { repo: `${r.host.id}:${r.name}` });
+    const fork = r.host.id === 'github' ? this.forks.of(this.mustItem(item.id), r.name) : undefined;
+    if (fork) {
+      await this.forks.connect(fork, r.cache, base_branch, signal);
+      const rules = await this.forks.rules(fork.original, r.cache, base_branch, signal);
+      this.store.patchItem(item.id, { forks: { ...this.mustItem(item.id).forks, [r.name]: { ...fork, rules } } }, this.now());
+    }
     return { repo: r.cache, base: `origin/${base_branch}` };
   }
 
@@ -1105,6 +1138,8 @@ export class Engine extends EventEmitter {
     }
     // ENG-56: the person approved a card that said so
     if (outcome === 'dropped') return this.goTo(item, 'dropped', 'you dropped it');
+    // ENG-57
+    if (outcome === 'finished') return this.goTo(item, 'done', 'the maintainers closed the pull request, and you finished the item');
     if (outcome === 'merged') {
       const n = next(this.merged.mergeOf(item, def.id) ?? def.id);
       const why = 'you accepted the merge on GitHub';
@@ -1159,9 +1194,33 @@ export class Engine extends EventEmitter {
   asksBefore(item: Item, stage: string): boolean {
     const wf = this.flow(item.version_id);
     if (wf.version !== 3 || stage.startsWith('@')) return false;
+    // ENG-57: always before something is posted to somebody else's project, never before its maintainers merge
+    if (this.postsAbroad(item, stage)) return true;
+    if (this.mergesAbroad(item, stage)) return false;
     if (item.escalate > 0 || this.uncheckedMerge(item, stage)) return true;
     const def = wf.autonomy.defs[item.autonomy];
     return !def || (def.ask_before ?? []).includes(stage);
+  }
+
+  /** ENG-57: the step opens a pull request in a project that isn't the person's. */
+  private postsAbroad(item: Item, stage: string): boolean {
+    return this.forks.any(item) && this.actionAt(item, stage) === 'open_pull_request';
+  }
+
+  /** ENG-57: every pull request the merge step would take is in somebody else's project. */
+  private mergesAbroad(item: Item, stage: string): boolean {
+    if (!this.forks.any(item) || this.actionAt(item, stage) !== 'merge') return false;
+    const states = this.repoStates(item);
+    return !item.repos.length || item.repos.every((r) => !!this.forkOf(this.inRepo(item, r)) || !states[r.name]?.pushed || states[r.name].merged === states[r.name].pushed);
+  }
+
+  private actionAt(item: Item, stage: string) {
+    return this.flow(item.version_id).stages[stage]?.steps[0]?.github?.action;
+  }
+
+  /** REPO-11: the fork used for the item's repository, or for that of one of its checkouts. */
+  forkOf(item: Item) {
+    return this.forks.of(item, this.githubName(item));
   }
 
   /** ENG-30: the commit a merge step would take without passing checks, because the person skipped
@@ -1171,11 +1230,11 @@ export class Engine extends EventEmitter {
     if (item.repos.length) {
       const skipped = (item.carried.checks_skipped ?? {}) as Record<string, string>;
       const states = this.repoStates(item);
-      const open = item.repos.filter(({ name }) => this.mergesUnchecked(states[name], skipped[name]));
+      const open = item.repos.filter((r) => !this.forkOf(this.inRepo(item, r))).filter(({ name }) => this.mergesUnchecked(states[name], skipped[name]));
       return open.length ? joinAnd(open.map(({ name }) => `${name} ${skipped[name].slice(0, 7)}`)) : null;
     }
     const pushed = this.lastOutput(item, 'pushed');
-    if (!pushed || this.lastOutput(item, 'checked') === pushed) return null;
+    if (this.forks.any(item) || !pushed || this.lastOutput(item, 'checked') === pushed) return null;
     return item.carried.checks_skipped === pushed ? pushed : null;
   }
 
@@ -1198,13 +1257,17 @@ export class Engine extends EventEmitter {
   /** What the approval before a step says; for a merge in several repositories, which and in what order. */
   aboutTo(item: Item, stage: StageDef): string {
     const states = this.repoStates(item);
-    const open = stage.steps[0]?.github?.action === 'merge' ? item.repos.filter((r) => states[r.name]?.pushed && states[r.name].merged !== states[r.name].pushed) : [];
+    const open = stage.steps[0]?.github?.action === 'merge' ? item.repos.filter((r) => !this.forkOf(this.inRepo(item, r)) && states[r.name]?.pushed && states[r.name].merged !== states[r.name].pushed) : [];
     if (open.length > 1) return `Towercab is about to merge the pull requests of ${joinAnd(open.map((r) => r.name))}, in this order.`;
     return `Towercab is about to run the step "${stage.title}".`;
   }
 
   /** WF-20: approve, or send back with a comment; each time the item gets to the step. */
   private async approveBefore(item: Item, stage: StageDef, signal: AbortSignal): Promise<'pass' | 'fail' | 'dropped' | 'merged'> {
+    if (this.postsAbroad(item, stage.id)) {
+      const posts = await this.posts(item, stage, signal);
+      if (posts.length) return this.approvePosts(item, stage, posts, signal);
+    }
     // an approval asked for on this visit is answered, whatever the level says now: one still open
     // after a restart, or one an upgrade closed unanswered, is asked again (WF-20)
     const asked = this.store.findDecision(item.id, 'approval', item.entry, stage.id);
@@ -1243,6 +1306,65 @@ export class Engine extends EventEmitter {
     if (closed.choice === 'drop') return 'dropped';
     if (closed.choice !== 'approve') return 'fail';
     return closed.data.merged ? 'merged' : 'pass';
+  }
+
+  /** ENG-57: what the step would post to projects that aren't the person's, at the commits of now. Text the
+   * person edited before is kept, with what the agent wrote since beside it. */
+  private async posts(item: Item, stage: StageDef, signal: AbortSignal): Promise<Post[]> {
+    const step = stage.steps[0];
+    const before = this.store.decisions(item.id).findLast((d) => d.kind === 'approval' && d.ref === stage.id && d.status === 'closed' && Array.isArray(d.data.posts) && (d.data.posts as Post[]).some((p) => p.edited));
+    const out: Post[] = [];
+    for (const at of item.repos.length ? item.repos.map((r) => ({ name: r.name, item: this.inRepo(item, r) })) : [{ name: '', item }]) {
+      const fork = this.forkOf(at.item);
+      if (!fork || !at.item.workspace || !at.item.repo) continue;
+      const git = (...args: string[]) => gitOut(at.item.workspace as string, args, signal);
+      const base = `refs/remotes/origin/${at.item.base_branch}`;
+      if (at.name && !Number(await git('rev-list', '--count', `${base}..HEAD`))) continue;
+      const own = this.pullRequestText(item, step, at.name || undefined);
+      const kept = (before?.data.posts as Post[] | undefined)?.find((p) => p.repo === fork.original && p.edited);
+      const text = kept ? { title: kept.title, body: kept.body } : own;
+      out.push({
+        repo: fork.original,
+        fork: fork.fork,
+        public: fork.public,
+        name: at.name,
+        commit: (await git('rev-parse', 'HEAD')).trim(),
+        ...text,
+        ...(kept ? { edited: true, ...(own.title !== text.title || own.body !== text.body ? { proposal: own } : {}) } : {}),
+        rules: await this.forks.rules(fork.original, at.item.repo, at.item.base_branch, signal),
+      });
+    }
+    return out;
+  }
+
+  /** ENG-57: the approval is for exactly these commits and texts, and no level or earlier answer gives it. */
+  private async approvePosts(item: Item, stage: StageDef, posts: Post[], signal: AbortSignal): Promise<'pass' | 'fail' | 'dropped'> {
+    const asked = this.store.findDecision(item.id, 'approval', item.entry, stage.id);
+    const same = (d: Decision) => JSON.stringify(((d.data.posts ?? []) as Post[]).map((p) => [p.repo, p.commit])) === JSON.stringify(posts.map((p) => [p.repo, p.commit]));
+    if (asked?.choice === 'approve' && same(asked)) return 'pass';
+    if (asked?.choice === 'send_back') return 'fail';
+    const where = joinAnd(posts.map((p) => p.repo));
+    const open = posts.filter((p) => this.pullRequestOf(item, p.name));
+    const again = this.upToDate.asksAgain(item, stage.id);
+    const prompt = `${again ? `The base changed files of this work since you approved it, and Towercab combined them. ` : ''}${open.length ? `Nothing new is in ${where} yet. Once you approve, Towercab pushes the new commits to your fork, where the open pull request shows them, and updates its title and text.` : `Nothing is in ${where} yet. Once you approve, Towercab pushes the branch to your fork and opens the pull request with this title and text.`}`;
+    const d = this.openDecision(item, 'approval', stage.id, prompt, ['approve', 'send_back'], { comment: { required_if: ['send_back'] }, map: { send_back: 'fail' }, posts }, null, asked?.choice === 'approve');
+    if (d.status === 'open') this.store.patchDecision(d.id, { prompt, data: { ...d.data, posts } });
+    this.merged.tell(item, d);
+    const closed = await this.waitDecision(d, signal);
+    if (again) this.upToDate.note(item.id, { ask: undefined });
+    if (this.mustItem(item.id).escalate > 0) this.store.patchItem(item.id, { escalate: 0 }, this.now());
+    if (closed.choice === 'drop') return 'dropped';
+    return closed.choice === 'approve' ? 'pass' : 'fail';
+  }
+
+  private pullRequestOf(item: Item, name: string): string | null {
+    return (name ? this.repoStates(item)[name]?.pull_request : this.lastOutput(item, 'pull_request')) ?? null;
+  }
+
+  /** ENG-57: the text approved for this checkout at this commit; null when that was not approved. */
+  private approvedPost(item: Item, name: string, commit: string): Post | null {
+    const d = this.store.findDecision(item.id, 'approval', item.entry, item.stage);
+    return (d?.choice === 'approve' && (d.data.posts as Post[] | undefined)?.find((p) => p.name === name && p.commit === commit)) || null;
   }
 
   /** ENG-29: an item naming a level the flow does not have waits for the person to pick one. */
@@ -1296,6 +1418,7 @@ export class Engine extends EventEmitter {
       }
     }
     this.pruneArtifacts();
+    void this.forks.tidy(id);
     if (status === 'done' && !byTicket) this.releaseWaiting();
   }
 
@@ -1966,12 +2089,20 @@ export class Engine extends EventEmitter {
         this.changed(item.id);
       },
       save: (outputs) => this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, ...outputs } }),
+      hold: (why) => this.hold(run, why),
     });
     // ENG-30: the commit Towercab last pushed for this item, the only one it may replace or merge
     const pushed = this.lastOutput(item, 'pushed');
     let r;
     if (gh.action === 'open_pull_request') {
-      r = await openPullRequest(env, this.pullRequestText(item, step), pushed);
+      let text = this.pullRequestText(item, step);
+      if (env.foreign) {
+        const post = this.approvedPost(item, '', (await env.git(['rev-parse', 'HEAD'])).trim());
+        // ENG-57: other work than what was approved is shown first
+        if (!post) return { ok: true, again: true };
+        text = { title: post.title, body: post.body };
+      }
+      r = await openPullRequest(env, text, pushed);
     } else {
       if (!pushed) return { ok: false, error: 'Towercab has not pushed this branch yet, so there is nothing to check or merge; run the step that opens the pull request first' };
       // ENG-30: newer work in the workspace than the pushed commit (its push failed and was skipped)
@@ -1983,7 +2114,11 @@ export class Engine extends EventEmitter {
           error: `The newest commit in the workspace (${head.slice(0, 7)}) was never pushed, so Towercab does not check or merge the older pushed commit (${pushed.slice(0, 7)}) in its place. Run the step that opens the pull request again (\`tcb op WI-${item.id} goto <that step> --reason "<why>"\`), or drop the item.`,
         };
       if (gh.action === 'wait_for_checks') r = await waitForChecks(env, gh.give_up_after, pushed);
-      else {
+      else if (env.foreign) {
+        const m = await waitForMaintainers(env, pushed);
+        if (m.outcome === 'closed') return this.closedAbroad(item, repo, m.url, signal);
+        r = m;
+      } else {
         // only the commit whose checks passed is merged; the approval before merge saw that commit
         const checks = this.hasChecks(item);
         const checked = this.lastOutput(item, 'checked');
@@ -2001,6 +2136,22 @@ export class Engine extends EventEmitter {
     return { ok: true, outcome: r.outcome, why: r.why };
   }
 
+  /** ENG-57: shown as the reason the item is under Waiting. */
+  private hold(run: StepRun, why: string | null) {
+    const { waiting_for: was, ...rest } = this.store.stepRun(run.id)?.outputs ?? {};
+    if ((was ?? null) === why) return;
+    this.store.patchStepRun(run.id, { outputs: why ? { ...rest, waiting_for: why } : rest });
+    this.changed(run.item_id);
+  }
+
+  /** ENG-57: the maintainers closed the pull request without merging it. */
+  private async closedAbroad(item: Item, repo: string, url: string, signal: AbortSignal): Promise<StepResult> {
+    const d = this.openDecision(item, 'person', `closed:${url}`, `The maintainers of ${repo} closed ${url} without merging it. Finish the item, or send the work back with a comment that says what to change; Towercab then asks you before it opens a new pull request.`, ['finish', 'send_back'], { comment: { required_if: ['send_back'] } });
+    const closed = await this.waitDecision(d, signal);
+    if (closed.choice === 'finish') return { ok: true, outcome: 'finished', why: `The maintainers of ${repo} closed ${url}` };
+    return { ok: true, outcome: 'fail', why: `The maintainers of ${repo} closed ${url} without merging it. The owner says: ${closed.comment?.trim()}` };
+  }
+
   /** ENG-53, ENG-54: what a moved base means for a step that is about to run; null when it goes on. */
   private toldBase(run: StepRun, up: Up): StepResult | null {
     if (up.did === 'ask') return { ok: true, again: true };
@@ -2016,10 +2167,14 @@ export class Engine extends EventEmitter {
     return gitOut(dir, [...this.github.gitAuth(url.trim()), ...args], signal);
   }
 
-  private stepEnv(item: Item, repo: string, signal: AbortSignal, o: Pick<StepEnv, 'note' | 'save' | 'folder'>): StepEnv {
+  private stepEnv(item: Item, repo: string, signal: AbortSignal, o: Pick<StepEnv, 'note' | 'save' | 'folder' | 'hold'>): StepEnv {
     const workspace = item.workspace as string;
+    const fork = this.forkOf(item);
     return {
       api: this.github,
+      remote: fork ? 'fork' : 'origin',
+      head: fork ? `${fork.fork.split('/')[0]}:${item.branch}` : (item.branch as string),
+      foreign: !!fork,
       repo,
       branch: item.branch as string,
       base: item.base_branch,
@@ -2070,6 +2225,7 @@ export class Engine extends EventEmitter {
           this.store.patchStepRun(run.id, { outputs: { ...rest, ...(notes.size ? { last: [...notes].map(([n, t]) => `${n}: ${t}`).join('; ') } : {}) } });
           this.changed(item.id);
         },
+        hold: (why) => this.hold(run, why),
         save: (o) => {
           const all = (outputs().repositories ?? {}) as Record<string, RepoState>;
           this.store.patchStepRun(run.id, { outputs: { ...outputs(), repositories: { ...all, [r.name]: { ...all[r.name], ...o } } } });
@@ -2087,7 +2243,13 @@ export class Engine extends EventEmitter {
     }
     let r;
     if (gh.action === 'open_pull_request') {
-      r = await openAll(parts, (name) => this.pullRequestText(item, step, name));
+      const abroad = parts.filter((p) => p.env.foreign && p.commits);
+      if (abroad.some((p) => p.state.pushed !== p.head && !this.approvedPost(item, p.name, p.head))) return { ok: true, again: true };
+      r = await openAll(parts, (name) => {
+        const p = abroad.find((x) => x.name === name);
+        const post = p && this.approvedPost(item, name, p.head);
+        return post ? { title: post.title, body: post.body } : this.pullRequestText(item, step, name);
+      });
       if (r.outcome === 'pass') for (const p of parts) if (p.state.pull_request && !p.state.unchanged && p.state.merged !== p.state.pushed) this.event(item.id, 'pull_request', { url: p.state.pull_request, repo: p.name });
     } else {
       const why = notPushed(parts);
@@ -2100,7 +2262,9 @@ export class Engine extends EventEmitter {
           !this.hasChecks(item) || p.state.checked === p.state.pushed || this.merged.settled(item.id) || (approved && this.mergesUnchecked(p.state, skipped[p.name]))
             ? null
             : `The checks have not passed on ${p.state.pushed?.slice(0, 7)}, the commit Towercab pushed last in ${p.name}, and nobody skipped them. Send the item through its checks again (\`tcb op WI-${item.id} goto <checks step> --reason "<why>"\`), or drop it.`;
-        r = await mergeAll(parts, gh.method, refuse, (p) => this.event(item.id, 'merged', { url: p.state.pull_request, repo: p.name }));
+        const m = await mergeAll(parts, gh.method, refuse, (p) => this.event(item.id, 'merged', { url: p.state.pull_request, repo: p.name }));
+        if (m.outcome === 'closed') return this.closedAbroad(item, m.repo, m.url, signal);
+        r = m;
       }
     }
     this.store.patchStepRun(run.id, { outputs: { ...outputs(), ...r.outputs } });
@@ -2277,6 +2441,7 @@ export class Engine extends EventEmitter {
       `Item ${item.name} (WI-${item.id}), stage ${stage.id}, step ${step.id}. Workspace: ${item.workspace ?? '(none)'}.`,
       ...(item.repos.length ? [reposNote(item)] : []),
       ...this.upToDate.reviewNote(item, stage, step),
+      ...this.forks.note(item, step.actor ? wf.actors[step.actor] : undefined),
       `Read the full context with the tcb_context tool. When finished, call tcb_submit` +
         (outs.length ? ` with outputs ${outs.join(', ')}` : '') +
         (step.outcomes ? ` and an outcome (${step.outcomes.join(' | ')})` : '') +
@@ -2545,7 +2710,7 @@ export class Engine extends EventEmitter {
   }
 
   /** Settle an open decision. */
-  decide(decisionId: number, choice: string, comment?: string | null, more: Record<string, unknown> = {}): Decision {
+  decide(decisionId: number, choice: string, comment?: string | null, more: Record<string, unknown> = {}, texts?: { repo: string; title: string; body: string }[]): Decision {
     const d = this.store.decision(decisionId);
     if (!d) throw new Error(`no decision ${decisionId}`);
     if (d.status !== 'open') throw new Error(`decision ${decisionId} is already settled`);
@@ -2553,6 +2718,16 @@ export class Engine extends EventEmitter {
     const rule = d.data.comment as 'optional' | 'required' | { required_if: string[] } | undefined;
     const needComment = rule === 'required' || (typeof rule === 'object' && rule?.required_if?.includes(choice));
     if (needComment && !comment?.trim()) throw new Error(`a comment is required for '${choice}'`);
+    // ENG-57: what the person approves is posted as it stands
+    if (texts && Array.isArray(d.data.posts)) {
+      const posts = (d.data.posts as Post[]).map((p) => {
+        const t = texts.find((x) => x.repo === p.repo);
+        if (!t || (t.title === p.title && t.body === p.body)) return p;
+        if (!t.title.trim()) throw new Error(`The pull request for ${p.repo} needs a title.`);
+        return { ...p, title: t.title.trim(), body: t.body, edited: true };
+      });
+      this.store.patchDecision(d.id, { data: { ...d.data, posts } });
+    }
     this.store.closeDecision(d.id, choice, comment ?? null, this.now());
     const closed = this.store.decision(d.id) as Decision;
     this.event(d.item_id, 'decided', { decision: d.id, kind: d.kind, ref: d.ref, choice, comment: comment ?? null, ...more });

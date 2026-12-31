@@ -72,7 +72,7 @@ const HELP = `tcb [--home dir] [--json] <command>
   reload | status
   items [--section s] [--stage s] [--status s] [--all]    (--all: also items cancelled over a day ago)
   show <item>
-  create --title T [--key K] [--autonomy a2] [--label l] [--repo p] [--workflow w] [--source s] [--after item ...]
+  create --title T [--key K] [--autonomy a2] [--label l] [--repo p] [--workflow w] [--source s] [--where cloud|computer] [--after item ...]
                                                           (--repo a,b: several repositories, the main one first)
   create --line "a3 KEY title" [--after item ...]         (--after: starts when that item, or ticket without an item yet, is finished; may be repeated)
   sync <source> [--yes]                                   (close the tickets of items that ended; lists them and asks first)
@@ -439,7 +439,7 @@ export async function main(argv: string[]): Promise<number> {
       if (a.flags.line) body = { line: String(a.flags.line) };
       else {
         if (!a.flags.title) throw new Usage('create needs --title T or --line "a3 KEY title"');
-        body = { title: a.flags.title, key: a.flags.key, autonomy: a.flags.autonomy, labels: a.multi.label, repo: a.flags.repo, workflow: a.flags.workflow, source: a.flags.source };
+        body = { title: a.flags.title, key: a.flags.key, autonomy: a.flags.autonomy, labels: a.multi.label, repo: a.flags.repo, workflow: a.flags.workflow, source: a.flags.source, ...(a.flags.where === undefined ? {} : { fields: { where: String(a.flags.where) } }) };
       }
       // CLI-16
       if (a.multi.after) body.after = a.multi.after;

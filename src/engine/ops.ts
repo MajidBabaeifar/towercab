@@ -453,6 +453,7 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?:
   const approval = pick('approval');
   if (approval) return { section: 'your_move', reason: `waits for your approval (${approval.ref})` };
   const person = pick('person');
+  if (person?.ref.startsWith('closed:')) return { section: 'your_move', reason: 'the maintainers closed its pull request' };
   if (person) return { section: 'your_move', reason: decisionWhy(e, item) };
   const proposal = pick('proposal');
   if (proposal) return { section: 'your_move', reason: `confirm: ${String(proposal.prompt ?? proposal.ref).slice(0, 60)}` };
@@ -495,6 +496,7 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?:
   const queued = runs.find((r) => r.status === 'queued');
   if (queued) return { section: 'waiting', reason: `${queued.step} waits for a free slot${inLine(e.admission.ahead(item.id))}` };
   const running = runs.find((r) => r.status === 'running');
+  if (typeof running?.outputs.waiting_for === 'string') return { section: 'waiting', reason: running.outputs.waiting_for };
   if (running) return { section: 'agent_working', reason: command ?? `${running.step} running` };
   return { section: 'agent_working', reason: 'starting' };
 }
