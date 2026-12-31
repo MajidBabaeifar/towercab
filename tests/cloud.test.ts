@@ -174,6 +174,7 @@ test('cloud: a silent agent needs me, and is never shown as running', async () =
     assert.match(section(b, it.id).reason, /^build in the cloud has sent nothing for 1 h/);
     assert.match(d.prompt ?? '', /cannot tell which/);
     assert.equal(b.hub.describe(b.e.mustItem(it.id)).sessions.find((s) => s.cloud)?.glyph, 'needs_you');
+    assert.match(b.hub.describe(b.e.mustItem(it.id)).steps.at(-1)?.meaning ?? '', /^It waits for you/);
     b.e.decide(d.id, 'wait_longer');
     await until(() => section(b, it.id).section === 'agent_working', WAIT, 'working again');
     // a new commit counts as hearing from it, also while its card is open

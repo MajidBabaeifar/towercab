@@ -24,14 +24,19 @@
 //   slow:    { view | logs | merge: ms }: that call writes <state>.<name> and then takes this long
 // It writes the file only when something changes, so a test can change it while the fake only reads.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const file = process.env.FAKE_GH_STATE;
 const s = JSON.parse(readFileSync(file, 'utf8'));
 const args = process.argv.slice(2);
 let dirty = false;
-const save = () => dirty && writeFileSync(file, JSON.stringify(s, null, 2));
+// in one move: the test reads the file while this runs
+const save = () => {
+  if (!dirty) return;
+  writeFileSync(`${file}.${process.pid}`, JSON.stringify(s, null, 2));
+  renameSync(`${file}.${process.pid}`, file);
+};
 const opt = (name) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;

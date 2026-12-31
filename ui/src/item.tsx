@@ -272,9 +272,9 @@ function Value({ v }: { v: unknown }) {
   return typeof v === 'string' && v.length > 60 ? <Md text={v} /> : <span>{String(v)}</span>;
 }
 
-function Result({ r, item, far, now }: { r: StepView; item: string; far: boolean; now: number }) {
+function Result({ r, item, s, now }: { r: StepView; item: string; s?: SessionView; now: number }) {
   // finishing is no news: the sentence below says it (UI-33). Only what went wrong gets a badge.
-  const status = r.status === 'passed' ? (r.outcome && r.outcome !== 'pass' ? words(r.outcome) : null) : words(r.status);
+  const status = r.status === 'passed' ? (r.outcome && r.outcome !== 'pass' ? words(r.outcome) : null) : quiet(s) && !r.ended_at ? 'waits for you' : words(r.status);
   // what a step did in each repository is in the header (UI-27)
   const outs = Object.entries(r.outputs).filter(([k]) => k !== 'outcome' && k !== 'repositories');
   return (
@@ -287,7 +287,7 @@ function Result({ r, item, far, now }: { r: StepView; item: string; far: boolean
         {r.attempt > 1 && <span class="muted">try {r.attempt}</span>}
         <span class="muted">{r.ended_at ? `${ago(r.ended_at, now)}, took ${age(r.started_at, r.ended_at).replace('now', 'under a minute')}` : `started ${ago(r.started_at, now)}`}</span>
         <span class="spacer" />
-        {r.session && <a href={`#/${item}/agents/${r.session}`}>{far ? 'Open agent' : 'Open terminal'}</a>}
+        {r.session && <a href={`#/${item}/agents/${r.session}`}>{s?.cloud ? 'Open agent' : 'Open terminal'}</a>}
       </header>
       {outs.map(([name, value]) => {
         const o = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -492,7 +492,7 @@ function Overview({ d, now, since, reload }: { d: Detail; now: number; since: nu
                 {!isOpen && rs.length > 1 && <span class="muted">{rs.length} steps</span>}
                 {!isOpen && bad && <span class="badge bad">Failed</span>}
               </button>
-              {isOpen && rs.slice().reverse().map((r) => <Result r={r} item={d.id} far={!!d.sessions.find((s) => s.id === r.session)?.cloud} now={now} />)}
+              {isOpen && rs.slice().reverse().map((r) => <Result r={r} item={d.id} s={d.sessions.find((s) => s.id === r.session)} now={now} />)}
             </div>
           );
         })}
@@ -658,6 +658,9 @@ function roleText(s: SessionView): string {
   return words(s.role);
 }
 
+/** AGT-18: a cloud agent that needs you is never shown as running; nobody here knows whether it is. */
+const quiet = (s?: SessionView) => !!s?.cloud && s.glyph === 'needs_you';
+
 /** UI-58: sessions nobody stopped, which only their own page can. */
 function OldSessions({ urls }: { urls: string[] }) {
   return (
@@ -675,6 +678,8 @@ function OldSessions({ urls }: { urls: string[] }) {
   );
 }
 
+const cloudText = (s: SessionView) => (quiet(s) ? "In Claude's cloud" : s.live ? "Runs in Claude's cloud" : "Ran in Claude's cloud");
+
 /** UI-58: a cloud agent has no terminal here: where it works, and what Towercab sent it. */
 function CloudAgent({ s, now }: { s: SessionView; now: number }) {
   const [sent, setSent] = useState<{ ts: number; text: string }[] | null>(null);
@@ -691,7 +696,7 @@ function CloudAgent({ s, now }: { s: SessionView; now: number }) {
     <div class="cloud-agent">
       <div class="facts">
         <b>{s.name}</b>
-        <span>{s.live ? "Runs in Claude's cloud" : "Ran in Claude's cloud"}</span>
+        <span>{cloudText(s)}</span>
         <span class="muted">Last heard from {ago(c.heard_at, now)}</span>
         {c.url && (
           <a href={c.url} target="_blank" rel="noreferrer">
@@ -704,7 +709,7 @@ function CloudAgent({ s, now }: { s: SessionView; now: number }) {
       {err && <div class="act-err">{err}</div>}
       {sent?.map((m, i) => (
         <section class="block">
-          <h2>{i === 0 ? 'Task' : 'Message'}</h2>
+          <h2>{i === 0 ? 'Instructions' : 'Message'}</h2>
           <span class="muted">Sent {ago(m.ts, now)}</span>
           <Fold lines={12}>
             <Md text={m.text} />
@@ -735,8 +740,8 @@ function Agents({ d, session, now, reload }: { d: Detail; session?: string; now:
               <div>
                 <div class="agent-n">{s.name}</div>
                 <div class="muted">{roleText(s)}</div>
-                <div class="muted">{s.live ? `Running ${age(s.started_at, now).replace('now', 'since just now')}` : s.ended_at ? `Ended ${ago(s.ended_at, now)}` : s.glyph === 'asleep' ? 'Asleep' : 'Ended'}</div>
-                {s.cloud && <div class="muted">In Claude's cloud</div>}
+                <div class="muted">{quiet(s) ? 'Waits for you' : s.live ? `Running ${age(s.started_at, now).replace('now', 'since just now')}` : s.ended_at ? `Ended ${ago(s.ended_at, now)}` : s.glyph === 'asleep' ? 'Asleep' : 'Ended'}</div>
+                {s.cloud && <div class="muted">{cloudText(s)}</div>}
                 {s.sandboxed && <div class="muted">Sandboxed</div>}
               </div>
             </a>
@@ -753,7 +758,7 @@ function Agents({ d, session, now, reload }: { d: Detail; session?: string; now:
       {chosen ? (
         <div class="agent-main">
           {/* a question asked through tcb shows only as a folded line in the terminal: say it in full here */}
-          {d.attention?.kind === 'question' && d.attention.session === chosen.id && (
+          {((d.attention?.kind === 'question' && d.attention.session === chosen.id) || (d.attention?.kind === 'cloud' && quiet(chosen))) && (
             <div class="agent-ask">
               <NeedsCard d={d} now={now} onDone={reload} />
             </div>

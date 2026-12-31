@@ -627,7 +627,8 @@ export class Hub {
       carried: shownCarried(item.carried),
       progress: this.e.progress(item),
       steps: runs.slice(-60).map((r) => ({
-          meaning: runMeaning(wf, item, trail, runs, r),
+          // AGT-18: a cloud agent that needs you is not called running
+          meaning: sessions.some((s) => s.id === r.session_id && s.cloud && s.glyph === 'needs_you') && r.ended_at === null ? `It waits for you; ${stageTitle(wf, r.stage)} goes on when it finishes.` : runMeaning(wf, item, trail, runs, r),
           id: r.id,
           stage: r.stage,
           stage_title: stageTitle(wf, r.stage),

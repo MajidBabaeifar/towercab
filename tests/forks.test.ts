@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -89,7 +89,10 @@ flows:
       return boot(home, { engine: { github: new GhCli([process.execPath, resolve('tests/fake-gh.mjs')]), githubUrl: `file://${remotes}` } });
     },
     state: () => JSON.parse(readFileSync(file, 'utf8')),
-    set: (patch) => writeFileSync(file, JSON.stringify({ ...h.state(), ...patch })),
+    set: (patch) => {
+      writeFileSync(`${file}.t`, JSON.stringify({ ...h.state(), ...patch }));
+      renameSync(`${file}.t`, file);
+    },
     git: (repo, ...args) => execFileSync('git', ['--git-dir', join(remotes, `${repo}.git`), ...args], { encoding: 'utf8' }).trim(),
     commit(repo, branch, name, text) {
       const w = mkdtempSync(join(root, 'work-'));
