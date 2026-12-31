@@ -192,8 +192,11 @@ wrong. Only you can move the work here.
   a folder is the first thing to try when this is built. If it does not work, the build stops and you decide.
 - The flow's scripts still run here, as the flow owner's code, in that folder, where they find no project
   files to run. A script that needs them fails with a sentence that says so.
-- An item with some agents here and some in the cloud gets its checkout and setup only when the first agent
-  that was set to run here starts.
+- An item with some agents here and some in the cloud gets its checkout and setup only when the first step
+  whose agent was set to run here starts.
+- The coordinator and its helpers never cause a checkout or setup, also with `coordinator.start: always`, which
+  starts one with every item (AGT-9). Until a step brings the checkout, they work in the git folder without
+  the project's files and read the code through git.
 - When an agent cannot work in the cloud (WF-46), or its session cannot start, is lost or stays silent, the item
   asks you (AGT-17, AGT-18). `Run on this computer` is one of the choices and says that the project's code will
   then run here. A retry, a time limit, an autonomy level or a remembered answer never chooses it.
@@ -201,7 +204,8 @@ wrong. Only you can move the work here.
   texts of AGT-19. The session gets the code from GitHub. Towercab never uses `/web-setup`, which gives
   Anthropic the `gh` sign-in.
 - To be verified by tests: a project with a setup command, git hooks, filters and Claude hooks that each
-  leave a mark leaves none, through a whole item and through each failure; no variable or key in what is sent.
+  leave a mark leaves none, through a whole item and through each failure, with the coordinator on demand and
+  with `start: always`; no variable or key in what is sent.
 
 ## Out of scope
 

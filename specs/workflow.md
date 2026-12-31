@@ -639,8 +639,10 @@ work on this computer, as before.
   too unless its file says `where: computer`.
 - An item set to `cloud` whose flow has such an agent stops before its first step and names the agent. It never
   works here by itself: you choose `Run on this computer` for that agent, which says that the project's code will
-  then run here (SAF-10), or cancel the item. The coordinator always works on this computer, and starts only
-  when you ask for it (AGT-9).
+  then run here (SAF-10), or cancel the item.
+- The coordinator and its helpers always work on this computer, whatever `where` says, and start as
+  `coordinator.start` says (AGT-9). They are not agents of a step: they never count as an agent that was set to
+  run here (SAF-10).
 - In the cloud `network`, `sandbox`, `keep_env`, `caches`, `may_push` and `allowed_commands` have no effect:
   Claude's cloud settings decide there. `tcb validate` says so for an agent that has both.
 - An item needs exactly one repository, on GitHub, for the cloud. One with several stops before its first step
