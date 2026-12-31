@@ -16,7 +16,7 @@ const MOVED = /^(goto |reopen: |reroute |repository set$|the base moved, so the 
 /** decisions closed without the person (WF-16, ENG-17, ENG-15) */
 const AUTO = /^(autonomy |remembered answer$|standing order$)/;
 /** what the person answers that goes beyond an approval (MET-40) */
-const HELP_KINDS = new Set(['person', 'question', 'held', 'talk', 'proposal']);
+const HELP_KINDS = new Set(['person', 'question', 'held', 'talk', 'proposal', 'cloud']);
 /** a gap this short before a session starts is the start itself, not a queue */
 const START_MS = 5000;
 

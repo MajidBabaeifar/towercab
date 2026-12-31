@@ -155,6 +155,11 @@ function serial<T>(key: string, task: () => Promise<T>, signal?: AbortSignal): P
   });
 }
 
+/** AGT-18: brings branches of a session into the cache, from where they are pushed to. */
+export function fetchInto(cache: string, from: string, auth: string[], refspecs: string[], o: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<string> {
+  return serial(cache, () => gitAsync(['-c', 'core.hooksPath=/dev/null', ...auth, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', from, ...refspecs], cache, o), o.signal);
+}
+
 /** Work on a cache folder in turn with the fetches of it. */
 export const withRepo = <T>(cache: string, task: () => Promise<T>, signal?: AbortSignal): Promise<T> => serial(cache, task, signal);
 

@@ -257,6 +257,7 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
         // a new attempt from this step
         const last = e.store.lastStepRun(id, args[0], item.stage);
         if (last?.status === 'passed') e.store.patchStepRun(last.id, { status: 'cancelled' });
+        e.cloud.restarted(item, args[0]);
         e.store.patchItem(id, { status: 'active', blocked_reason: null, step_idx: idx }, now());
         log();
       });
@@ -462,6 +463,8 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?:
   const question = open.find((d) => d.kind === 'question' && d.data.relayed && (!only || d.data.from === only));
   if (question) return { section: 'your_move', reason: `agent asks: ${String(question.prompt).slice(0, 60)}` };
   if (item.ask) return { section: 'your_move', reason: `asks: ${item.ask.slice(0, 60)}` };
+  const cloud = pick('cloud');
+  if (cloud && !only) return { section: 'your_move', reason: String(cloud.data.reason) };
   const runs = e.store.activeStepRuns(item.id).filter((r) => !only || r.session_id === only);
   const wf = e.flow(item.version_id);
   let command: string | null = null;
@@ -472,6 +475,8 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?:
     // ENG-18: the coordinator leads the interview in its own terminal
     if (r.stage === INTERVIEW_STAGE && (s?.role === 'coordinator' || r.session_id === coordinatorId(item.id)))
       return { section: 'your_move', reason: s && e.sessions.get(s.id) ? 'the coordinator interviews you before work starts' : 'a few details are needed before work starts' };
+    const far = r.session_id ? e.cloud.of(r.session_id) : undefined;
+    if (far && r.status === 'running') command ??= e.cloud.reason(far);
     const patterns = (s?.flags.prompt_patterns as string[] | undefined) ?? [];
     if (live && atPrompt(live, patterns)) return { section: 'your_move', reason: withAsk(`${r.step} waits for a permission`, live.screen()) };
     // ENG-24: before your first word, and again each time the agent has stopped writing
@@ -494,7 +499,7 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?:
   const wait = pick('wait');
   if (wait) return wait.data.on === 'person' ? { section: 'waiting', reason: `waits for ${wait.ref}` } : { section: 'agent_working', reason: `polling ${wait.ref}${wait.data.last ? `, last said: ${wait.data.last}` : ''}` };
   const queued = runs.find((r) => r.status === 'queued');
-  if (queued) return { section: 'waiting', reason: `${queued.step} waits for a free slot${inLine(e.admission.ahead(item.id))}` };
+  if (queued) return { section: 'waiting', reason: `${queued.step} waits for a free slot${e.cloud.queued(item.id) ? ' in the cloud' : ''}${inLine(e.cloud.queued(item.id) ? e.cloud.places.ahead(item.id) : e.admission.ahead(item.id))}` };
   const running = runs.find((r) => r.status === 'running');
   if (typeof running?.outputs.waiting_for === 'string') return { section: 'waiting', reason: running.outputs.waiting_for };
   if (running) return { section: 'agent_working', reason: command ?? `${running.step} running` };

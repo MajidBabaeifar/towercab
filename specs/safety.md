@@ -1,6 +1,6 @@
 # Safety
 
-Status: Live, except SAF-10 (Draft)
+Status: Live
 Prefix: SAF
 
 ## Purpose
@@ -183,13 +183,13 @@ addresses, and asks for a key that can read the figures and do nothing else.
 When an agent works in the cloud, nothing of the project runs on your computer, also when something goes
 wrong. Only you can move the work here.
 
-- Draft: agreed, not built.
 - An item whose agents all run in the cloud gets a workspace without the project's files: a git folder with
   the branch and its history, nothing checked out. `repos.<name>.setup` (REPO-6) does not run. Comparing,
   combining with the base and the Changes view use git alone, with hooks and filters off.
-- Claude Code is started and messaged from that folder too. In a checkout it would read the project's own
-  `.claude` settings and could run its hooks here. The trial started from a checkout, so starting from such
-  a folder is the first thing to try when this is built. If it does not work, the build stops and you decide.
+- Claude Code is started and messaged from a launch folder of its own, `run/ws/WI-<n>.cloud`: a git folder on the
+  session's branch, with nothing checked out, whose `origin` is the repository the session works in. In a
+  checkout Claude Code would read the project's own `.claude` settings and could run its hooks here, and the
+  workspace becomes a checkout once an agent works here. It goes when the item ends.
 - The flow's scripts still run here, as the flow owner's code, in that folder, where they find no project
   files to run. A script that needs them fails with a sentence that says so.
 - An item with some agents here and some in the cloud gets its checkout and setup only when the first step
@@ -203,9 +203,12 @@ wrong. Only you can move the work here.
 - Towercab sends no sign-in, environment variable (`keep_env` included) or file from this computer, only the
   texts of AGT-19. The session gets the code from GitHub. Towercab never uses `/web-setup`, which gives
   Anthropic the `gh` sign-in.
-- To be verified by tests: a project with a setup command, git hooks, filters and Claude hooks that each
-  leave a mark leaves none, through a whole item and through each failure, with the coordinator on demand and
-  with `start: always`; no variable or key in what is sent.
+- Verified by: `cloud safety: nothing of the project runs here through a whole item, whoever coordinates`,
+  `cloud safety: nothing of the project runs here through any failure, and only I move the work here`,
+  `cloud safety: a retry, a level or a passed time limit never brings the work here`,
+  `cloud safety: with some agents here, the files come with the first of them`,
+  `cloud safety: a script that needs the project's files says why it cannot have them`,
+  `cloud safety: no sign-in, variable or key is in what is sent, and the history keeps what was`
 
 ## Out of scope
 

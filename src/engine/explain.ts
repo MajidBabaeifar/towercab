@@ -86,7 +86,7 @@ function short(s: string, n = 140): string {
 /** UI-11: what needs the person, in a form the page can answer from: a headline, the text behind
  * it, the buttons to press and whether a written reply is taken. */
 export interface Attention {
-  kind: 'blocked' | 'prompt' | 'approval' | 'person' | 'proposal' | 'held' | 'question' | 'ask' | 'interview' | 'talk' | 'idle' | 'other';
+  kind: 'blocked' | 'prompt' | 'approval' | 'person' | 'proposal' | 'held' | 'question' | 'ask' | 'interview' | 'talk' | 'idle' | 'cloud' | 'other';
   what: string;
   who: string;
   why: string | null;
@@ -103,6 +103,8 @@ export interface Attention {
   said?: string | null;
   /** ENG-16: the fields of the interview form */
   fields: InterviewField[];
+  /** UI-58: the page of the session in Claude's cloud */
+  url?: string | null;
 }
 
 /** ENG-16: one thing the interview needs, with the choices when there are only so many. */
@@ -122,8 +124,8 @@ export interface AttentionInput {
   ask: string | null;
   stage_title: string;
   context: EntryContext;
-  open: { id: number; kind: string; ref: string; prompt: string | null; relayed: boolean; by: string | null; choices: string[]; labels: Record<string, string>; comment: unknown; from_session?: string | null }[];
-  sessions: { id: string; role: string; name: string; glyph: string }[];
+  open: { id: number; kind: string; ref: string; prompt: string | null; relayed: boolean; by: string | null; choices: string[]; labels: Record<string, string>; comment: unknown; from_session?: string | null; title?: string; url?: string | null }[];
+  sessions: { id: string; role: string; name: string; glyph: string; cloud?: unknown }[];
   /** ENG-16: what the interview still needs, when the item is in it */
   interview?: InterviewField[];
   /** WF-27: why the form asks again, for example a repository name that matched nothing */
@@ -153,7 +155,7 @@ export function attentionOf(a: AttentionInput): Attention | null {
   const ticket = a.open.find((o) => o.kind === 'ticket');
   if (ticket) return { ...base, ...buttons(ticket), kind: 'person', what: 'Its ticket was closed. Keep working?', who: 'the ticket', why: ticket.prompt };
   if (a.status === 'blocked') return { ...base, kind: 'blocked', what: 'This item is blocked', who: about, why: a.blocked_reason };
-  const waiting = a.sessions.find((s) => s.glyph === 'needs_you');
+  const waiting = a.sessions.find((s) => s.glyph === 'needs_you' && !s.cloud);
   if (waiting) {
     const ask = a.reason.includes(': ') ? a.reason.slice(a.reason.indexOf(': ') + 2) : null;
     return { ...base, kind: 'prompt', what: `${waiting.name} asks for permission in its terminal`, who: waiting.name, why: ask, session: waiting.id };
@@ -174,6 +176,12 @@ export function attentionOf(a: AttentionInput): Attention | null {
   const question = a.open.find((o) => o.kind === 'question' && o.relayed);
   if (question) return { ...base, kind: 'question', what: `A question from ${question.ref}`, who: question.ref, why: question.prompt, session: question.from_session ?? null, decision: question.id, reply: true };
   if (a.ask) return { ...base, kind: 'ask', what: 'The coordinator has a question', who: 'the coordinator', why: a.ask, session: a.sessions.find((s) => s.role === 'coordinator')?.id ?? null, reply: true };
+  const cloud = pick('cloud');
+  if (cloud) {
+    // nothing here is the obvious answer, so none is filled in for the person
+    const b = buttons(cloud);
+    return { ...base, ...b, choices: b.choices.map((x) => ({ ...x, primary: false })), kind: 'cloud', what: cloud.title ?? 'The cloud agent needs you', who: about, why: cloud.prompt, session: cloud.from_session ?? null, url: cloud.url ?? null };
+  }
   const coord = a.sessions.find((s) => s.role === 'coordinator');
   if (a.interview?.length)
     return { ...base, kind: 'interview', what: 'A few details before work starts', who: 'the flow', why: a.interview_note ?? null, session: coord?.id ?? null, fields: a.interview };
@@ -272,6 +280,16 @@ const mergedText = (urls: unknown) => (((urls as string[] | undefined) ?? []).le
 const codeList = (v: unknown) => ((v as string[] | undefined) ?? []).map((x) => `- ${x}`).join('\n') || null;
 
 /** UI-20: the item's history as sentences a person can skim; bookkeeping events are left out. */
+const CLOUD_TROUBLE: Record<string, string> = {
+  not_started: 'did not start in the cloud',
+  silent: 'has been silent in the cloud',
+  gone: 'has lost its cloud session',
+  unsent: 'could not be sent a message in the cloud',
+  unfit: 'made commits in the cloud that do not fit this item',
+  invalid: 'keeps sending a report from the cloud that is not valid',
+  unreachable: 'could not be followed, because GitHub did not answer',
+};
+
 export function activityOf(wf: Workflow, events: { id: number; ts: number; type: string; data: unknown }[], names: (session: string) => string): Activity[] {
   const out: Activity[] = [];
   for (const ev of events) {
@@ -401,6 +419,27 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         if (text) add('you', 'answered the coordinator', 'you', text);
         break;
       }
+      case 'fork_asked':
+        add('tcb', `Asked GitHub for your fork of ${str('original')}`);
+        break;
+      case 'fork':
+        add('tcb', `Works in your fork ${str('fork')}, because you may not push to ${str('original')}`);
+        break;
+      case 'cloud_started':
+        add(str('step'), "started in Claude's cloud", 'plain', str('url') || null);
+        break;
+      case 'cloud_sent':
+        add('tcb', d.first ? `Sent ${str('step')} its task in the cloud` : `Sent ${str('step')} a message in the cloud`, 'plain', str('text'));
+        break;
+      case 'cloud_trouble':
+        add(str('step'), CLOUD_TROUBLE[str('why')] ?? 'needs you', 'bad', str('text') || null);
+        break;
+      case 'cloud_here':
+        add('you', `moved ${joinAnd((d.agents as string[]) ?? [])} to this computer`, 'you');
+        break;
+      case 'cloud_files':
+        add('tcb', `Files that ${str('step')} made outside git, such as pictures, stayed in the cloud`, 'plain', str('url') || null);
+        break;
       case 'talk_required':
         add(str('step'), 'wants to talk it through with you', 'ask');
         break;

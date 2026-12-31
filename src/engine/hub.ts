@@ -14,6 +14,7 @@ import { saidOf, usageOf, type Said, type Usage } from '../usage.ts';
 import { cleanTyped, menuPick, newTyping, readTyped, type Typing } from '../util/typed.ts';
 import { shownCarried, shownOutputs } from './base.ts';
 import { coordinatorId, type Engine } from './engine.ts';
+import { CLOUD_LABELS } from './cloud.ts';
 import { activityOf, attentionOf, choiceLabels, entryContext, informLine, informText, linksOf, pullRequestIn, relayedText, runMeaning, stageTitle, summaryOf } from './explain.ts';
 import { afterOf, isWaiting, pendingOf, waitedBy } from './order.ts';
 import { atPrompt, bottomRows, OpError, runOp, sectionOf, stepsNoLongerAsked, type OpAction, type Section } from './ops.ts';
@@ -464,10 +465,12 @@ export class Hub {
     const row = this.e.store.session(sid);
     const body = text.trim();
     if (!row || !body) throw new OpError(400, 'nothing to send');
-    if (!this.e.sessions.get(sid)) throw new OpError(409, `${row.name} is not running, so it cannot read a message`);
+    const cloud = this.e.cloud.of(sid);
+    if (cloud ? !this.e.cloud.listens(cloud) : !this.e.sessions.get(sid)) throw new OpError(409, `${row.name} is not running, so it cannot read a message`);
     const now = this.e.now();
     // a whole message, not someone mid-sentence: it must not hold back an agent that is finishing (ENG-6)
-    this.e.sessions.type(sid, body.includes('\n') ? `\x1b[200~${body}\x1b[201~` : body);
+    if (cloud) this.e.cloud.tell(cloud, body);
+    else this.e.sessions.type(sid, body.includes('\n') ? `\x1b[200~${body}\x1b[201~` : body);
     this.e.store.patchSession(sid, { last_input_at: now });
     this.e.store.addOwnerPrompt(sid, body.replace(/\s+/g, ' '), now);
     if (row.item_id === null) return;
@@ -497,7 +500,7 @@ export class Hub {
       return { to: 'coordinator' };
     }
     // nothing asked: the message goes to the agent working on the item now
-    const run = this.e.store.activeStepRuns(item.id).find((r) => r.session_id && this.e.sessions.get(r.session_id));
+    const run = this.e.store.activeStepRuns(item.id).find((r) => r.session_id && (this.e.sessions.get(r.session_id) || this.e.cloud.of(r.session_id)));
     if (!run?.session_id) throw new OpError(409, `WI-${item.id} has no question open and no agent running`);
     this.tell(run.session_id, text);
     return { to: this.e.store.session(run.session_id)?.name ?? run.session_id };
@@ -527,11 +530,13 @@ export class Hub {
       ref: d.ref,
       prompt: d.prompt,
       choices: d.choices,
-      labels: d.stage ? choiceLabels(wf, d.stage, d.kind, d.choices, (d.data.map as Record<string, string>) ?? {}) : {},
+      labels: d.kind === 'cloud' ? CLOUD_LABELS : d.stage ? choiceLabels(wf, d.stage, d.kind, d.choices, (d.data.map as Record<string, string>) ?? {}) : {},
       comment: d.data.comment ?? null,
       relayed: !!d.data.relayed,
       from: (d.data.from as string | undefined) ?? null,
-      from_session: d.kind === 'question' ? ((d.data.from as string | undefined) ?? null) : null,
+      title: d.data.title as string | undefined,
+      url: d.data.url as string | undefined,
+      from_session: d.kind === 'question' || d.kind === 'cloud' ? ((d.data.from as string | undefined) ?? null) : null,
       by: d.data.by ? (this.e.store.session(String(d.data.by))?.name ?? String(d.data.by)) : null,
     }));
     const stageTitleNow = stageTitle(wf, item.stage);
@@ -733,10 +738,12 @@ export class Hub {
   /** A session for the UI: state glyph, labels, live or not (UI-5). */
   sessionView(s: SessionRow) {
     const live = this.e.sessions.get(s.id);
+    const cloud = this.e.cloud.of(s.id);
     const now = this.e.now();
     let state: 'working' | 'needs_you' | 'idle' | 'done' | 'asleep' | 'crashed' = 'done';
     if (s.state === 'hibernated') state = 'asleep';
     else if (s.state === 'crashed') state = 'crashed';
+    else if (cloud && this.e.cloud.goesOn(s)) state = cloud.state === 'asks' || cloud.trouble ? 'needs_you' : 'working';
     else if (live) {
       const patterns = (s.flags.prompt_patterns as string[] | undefined) ?? [];
       if (atPrompt(live, patterns)) state = 'needs_you';
@@ -748,7 +755,9 @@ export class Hub {
       name: s.name,
       state: s.state,
       glyph: state,
-      live: !!live,
+      live: !!live || (!!cloud && this.e.cloud.listens(cloud)),
+      // UI-58: only for an agent in Claude's cloud
+      cloud: this.e.cloud.view(s.id) ?? undefined,
       adapter: s.adapter,
       actor: s.actor,
       permissions: (s.flags.permissions as string | undefined) ?? null,
@@ -841,8 +850,10 @@ export class Hub {
         const raw = String(args.text ?? '');
         const text = `[from ${row.name}] ${raw}`;
         const keys = args.keys === true;
+        const cloud = e.cloud.of(target.id);
         if (keys && !e.sessions.get(target.id)) throw new OpError(409, `session ${target.id} is not running`);
-        if (e.sessions.get(target.id)) {
+        if (cloud && e.cloud.listens(cloud)) e.cloud.tell(cloud, raw);
+        else if (e.sessions.get(target.id)) {
           if (keys) e.sessions.write(target.id, raw);
           else e.sessions.type(target.id, text);
         }
@@ -865,10 +876,7 @@ export class Hub {
         const item = row.item_id ? e.mustItem(row.item_id) : this.itemArg(row, args.item);
         const q = String(args.question ?? '');
         if (row.role === 'step') {
-          const host = e.global().coordinator;
-          const due = host ? e.now() + e.clock.ms(host.relay_timeout) : e.now();
-          const d = e.store.addDecision({ item_id: item.id, kind: 'question', stage: item.stage, visit: null, entry: item.entry, ref: row.name, prompt: q, choices: [], data: { from: sid }, created_at: e.now(), due_at: due });
-          e.event(item.id, 'child_question', { decision: d.id, from: sid, question: q });
+          e.childQuestion(item, row, q);
           return { ok: true, message: 'asked; the answer will be typed into this session' };
         }
         await runOp(e, item.id, { action: 'ask', args: [q], reason: 'agent asks the owner', by: sid });

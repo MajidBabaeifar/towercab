@@ -127,6 +127,7 @@ if (a === 'api' && b === 'graphql') {
     const fork = s.forks?.[repo];
     if (fork && s.forkAfter > 0) {
       s.forkAfter--;
+      dirty = true;
       out(JSON.stringify({ data: { repository: { forks: { nodes: [] } } } }));
     }
     out(JSON.stringify({ data: { repository: { forks: { nodes: [{ nameWithOwner: `someone/${repo.split('/')[1]}` }, ...(fork ? [{ nameWithOwner: fork }] : [])] } } } }));

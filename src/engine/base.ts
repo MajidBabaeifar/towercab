@@ -48,7 +48,8 @@ export const shownCarried = ({ base: _, on_github: __, ...rest }: Record<string,
 
 /** Puts the branch on top of `base` when they combine without a conflict; otherwise it stays as it was. A
  * branch with merges of its own gets one more, because a rebase would drop what they resolved. */
-export async function combine(dir: string, branch: string, base: string, head: string): Promise<Combined> {
+/** `cloud`: an agent of the item works in the cloud, so the branch only ever grows by a merge (AGT-17); `bare`: git does it without the project's files (SAF-10). */
+export async function combine(dir: string, branch: string, base: string, head: string, o: { cloud?: boolean; bare?: boolean } = {}): Promise<Combined> {
   const run = (...args: string[]) => gitOut(dir, args);
   const say = async (...args: string[]) => (await run(...args)).trim();
   if (await run('merge-base', '--is-ancestor', base, head).then(() => true, () => false)) return { did: 'nothing' };
@@ -65,10 +66,26 @@ export async function combine(dir: string, branch: string, base: string, head: s
     return { did: 'left', why: `the workspace has ${one ? 'a file' : 'files'} without a commit that the base has too`, todo: `Commit, rename or remove ${joinAnd(loose.slice(0, 10))}${loose.length > 10 ? ` and ${loose.length - 10} more` : ''}.` };
   }
   const both = (await files(head)).filter((f) => theirs.has(f));
-  const merges = !!(await say('rev-list', '--merges', '-n', '1', `${base}..${head}`));
+  const merges = o.cloud || !!(await say('rev-list', '--merges', '-n', '1', `${base}..${head}`));
   const [name, email] = (await say('log', '-1', '--format=%cn%n%ce', head)).split('\n');
   // hooks come from the repository and would run outside the agents' sandbox; the rest are the person's git settings
   const settings = ['core.hooksPath=/dev/null', 'rerere.enabled=false', 'rebase.autoStash=false', 'rebase.autoSquash=false', 'rebase.updateRefs=false', 'rebase.rebaseMerges=false', 'merge.autoStash=false', `user.name=${name}`, `user.email=${email}`];
+  if (o.bare) {
+    // without the project's attributes, which can name programs of the person's git settings to merge with
+    const none = await say('hash-object', '-t', 'tree', '/dev/null');
+    const plain = [`--attr-source=${none}`, ...settings.flatMap((s) => ['-c', s])];
+    let tree: string;
+    try {
+      tree = (await say(...plain, 'merge-tree', '--write-tree', '--no-messages', head, base)).split('\n')[0];
+    } catch (e) {
+      // 1 says conflict; anything else is git in trouble
+      if ((e as { code?: unknown }).code === 1) return { did: 'conflict' };
+      throw e;
+    }
+    const next = await say(...plain, 'commit-tree', tree, '-p', head, '-p', base, '-m', `Merge ${base.slice(0, 12)} into ${branch}`);
+    await run(...plain, 'reset', '--quiet', '--hard', next);
+    return { did: 'combined', head: next, both };
+  }
   const how = merges ? 'merge' : 'rebase';
   try {
     await run(...settings.flatMap((s) => ['-c', s]), ...(merges ? ['merge', '--no-edit', '--no-ff', base] : ['rebase', base]));
@@ -76,7 +93,7 @@ export async function combine(dir: string, branch: string, base: string, head: s
     const open = await say('diff', '--name-only', '--diff-filter=U').catch(() => '');
     await run(how, '--abort').catch(() => '');
     if ((await say('rev-parse', 'HEAD')) !== head) throw e;
-    return open ? { did: 'conflict' } : { did: 'left', why: 'git could not combine the two', todo: 'Rebase the branch in the workspace to see why.', git: (e as Error).message };
+    return open ? { did: 'conflict' } : { did: 'left', why: 'git could not combine the two', todo: `${merges ? 'Merge the base into' : 'Rebase'} the branch in the workspace to see why.`, git: (e as Error).message };
   }
   return { did: 'combined', head: await say('rev-parse', 'HEAD'), both };
 }
@@ -292,7 +309,7 @@ export class UpToDate {
     } else if (how === 'merge') return nothing;
 
     this.under(item, c.name, { from: head });
-    const r = await combine(c.dir, item.branch as string, base, head);
+    const r = await combine(c.dir, item.branch as string, base, head, { cloud: this.e.cloud.has(item), bare: !!item.bare });
     if (r.did === 'combined') {
       this.under(item, c.name, { from: head, to: r.head });
       // kept before the push, so a restart cannot lose that the person has to be asked again
@@ -314,7 +331,7 @@ export class UpToDate {
     this.under(item, c.name);
     if (r.did === 'left') this.tell(item, c, base, 'left', { why: r.why, ...(r.todo ? { todo: r.todo } : {}), ...(r.git ? { git: r.git } : {}) });
     if (r.did === 'combined') return { did: 'combined', both: r.both };
-    if (r.did === 'conflict') return { did: 'conflict', why: conflictText(s.pull_request ?? 'This branch', c.at.base_branch, c.name) };
+    if (r.did === 'conflict') return { did: 'conflict', why: conflictText(s.pull_request ?? 'This branch', c.at.base_branch, c.name, this.e.cloud.has(item)) };
     return nothing;
   }
 

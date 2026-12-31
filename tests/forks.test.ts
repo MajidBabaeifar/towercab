@@ -147,7 +147,7 @@ test('forks: a repository the sign-in may push to is worked on as before', async
 });
 
 test('forks: a project without push rights gets a fork, and nothing reaches the original', async () => {
-  const h = flow({ forkAfter: 2 });
+  const h = flow({ forkAfter: 1 });
   const before = h.git('them/lib', 'for-each-ref');
   await run(h, async (b) => {
     const it = create(b);

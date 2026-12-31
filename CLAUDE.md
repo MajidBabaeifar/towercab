@@ -41,6 +41,9 @@ The command is `tcb`. Earlier versions: branch `v3` (pipeline with live deploy c
   `src/engine/github-watch.ts` and `facts-poller.ts` bring in what happens outside; `merged.ts` takes a merge on
   GitHub as the person's approval. `src/engine/tickets.ts`
   tells a source's plugin what happened to its items, and lets items follow their tickets.
+- `src/engine/cloud.ts` runs a step's agent in Claude's cloud (what it is told and what its report may hold:
+  `cloud-text.ts`; which agents: `src/config/where.ts`). `src/engine/forks.ts` is for projects that are not the
+  person's: the fork, their rules.
 - `src/server/server.ts` is the local HTTP and WebSocket API. `src/cli/` is the `tcb` command.
 - `ui/src/` is the page (Preact): `main.tsx` the shell, `home.tsx` Today, `item.tsx` one item,
   `needs.tsx` the card that takes answers. `desktop/` is the window of `tcb app`.

@@ -56,7 +56,14 @@ export interface WorkspaceSpec {
   baseBranch: string;
   branch: string;
   dir: string;
+  /** SAF-10: the branch and its history, with none of the project's files */
+  bare?: boolean;
 }
+
+/** No hook of the repository or of git's settings runs. */
+export const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
+/** a sparse checkout of this one name, which no project has, leaves the folder empty and git calling it clean */
+export const NO_FILES = '/.tcb-no-files';
 
 /** A folder that is a git repository, plain or bare. */
 export function isGitRepo(dir: string): boolean {
@@ -79,9 +86,24 @@ export function createWorkspace(spec: WorkspaceSpec): { dir: string; branch: str
       return false;
     }
   })();
-  if (exists) git(repo, ['worktree', 'add', spec.dir, spec.branch]);
+  if (spec.bare) {
+    git(repo, [...NO_HOOKS, 'worktree', 'add', '--no-checkout', ...(exists ? [spec.dir, spec.branch] : ['-b', spec.branch, spec.dir, spec.baseBranch])]);
+    try {
+      git(spec.dir, [...NO_HOOKS, 'sparse-checkout', 'set', '--no-cone', NO_FILES]);
+      git(spec.dir, [...NO_HOOKS, 'read-tree', '-m', '-u', 'HEAD']);
+    } catch (e) {
+      // never leave a folder behind that a later try would take for a finished one
+      git(repo, ['worktree', 'remove', '--force', spec.dir]);
+      throw e;
+    }
+  } else if (exists) git(repo, ['worktree', 'add', spec.dir, spec.branch]);
   else git(repo, ['worktree', 'add', '-b', spec.branch, spec.dir, spec.baseBranch]);
   return { dir: spec.dir, branch: spec.branch };
+}
+
+/** SAF-10: the project's files come to a workspace made without them, because the person's flow works here now. */
+export function fillWorkspace(dir: string) {
+  git(dir, [...NO_HOOKS, 'sparse-checkout', 'disable']);
 }
 
 export function removeWorkspace(repo: string | null, dir: string) {
@@ -104,8 +126,9 @@ export function headCommit(dir: string): string | null {
 }
 
 /** Diff of the working tree (committed and not) against a base. */
-export function diff(dir: string, base: string, stat = false): string {
-  const args = ['diff', ...(stat ? ['--stat'] : []), base];
+/** `plain`: with git alone, whatever programs git's settings name for showing changes (SAF-10). */
+export function diff(dir: string, base: string, stat = false, plain = false): string {
+  const args = ['diff', ...(plain ? ['--no-ext-diff', '--no-textconv'] : []), ...(stat ? ['--stat'] : []), base];
   // include untracked files as intent-to-add would mutate the index; list them instead
   const out = git(dir, args);
   const untracked = git(dir, ['ls-files', '--others', '--exclude-standard']);
