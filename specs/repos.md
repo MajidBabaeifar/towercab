@@ -1,6 +1,6 @@
 # Repositories
 
-Status: Live
+Status: Live, except REPO-11 (Draft)
 Prefix: REPO
 
 ## Purpose
@@ -148,6 +148,30 @@ Nothing merges until every pull request of the item can; then they merge in the 
 - The approval before the merge names the repositories in the order they merge.
 - Verified by: `v3: nothing merges until every pull request is green and GitHub would take it`,
   `v3: each changed repository gets its own pull request, linked to the others, merged in order`
+
+### REPO-11 · Working on a project that isn't yours
+
+When you may not push to a repository, Towercab works in a fork under your GitHub account. It makes one, or
+updates the one you have.
+
+- Draft: agreed, not built. It works the same with agents here and in the cloud.
+- Before the workspace is made, Towercab asks GitHub whether the sign-in may push (`viewerPermission`: WRITE,
+  MAINTAIN or ADMIN). If so, nothing changes. If GitHub does not say, the item blocks; Towercab never guesses.
+- It looks for a fork of that repository under the person's account, whatever its name. Without one it makes
+  one (`gh repo fork --clone=false`) and waits up to 5 minutes until it can be fetched. A project that allows
+  no forks or is archived blocks the item with the reason.
+- The item starts from the newest base of the original project. The fork's base branch is brought up to date
+  only when that loses nothing: commits of your own on it are never overwritten, and the item does not need it.
+- The item's branch is pushed to the fork, only after your approval (ENG-57), and nothing is ever pushed to the
+  original. Cloud sessions work on branches of their own in the fork and find a moved base there too (AGT-17), so
+  they need only the fork.
+- The cache holds one repository for both: `origin` is the original project and `fork` the fork. `item.repo`
+  stays the original, and the item says which fork it uses.
+- An item with several repositories can have forks for some of them; each follows its own rules.
+- A fork stays when the item ends. The branches Towercab made for the item are deleted once its pull request
+  is merged or closed.
+- To be verified by tests with a stand-in for `gh` and local repositories: a new, an existing, a renamed and a
+  diverged fork, no answer about rights, forks not allowed, and no push to the original.
 
 ## Out of scope
 

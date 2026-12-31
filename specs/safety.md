@@ -1,6 +1,6 @@
 # Safety
 
-Status: Live
+Status: Live, except SAF-10 (Draft)
 Prefix: SAF
 
 ## Purpose
@@ -178,8 +178,46 @@ addresses, and asks for a key that can read the figures and do nothing else.
   `offered: a deleted key comes back before anybody reads`,
   `offered: off until the flow switches it on`
 
+### SAF-10 · Cloud work never runs the project's code here
+
+When an agent works in the cloud, nothing of the project runs on your computer, also when something goes
+wrong. Only you can move the work here.
+
+- Draft: agreed, not built.
+- An item whose agents all run in the cloud gets a workspace without the project's files: a git folder with
+  the branch and its history, nothing checked out. `repos.<name>.setup` (REPO-6) does not run. Comparing,
+  combining with the base and the Changes view use git alone, with hooks and filters off.
+- Claude Code is started and messaged from that folder too. In a checkout it would read the project's own
+  `.claude` settings and could run its hooks here. The trial started from a checkout, so starting from such
+  a folder is the first thing to try when this is built. If it does not work, the build stops and you decide.
+- The flow's scripts still run here, as the flow owner's code, in that folder, where they find no project
+  files to run. A script that needs them fails with a sentence that says so.
+- An item with some agents here and some in the cloud gets its checkout and setup only when the first step
+  whose agent was set to run here starts.
+- The coordinator and its helpers never cause a checkout or setup, also with `coordinator.start: always`, which
+  starts one with every item (AGT-9). Until a step brings the checkout, they work in the git folder without
+  the project's files and read the code through git.
+- When an agent cannot work in the cloud (WF-46), or its session cannot start, is lost or stays silent, the item
+  asks you (AGT-17, AGT-18). `Run on this computer` is one of the choices and says that the project's code will
+  then run here. A retry, a time limit, an autonomy level or a remembered answer never chooses it.
+- Towercab sends no sign-in, environment variable (`keep_env` included) or file from this computer, only the
+  texts of AGT-19. The session gets the code from GitHub. Towercab never uses `/web-setup`, which gives
+  Anthropic the `gh` sign-in.
+- To be verified by tests: a project with a setup command, git hooks, filters and Claude hooks that each
+  leave a mark leaves none, through a whole item and through each failure, with the coordinator on demand and
+  with `start: always`; no variable or key in what is sent.
+
 ## Out of scope
 
+- Making sure that a cloud agent's report is true. Code in the project can act as the agent there, so it can
+  fake a report or a verdict. Behind it stand the project's checks and your approval, which is always asked for
+  somebody else's project (ENG-57). In your own, a level that merges without asking relies on the checks.
+- Keeping a cloud session from pushing to other branches of the repository it works on. It is told to use only its
+  own (AGT-17), but in the trial sessions could push to other branches too, so code in the project could push to an open
+  pull request's branch. Towercab never takes such a commit and says that it is there.
+- How Anthropic keeps the GitHub access it was given. Whether it holds a `gh` sign-in from an earlier
+  `/web-setup` cannot be seen from here. By the documentation, disconnecting GitHub in Claude's settings and
+  connecting it again in the browser removes one.
 - A sandbox on macOS or Windows: bubblewrap is Linux only. There a sandboxed agent does not start
   (SAF-7).
 - Cutting an agent off from the network inside the sandbox. An agent CLI needs the network to
@@ -190,6 +228,12 @@ addresses, and asks for a key that can read the figures and do nothing else.
 
 ## Decisions
 
+- 2026-12-31: how far a cloud session reaches, from the trial of AGT-17. A startup script in a session on one
+  private repository could not read, clone, query or push to a second one of the same owner: Claude's side
+  refused all four (one run), although Claude's GitHub app was installed for all repositories. Attaching
+  another repository waits for a person's approval (one try). Two sessions opened draft pull requests nobody
+  asked for; of 6 told not to, none did. Telling is no protection. The same limit should refuse a pull
+  request from a fork's session to the original project, but that is concluded and not tested.
 - The sandbox wraps the whole agent process, not only its shell commands. That covers every
   adapter and everything the agent starts (its tools, hooks and MCP servers), and it holds even
   when the agent's own permission rules are bypassed.

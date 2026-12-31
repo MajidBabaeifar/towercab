@@ -1,6 +1,6 @@
 # UI
 
-Status: Live
+Status: Live, except UI-58 (Draft)
 Prefix: UI
 
 ## Purpose
@@ -801,6 +801,27 @@ field, so you can answer without opening its terminal.
   written anything for a while.
 - Verified by: `busy: the card of a quiet agent shows the last thing it said`,
   `manual: open Today with a quiet agent, phone and desktop width, light and dark`
+
+### UI-58 · Where the work runs
+
+An item with an agent in the cloud says so, links to its session, and shows its question like any other.
+
+- Draft: agreed, not built.
+- The agent's line reads `Runs in Claude's cloud` with the link `Open session`, and says when Towercab last
+  heard from it (AGT-18). It is plain text, no badge. An agent on this computer has no such line.
+- A question is the usual card with a reply field (UI-16); the answer goes to the session.
+- The card of a session that is silent, gone or did not start says what is known and offers `Open session`,
+  `Ask for its report`, `Wait longer`, `Start again` and `Run on this computer`, each only where it can work.
+  `Run on this computer` says first that the project's code will then run here (SAF-10). After it or `Start again`,
+  the agent's line keeps a link to the old session until the step ends, with the words to stop it there.
+- The card of an item with an agent that cannot work in the cloud (WF-46) names the agent and offers `Run on this
+  computer` and `Cancel this item`.
+- There is no terminal for a cloud agent. In its place are the tasks and messages Towercab sent, and the link.
+- The card before a pull request to somebody else's project (ENG-57) has the title and text in fields, the
+  project's rules folded under them, and one filled button, `Open pull request`. An item on a fork names the
+  original project and the fork.
+- `tcb show` prints where each agent runs and the link.
+- To be verified by tests of the item's view, and by hand: each card at phone and desktop width, light and dark.
 
 ## Out of scope
 
