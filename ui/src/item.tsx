@@ -274,7 +274,7 @@ function Value({ v }: { v: unknown }) {
 
 function Result({ r, item, s, now }: { r: StepView; item: string; s?: SessionView; now: number }) {
   // finishing is no news: the sentence below says it (UI-33). Only what went wrong gets a badge.
-  const status = r.status === 'passed' ? (r.outcome && r.outcome !== 'pass' ? words(r.outcome) : null) : quiet(s) && !r.ended_at ? 'waits for you' : words(r.status);
+  const status = r.status === 'passed' ? (r.outcome && r.outcome !== 'pass' ? words(r.outcome) : null) : quiet(s) && !r.ended_at ? 'Waits for you' : words(r.status);
   // what a step did in each repository is in the header (UI-27)
   const outs = Object.entries(r.outputs).filter(([k]) => k !== 'outcome' && k !== 'repositories');
   return (
