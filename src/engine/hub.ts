@@ -121,10 +121,12 @@ export class Hub {
 
   // ------------------------------------------------------------ host sessions
 
-  private hostLaunch(role: 'coordinator' | 'helper', host: AgentHostDef, item: Item | null, sid: string, resume: string | null, extraPrompt?: string) {
+  private hostLaunch(role: 'coordinator' | 'helper', host: AgentHostDef, item: Item | null, sid: string, earlier: string | null, extraPrompt?: string) {
     const g = this.e.global();
     const actor = g.actors[host.actor] as AgentActor;
     const adapter = this.e.adapterFor(item, host.actor, actor.adapter);
+    // AGT-20: a conversation that holds the personal setup is not gone on with
+    const resume = earlier && adapter === 'claude' && !actor.personal_setup && item && this.e.holdsSetup(item.id, earlier) ? null : earlier;
     const base = host.prompt_text ?? (host.prompt && existsSync(resolve(this.e.home, host.prompt)) ? readFileSync(resolve(this.e.home, host.prompt), 'utf8') : '');
     const intro =
       role === 'helper'
@@ -135,6 +137,7 @@ export class Hub {
     const network = actor.network && role !== 'helper';
     return {
       adapter,
+      personal_setup: !!actor.personal_setup,
       push,
       network,
       secrets: actor.secrets && role !== 'helper',
@@ -150,6 +153,7 @@ export class Hub {
         prompt: [base.trim(), intro, extraPrompt ?? ''].filter(Boolean).join('\n\n'),
         resume,
         home: this.e.home,
+        cwd: item?.workspace ?? this.e.home,
         env: this.e.baseEnv(item, sid, true, { push, secrets: actor.secrets && role !== 'helper', keep: actor.keep_env }),
         disallowed: g.security.agent_disallowed_commands,
         allowed: [...g.security.agent_allowed_commands, ...(actor.allowed_commands ?? [])],
@@ -197,9 +201,9 @@ export class Hub {
       resumeId = null;
       l = this.hostLaunch('coordinator', host, item, sid, null);
     }
-    const { adapter, launch, permissions, push, network, secrets, sandbox } = l;
+    const { adapter, launch, permissions, personal_setup, push, network, secrets, sandbox } = l;
     this.e.spawnSession(
-      { id: sid, item_id: itemId, role: 'coordinator', name: 'coordinator', step_run: null, actor: host.actor, adapter, state: 'running', agent_session: launch.agentSession, interactive: 1, flags: { permissions, push, network, secrets, sandbox, prompt_patterns: promptPatterns(adapter, g.adapters[adapter]?.prompt_patterns) } },
+      { id: sid, item_id: itemId, role: 'coordinator', name: 'coordinator', step_run: null, actor: host.actor, adapter, state: 'running', agent_session: launch.agentSession, interactive: 1, flags: { permissions, personal_setup, push, network, secrets, sandbox, prompt_patterns: promptPatterns(adapter, g.adapters[adapter]?.prompt_patterns) } },
       launch.argv,
       item.workspace ?? this.e.home,
       launch.env,
@@ -929,9 +933,9 @@ export class Hub {
     if (live.length >= MAX_HELPERS) throw new OpError(409, `at most ${MAX_HELPERS} helpers per item`);
     const n = this.e.store.sessions(item.id).filter((s) => s.role === 'helper').length + 1;
     const sid = `wi${item.id}-helper-${n}`;
-    const { adapter, launch, sandbox } = this.hostLaunch('helper', host, item, sid, resume, prompt);
+    const { adapter, launch, personal_setup, sandbox } = this.hostLaunch('helper', host, item, sid, resume, prompt);
     this.e.spawnSession(
-      { id: sid, item_id: item.id, role: 'helper', name: `helper-${n}`, step_run: null, actor: host.actor, adapter, state: 'running', agent_session: launch.agentSession, interactive: 1, flags: { permissions: 'read_only', sandbox, by: row.id } },
+      { id: sid, item_id: item.id, role: 'helper', name: `helper-${n}`, step_run: null, actor: host.actor, adapter, state: 'running', agent_session: launch.agentSession, interactive: 1, flags: { permissions: 'read_only', personal_setup, sandbox, by: row.id } },
       launch.argv,
       item.workspace ?? this.e.home,
       launch.env,

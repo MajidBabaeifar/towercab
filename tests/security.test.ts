@@ -79,7 +79,7 @@ test('security: agents do not inherit a parent Claude Code session', async () =>
 
 const claudeActor = (push: boolean, network = false): AgentActor => ({ id: 'a', kind: 'agent', adapter: 'claude', permissions: 'edit', args: [], per_level: {}, env: {}, push, network, secrets: false, keep_env: [], sandbox: false });
 const denyOf = (push: boolean, network = false): string[] => {
-  const l = buildLaunch({ actor: claudeActor(push, network), adapter: 'claude', level: 'a1', prompt: 'p', home: '/h', env: {}, disallowed: [], role: 'step', push, network });
+  const l = buildLaunch({ actor: claudeActor(push, network), adapter: 'claude', level: 'a1', prompt: 'p', home: '/h', cwd: '/h', env: { HOME: '/h' }, disallowed: [], role: 'step', push, network });
   return JSON.parse(l.argv[l.argv.indexOf('--settings') + 1]).permissions.deny;
 };
 const sessionRow = (push: boolean, network = false) => ({ id: 's', item_id: 1, role: 'step', name: 'build', flags: { permissions: 'edit', push, network } }) as unknown as SessionRow;

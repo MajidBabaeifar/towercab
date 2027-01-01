@@ -89,6 +89,29 @@ conditions on steps and a person as a step are not in this format; a flow that n
 version 2, which keeps working (see [`examples/delivery`](../examples/delivery/workflow.yaml) and
 [specs/workflow.md](../specs/workflow.md)).
 
+## What an agent gets
+
+An agent on Claude Code gets four things:
+
+- its instructions, from its file in `agents/`;
+- the item: its title, text and fields, and why it came back;
+- what the repository says itself: its `CLAUDE.md` or `AGENTS.md`, its skills and its project settings;
+- a few lines from Towercab: where to work, how to report and ask, and what is not allowed.
+
+It does not get what you set up for your own sessions: your personal `CLAUDE.md`, skills, hooks, plugins, memory and default model.
+So a flow works the same on every computer, and whoever reads it sees why an agent does what it does. Rules that your
+agents need, such as how to name a commit, belong in their files. Only your sign-in and the commands that your settings refuse
+still count.
+
+To load your personal setup, write this between the `---` lines of one agent's file, or in `settings.yaml` for every agent:
+
+```yaml
+personal_setup: true
+```
+
+An agent's own `personal_setup: false` wins over `settings.yaml`. A conversation that began with your setup is not
+continued without it: the agent starts a new one. An agent that runs another program than Claude Code loads what that program loads.
+
 ## Work in Claude's cloud
 
 `where: cloud` lets agents work in Claude's cloud. Without it they work on your computer.
@@ -114,7 +137,7 @@ branches are deleted when the item ends.
 - When all agents are in the cloud, the workspace here has git's history but none of the project's files, and
   its setup does not run. A script of your flow that needs the files says so.
 - In the cloud, Claude's own cloud settings decide about the network and permissions. `network`, `sandbox`,
-  `keep_env`, `caches`, `may_push` and `allowed_commands` have no effect there, and `tcb validate` says so.
+  `keep_env`, `caches`, `may_push`, `allowed_commands` and `personal_setup` have no effect there, and `tcb validate` says so.
 - In a public repository everyone can read the branches, and the agent's report on them, until the item ends.
 - Text that looks like a password or key is taken out before it is sent. That catches known forms, not every secret.
 

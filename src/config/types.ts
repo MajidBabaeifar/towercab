@@ -76,6 +76,8 @@ export interface AgentActor {
   keep_env: string[];
   /** SAF-7: its sessions run in the sandbox */
   sandbox: boolean;
+  /** WF-47: its sessions load the person's own Claude Code setup; absent when they do not */
+  personal_setup?: true;
   /** WF-22: commands this agent alone may run without asking, on top of the flow's */
   allowed_commands?: string[];
   /** WF-22: the agent's instructions (its agents/<name>.md below the settings) */
@@ -316,6 +318,8 @@ export interface Workflow {
     pretrust_workspaces: boolean;
     /** SAF-6: what every actor may reach unless it says otherwise */
     agent_access: Access;
+    /** WF-47: every agent loads the person's own Claude Code setup unless its actor says otherwise; absent when not */
+    personal_setup?: true;
     /** SAF-7: the sandbox agents run in */
     sandbox: SandboxDef;
   };

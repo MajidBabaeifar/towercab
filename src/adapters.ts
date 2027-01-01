@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { withoutSetup } from './claude-setup.ts';
 import type { AdapterDef, AgentActor } from './config/types.ts';
 
 export const SRC_DIR = dirname(fileURLToPath(import.meta.url));
@@ -60,6 +61,8 @@ export interface LaunchInput {
   /** resumed after tcb restarted mid-try: this short note is sent instead of the prompt, so the agent carries on */
   restarted?: boolean;
   home: string;
+  /** where the session starts */
+  cwd: string;
   env: Record<string, string>;
   disallowed: string[];
   /** commands the flow lets agents run without asking, on top of SAFE_COMMANDS (ENG-20) */
@@ -131,13 +134,17 @@ export function buildLaunch(i: LaunchInput): Launch {
       if (!i.network) deny.push('Bash(git clone:*)', 'WebFetch');
       // read_only: Claude's normal mode, but no file edits (plan mode would ask before every tcb tool)
       if (perms === 'read_only' || perms === 'review') deny.push(...EDIT_TOOLS);
+      // AGT-20: without the person's own setup, unless the flow asks for it (WF-47)
+      const bare = actor.personal_setup ? null : withoutSetup(i.cwd, env);
       const settings = {
+        ...bare?.settings,
         // tcb's own tools are always allowed: they enforce the owner's-word rule themselves (AGT-8)
         // ENG-18, ENG-20: harmless commands and what the item's command mode allows run without
         // asking; a session outside Claude's auto mode is never offered auto mode
         permissions: {
+          ...bare?.permissions,
           allow: [...new Set(['mcp__tcb', ...[...SAFE_COMMANDS, ...(i.allowed ?? [])].flatMap((c) => [`Bash(${c}:*)`, `Bash(${c})`]), ...(i.allowRules ?? [])])],
-          deny,
+          deny: [...new Set([...deny, ...(bare?.permissions.deny ?? [])])],
           ...(PERMISSION_MODE[perms] === 'auto' ? {} : { disableAutoMode: 'disable' }),
         },
         hooks: {
@@ -153,6 +160,7 @@ export function buildLaunch(i: LaunchInput): Launch {
         '--mcp-config',
         JSON.stringify(mcp),
         '--strict-mcp-config',
+        ...(bare?.args ?? []),
         '--settings',
         JSON.stringify(settings),
         ...(i.resume ? ['--resume', i.resume] : ['--session-id', agentSession]),
@@ -160,7 +168,7 @@ export function buildLaunch(i: LaunchInput): Launch {
       ];
       if (i.prompt && (!i.resume || i.continuing)) argv.push(i.prompt);
       else if (i.resume && i.restarted) argv.push(RESTART_NOTE);
-      return { argv, env, agentSession };
+      return { argv, env: { ...env, ...bare?.env }, agentSession };
     }
     default: {
       // shell (or a custom adapter id): an argv template; {prompt} and {model} are filled in.

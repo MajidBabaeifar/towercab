@@ -15,6 +15,7 @@ prompts are only ever answered by you.
 | Files outside the workspace | Read-only, and your keys and sign-ins are hidden (a sandbox, Linux) | `sandbox: false` on an agent |
 | Commands | Reading, git history, local git work and a project's own tests, checks and builds run without asking | `allowed_commands` in `settings.yaml`, or in one agent's file |
 | Edits | Every agent edits in Claude's auto mode, with its safety check | `read_only: true` on an agent: never edits, runs commands without stopping |
+| Your own Claude Code setup | Left out: instructions, skills, hooks, memory. Commands that your settings refuse (`permissions.deny`) stay refused; a hook of yours that refuses commands does not run | `personal_setup: true` on an agent, or in `settings.yaml` for all |
 | Acting for you | An agent quotes your recent words, or its action becomes a proposal you confirm | — |
 
 The full rules are in [specs/safety.md](../specs/safety.md).

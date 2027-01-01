@@ -46,6 +46,8 @@ open both).
 - When tcb runs inside a Claude Code session (`CLAUDECODE` set), agents get none of that session's
   `CLAUDE*` variables (ids, sockets, child markers), except `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_USE_*`.
 - `security.unsafe_agent_args: refuse` rejects agent args like `--dangerously-skip-permissions`.
+- What the person's own Claude Code settings refuse is refused for agents too, although they start without the rest of
+  that setup (AGT-20).
 - Verified by: `security: env deny filters secrets`, `security: unsafe agent args are refused`,
   `security: agents do not inherit a parent Claude Code session`
 

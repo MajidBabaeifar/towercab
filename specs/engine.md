@@ -289,8 +289,8 @@ depend on the answer.
 - When a command mode (ENG-18) refuses a command, its message tells a step agent to ask the owner
   once with `tcb_ask`, keep working on what does not depend on it, and run the command again when
   the answer says it is allowed; it tells the coordinator to ask the owner in its terminal and then
-  use `allow_command`. Every step agent's prompt also says the owner does not watch its terminal and
-  how to ask: once, with the context, the options as a numbered list and a recommendation.
+  use `allow_command`. Every step agent's prompt also says that the owner does not watch its terminal,
+  that `tcb_ask` asks them, and that a numbered list of choices becomes buttons (AGT-20).
 - Verified by: `adapters: claude argv carries permission mode and mcp config`,
   `commands: harmless commands never need the person`,
   `commands: a command that writes or runs something else is not harmless`,
@@ -378,8 +378,8 @@ missed.
 A step with `talk: required` is a conversation between you and its agent, held in the agent's
 terminal.
 
-- The agent is told that you read this terminal: it asks there in plain text, one question at a
-  time with the answer it suggests, and does not use `tcb_ask`, whose text the terminal folds away.
+- The agent is told that you read this terminal: it asks there in plain text and waits, and does not
+  use `tcb_ask`, whose text the terminal folds away. How it asks is up to its instructions (AGT-20).
 - The item is under Needs you until you have written to the agent, and again whenever its terminal
   has been still for 5 seconds while the step runs; the card (`talk`, UI-11) opens the terminal.
 - While it is your turn the step's time limit stands still (ENG-19), however long you take: the
