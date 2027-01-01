@@ -2,7 +2,7 @@
 // per repository changed, checked together, and merged in the order the item lists.
 
 import { joinAnd } from '../config/v3.ts';
-import { type GitHubResult, mergePullRequest, openPullRequest, readyToMerge, type StepEnv, waitForChecks, withLinks } from '../github.ts';
+import { type GitHubResult, mergePullRequest, openPullRequest, readyToMerge, type StepEnv, waitForChecks, waitForMaintainers, withLinks } from '../github.ts';
 import type { StepRun } from '../store.ts';
 
 /** What the GitHub steps recorded about one repository; commits, except the pull request's address. */
@@ -81,7 +81,8 @@ export async function openAll(parts: Part[], text: (name: string) => { title: st
   }
   const urls = parts.filter((p) => p.state.pull_request && !p.state.unchanged).map((p) => p.state.pull_request as string);
   if (urls.length > 1)
-    for (const p of todo) {
+    // ENG-57: in somebody else's project the text stays as it was approved
+    for (const p of todo.filter((x) => !x.env.foreign)) {
       const url = p.state.pull_request as string;
       const t = text(p.name);
       p.env.signal.throwIfAborted();
@@ -120,15 +121,15 @@ export async function checkAll(parts: Part[], giveUpAfter: string): Promise<GitH
 
 /** REPO-10, ENG-25: merges every open pull request in the item's order, once all of them can be. The
  * first that does not merge stops the rest, and the answer says which are merged and which are not. */
-export async function mergeAll(parts: Part[], method: 'squash' | 'merge' | 'rebase', refuse: (p: Part) => string | null, onMerged: (p: Part) => void): Promise<GitHubResult> {
+export async function mergeAll(parts: Part[], method: 'squash' | 'merge' | 'rebase', refuse: (p: Part) => string | null, onMerged: (p: Part) => void): Promise<GitHubResult | { outcome: 'closed'; repo: string; url: string }> {
   const open = parts.filter(isOpen);
   const said = (why: string) => `${sentence(why)} ${mergeState(parts) || 'Nothing is merged.'}`;
   try {
-    for (const p of open) {
+    for (const p of open.filter((x) => !x.env.foreign)) {
       const why = refuse(p);
       if (why) throw new Error(why);
     }
-    for (const p of open) {
+    for (const p of open.filter((x) => !x.env.foreign)) {
       const r = await readyToMerge(p.env, p.state.pushed as string);
       if (r.outcome === 'fail') return { ...r, why: said(r.why as string) };
       // the person merged it on GitHub at this commit
@@ -138,7 +139,8 @@ export async function mergeAll(parts: Part[], method: 'squash' | 'merge' | 'reba
       }
     }
     for (const p of open.filter(isOpen)) {
-      const r = await mergePullRequest(p.env, method, p.state.pushed as string);
+      const r = p.env.foreign ? await waitForMaintainers(p.env, p.state.pushed as string) : await mergePullRequest(p.env, method, p.state.pushed as string);
+      if (r.outcome === 'closed') return { outcome: 'closed', repo: p.env.repo, url: r.url };
       if (r.outcome === 'fail') return { ...r, why: said(r.why as string) };
       save(p, { merged: p.state.pushed });
       onMerged(p);

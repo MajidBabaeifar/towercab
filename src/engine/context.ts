@@ -3,6 +3,7 @@
 import type { ExprEnv, Value } from '../expr.ts';
 import type { SourceDef, Workflow } from '../config/types.ts';
 import type { Item, Store } from '../store.ts';
+import type { Outside } from './outside.ts';
 
 export function itemView(item: Item): Record<string, unknown> {
   return {
@@ -32,13 +33,15 @@ function dig(v: unknown, path: string[]): Value {
   return cur as Value;
 }
 
-/** Resolve a dotted reference: `<step>.<output>[.field]`, `<step>.outcome`, `<approval>.choice`. */
-export function resolveRef(store: Store, item: Item, path: string[]): Value {
+/** Resolve a dotted reference: `<step>.<output>[.field]`, `<step>.outcome`, `<approval>.choice`.
+ * With `outside`, for an agent: what cloud agents wrote is marked (AGT-19). */
+export function resolveRef(store: Store, item: Item, path: string[], outside?: Outside | null): Value {
   if (path[0] === 'item') return dig(itemView(item), path.slice(1));
-  if (path[0] === 'carried') return dig(item.carried, path.slice(1));
+  if (path[0] === 'carried') return dig(outside?.carried(item.carried) ?? item.carried, path.slice(1));
   const [head, ...rest] = path[0] === 'steps' || path[0] === 'approvals' ? path.slice(1) : path;
   if (!head) return undefined;
-  const run = store.lastStepRun(item.id, head);
+  const last = store.lastStepRun(item.id, head);
+  const run = last && (outside?.run(last) ?? last);
   if (run) {
     if (!rest.length) return { outcome: run.outcome, status: run.status, ...run.outputs } as Value;
     if (rest[0] === 'outcome') return run.outcome;
@@ -56,7 +59,7 @@ export function resolveRef(store: Store, item: Item, path: string[]): Value {
   return undefined;
 }
 
-export function exprEnv(store: Store, wf: Workflow, item: Item, mode: string): ExprEnv {
+export function exprEnv(store: Store, wf: Workflow, item: Item, mode: string, outside?: Outside | null): ExprEnv {
   const visits = store.allVisits(item.id);
   return {
     levels: wf.autonomy.levels,
@@ -77,13 +80,13 @@ export function exprEnv(store: Store, wf: Workflow, item: Item, mode: string): E
         case 'visit':
           return visits[item.stage] ?? 0;
         case 'carried':
-          return dig(item.carried, rest);
+          return dig(outside?.carried(item.carried) ?? item.carried, rest);
         case 'feedback':
           // WF-21: version 3: which step sent the work back and why, in words; empty the first time
           if (wf.version === 3) return typeof item.carried.feedback === 'string' ? item.carried.feedback : '';
-          return resolveRef(store, item, path);
+          return resolveRef(store, item, path, outside);
         default:
-          return resolveRef(store, item, path);
+          return resolveRef(store, item, path, outside);
       }
     },
   };

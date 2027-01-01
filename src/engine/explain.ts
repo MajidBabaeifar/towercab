@@ -1,6 +1,8 @@
 // Plain-language context for people (UI-4, UI-8, AGT-3): why an item is where it is, what a
 // choice leads to, and informs as sentences instead of JSON.
 
+import type { Post } from './engine.ts';
+import { Outside, outsideLine } from './outside.ts';
 import type { Edge, Workflow } from '../config/types.ts';
 import { joinAnd } from '../config/v3.ts';
 import { FINAL, type Item, type Store, type StepRun } from '../store.ts';
@@ -43,10 +45,9 @@ export interface EntryContext {
   step: string | null;
 }
 
-/** Why the item entered its current stage. */
-export function entryContext(store: Store, wf: Workflow, item: Item): EntryContext {
-  const trail = store.trail(item.id);
-  const entry = trail.at(-1);
+/** Why the item entered its current stage. With `outside`, for an agent: what cloud agents wrote is marked (AGT-19). */
+export function entryContext(store: Store, wf: Workflow, item: Item, outside?: Outside | null): EntryContext {
+  const entry = store.trail(item.id).at(-1);
   const reason = entry?.reason ?? '';
   const m = /^([\w-]+): ([\w@-]+)/.exec(reason);
   const from = m && wf.stages[m[1]] ? m[1] : null;
@@ -55,7 +56,7 @@ export function entryContext(store: Store, wf: Workflow, item: Item): EntryConte
   const runs = store.stepRuns(item.id).filter((r) => r.stage === from && r.entry < item.entry && r.status !== 'skipped');
   const deciding = runs.filter((r) => r.outcome === outcome).at(-1) ?? runs.at(-1);
   const q = store.openDecisions(item.id).find((d) => d.kind === 'question');
-  return { from, fromTitle: from ? stageTitle(wf, from) : null, outcome, reason, text: runText(deciding), question: q ? String(q.prompt) : null, step: deciding?.step ?? null };
+  return { from, fromTitle: from ? stageTitle(wf, from) : null, outcome, reason: entry && outside ? outside.trail([entry])[0].reason : reason, text: runText(deciding && (outside?.run(deciding) ?? deciding)), question: q ? String((outside?.decision(q) ?? q).prompt) : null, step: deciding?.step ?? null };
 }
 
 /** What each choice of a decision leads to, as a short label: "Rework → Spec". */
@@ -86,7 +87,7 @@ function short(s: string, n = 140): string {
 /** UI-11: what needs the person, in a form the page can answer from: a headline, the text behind
  * it, the buttons to press and whether a written reply is taken. */
 export interface Attention {
-  kind: 'blocked' | 'prompt' | 'approval' | 'person' | 'proposal' | 'held' | 'question' | 'ask' | 'interview' | 'talk' | 'idle' | 'other';
+  kind: 'blocked' | 'prompt' | 'approval' | 'person' | 'proposal' | 'held' | 'question' | 'ask' | 'interview' | 'talk' | 'idle' | 'cloud' | 'other';
   what: string;
   who: string;
   why: string | null;
@@ -103,6 +104,10 @@ export interface Attention {
   said?: string | null;
   /** ENG-16: the fields of the interview form */
   fields: InterviewField[];
+  /** UI-58: the page of the session in Claude's cloud */
+  url?: string | null;
+  /** ENG-57: what the person approves before it appears in somebody else's project */
+  posts?: Post[];
 }
 
 /** ENG-16: one thing the interview needs, with the choices when there are only so many. */
@@ -122,8 +127,8 @@ export interface AttentionInput {
   ask: string | null;
   stage_title: string;
   context: EntryContext;
-  open: { id: number; kind: string; ref: string; prompt: string | null; relayed: boolean; by: string | null; choices: string[]; labels: Record<string, string>; comment: unknown; from_session?: string | null }[];
-  sessions: { id: string; role: string; name: string; glyph: string }[];
+  open: { id: number; kind: string; ref: string; prompt: string | null; relayed: boolean; by: string | null; choices: string[]; labels: Record<string, string>; comment: unknown; from_session?: string | null; title?: string; url?: string | null; posts?: Post[] }[];
+  sessions: { id: string; role: string; name: string; glyph: string; cloud?: unknown }[];
   /** ENG-16: what the interview still needs, when the item is in it */
   interview?: InterviewField[];
   /** WF-27: why the form asks again, for example a repository name that matched nothing */
@@ -153,18 +158,32 @@ export function attentionOf(a: AttentionInput): Attention | null {
   const ticket = a.open.find((o) => o.kind === 'ticket');
   if (ticket) return { ...base, ...buttons(ticket), kind: 'person', what: 'Its ticket was closed. Keep working?', who: 'the ticket', why: ticket.prompt };
   if (a.status === 'blocked') return { ...base, kind: 'blocked', what: 'This item is blocked', who: about, why: a.blocked_reason };
-  const waiting = a.sessions.find((s) => s.glyph === 'needs_you');
+  const waiting = a.sessions.find((s) => s.glyph === 'needs_you' && !s.cloud);
   if (waiting) {
     const ask = a.reason.includes(': ') ? a.reason.slice(a.reason.indexOf(': ') + 2) : null;
     return { ...base, kind: 'prompt', what: `${waiting.name} asks for permission in its terminal`, who: waiting.name, why: ask, session: waiting.id };
   }
   const pick = (k: string) => a.open.find((o) => o.kind === k);
   const approval = pick('approval');
+  if (approval?.posts?.length) {
+    const many = approval.posts.length > 1;
+    const b = buttons(approval);
+    return {
+      ...base,
+      ...b,
+      choices: b.choices.map((x) => (x.id === 'approve' ? { ...x, label: many ? 'Open pull requests' : 'Open pull request' } : x)),
+      kind: 'approval',
+      what: many ? 'Open these pull requests?' : `Open this pull request in ${approval.posts[0].repo}?`,
+      who: about,
+      why: approval.prompt && !/: approve\?$/.test(approval.prompt) ? approval.prompt : null,
+      posts: approval.posts,
+    };
+  }
   if (approval) return { ...base, ...buttons(approval), kind: 'approval', what: /^approve\b/i.test(a.stage_title) ? `${a.stage_title}?` : `Approve ${a.stage_title}?`, who: about, why: approval.prompt && !/: approve\?$/.test(approval.prompt) ? approval.prompt : null };
   const person = pick('person');
   // ENG-29, WF-27: version 3 asks for a level, a repository, or what to do after a stop, with its own words
-  const asks: Record<string, string> = { level: 'Pick a level for this item', repo: 'Which repository is this item for?', 'your call': 'What should happen now?' };
-  const ask = person ? asks[/^(level|repo):/.exec(person.ref)?.[1] ?? person.ref] : undefined;
+  const asks: Record<string, string> = { level: 'Pick a level for this item', repo: 'Which repository is this item for?', 'your call': 'What should happen now?', closed: 'The maintainers closed the pull request' };
+  const ask = person ? asks[/^(level|repo|closed):/.exec(person.ref)?.[1] ?? person.ref] : undefined;
   if (person && ask) return { ...base, ...buttons(person), kind: 'person', what: ask, who: about, why: person.prompt };
   if (person) return { ...base, ...buttons(person), kind: 'person', what: 'Where should this go next?', who: about, why: cameFrom ?? person.prompt };
   const proposal = pick('proposal');
@@ -172,8 +191,14 @@ export function attentionOf(a: AttentionInput): Attention | null {
   const held = pick('held') ?? pick('complete');
   if (held) return { ...base, ...buttons(held), kind: 'held', what: held.kind === 'held' ? `${held.ref} finished while you were typing` : `Is ${held.ref} finished?`, who: held.ref, why: held.prompt };
   const question = a.open.find((o) => o.kind === 'question' && o.relayed);
-  if (question) return { ...base, kind: 'question', what: `A question from ${question.ref}`, who: question.ref, why: question.prompt, session: question.from_session ?? null, decision: question.id, reply: true };
+  if (question) return { ...base, ...(question.url ? { url: question.url } : {}), kind: 'question', what: `A question from ${question.ref}`, who: question.ref, why: question.prompt, session: question.from_session ?? null, decision: question.id, reply: true };
   if (a.ask) return { ...base, kind: 'ask', what: 'The coordinator has a question', who: 'the coordinator', why: a.ask, session: a.sessions.find((s) => s.role === 'coordinator')?.id ?? null, reply: true };
+  const cloud = pick('cloud');
+  if (cloud) {
+    // nothing here is the obvious answer, so none is filled in for the person
+    const b = buttons(cloud);
+    return { ...base, ...b, choices: b.choices.map((x) => ({ ...x, primary: false })), kind: 'cloud', what: cloud.title ?? 'The cloud agent needs you', who: about, why: cloud.prompt, session: cloud.from_session ?? null, url: cloud.url ?? null };
+  }
   const coord = a.sessions.find((s) => s.role === 'coordinator');
   if (a.interview?.length)
     return { ...base, kind: 'interview', what: 'A few details before work starts', who: 'the flow', why: a.interview_note ?? null, session: coord?.id ?? null, fields: a.interview };
@@ -272,6 +297,17 @@ const mergedText = (urls: unknown) => (((urls as string[] | undefined) ?? []).le
 const codeList = (v: unknown) => ((v as string[] | undefined) ?? []).map((x) => `- ${x}`).join('\n') || null;
 
 /** UI-20: the item's history as sentences a person can skim; bookkeeping events are left out. */
+const CLOUD_TROUBLE: Record<string, string> = {
+  not_started: 'did not start in the cloud',
+  silent: 'has been silent in the cloud',
+  gone: 'has lost its cloud session',
+  unsent: 'could not be sent a message in the cloud',
+  unfit: 'made commits in the cloud that do not fit this item',
+  invalid: 'keeps sending a report from the cloud that is not valid',
+  unreachable: 'could not be followed, because GitHub did not answer',
+  unlinked: 'works in the cloud, but Towercab cannot write to it',
+};
+
 export function activityOf(wf: Workflow, events: { id: number; ts: number; type: string; data: unknown }[], names: (session: string) => string): Activity[] {
   const out: Activity[] = [];
   for (const ev of events) {
@@ -401,6 +437,27 @@ export function activityOf(wf: Workflow, events: { id: number; ts: number; type:
         if (text) add('you', 'answered the coordinator', 'you', text);
         break;
       }
+      case 'fork_asked':
+        add('tcb', `Asked GitHub for your fork of ${str('original')}`);
+        break;
+      case 'fork':
+        add('tcb', `Works in your fork ${str('fork')}, because you may not push to ${str('original')}`);
+        break;
+      case 'cloud_started':
+        add(str('step'), "started in Claude's cloud", 'plain', str('url') || null);
+        break;
+      case 'cloud_sent':
+        add('tcb', d.first ? `Sent ${str('step')} its task in the cloud` : `Sent ${str('step')} a message in the cloud`, 'plain');
+        break;
+      case 'cloud_trouble':
+        add(str('step'), CLOUD_TROUBLE[str('why')] ?? 'needs you', 'bad', str('text') || null);
+        break;
+      case 'cloud_here':
+        add('you', `moved ${joinAnd((d.agents as string[]) ?? [])} to this computer`, 'you');
+        break;
+      case 'cloud_files':
+        add('tcb', `Files that ${str('step')} made outside git, such as pictures, stayed in the cloud`, 'plain', str('url') || null);
+        break;
       case 'talk_required':
         add(str('step'), 'wants to talk it through with you', 'ask');
         break;
@@ -500,23 +557,26 @@ export function runMeaning(wf: Workflow, item: Item, trail: { id: number; stage:
 }
 
 /** One inform as a sentence (AGT-3). */
-export function informText(e: Engine, item: Item, type: string, data: Record<string, unknown>): string {
+export function informText(e: Engine, item: Item, type: string, raw: Record<string, unknown>): string {
   const wf = e.flow(item.version_id);
+  // AGT-19: words of a cloud agent are marked for the agent that hears them, and shortened before that
+  const data = Outside.of(e, item)?.event(type, raw, outsideLine) ?? raw;
+  const say = (v: unknown, n?: number) => (data === raw ? short(String(v ?? ''), n) : String(v ?? ''));
   switch (type) {
     case 'gate_opened': {
       const choices = (data.choices as string[] | undefined) ?? [];
       return `${stageTitle(wf, item.stage)} is open and waits for the owner (${choices.join(' | ')})`;
     }
     case 'blocked':
-      return `blocked: ${short(String(data.reason ?? ''))}`;
+      return `blocked: ${say(data.reason)}`;
     case 'step_failed':
-      return `${String(data.step)} failed on try ${String(data.attempt)}: ${short(String(data.error ?? ''))}`;
+      return `${String(data.step)} failed on try ${String(data.attempt)}: ${say(data.error)}`;
     case 'verdict':
       return `${String(data.step)} gave verdict ${String(data.value)}${data.outcome !== data.value ? ` (→ ${String(data.outcome)})` : ''}`;
     case 'child_question':
-      return `${String(data.from)} asks: "${short(String(data.question ?? ''))}". Answer it yourself if you can, else ask the owner here; pass the answer on with tcb_message to "${String(data.from)}"`;
+      return `${String(data.from)} asks: "${say(data.question)}". Answer it yourself if you can, else ask the owner here; pass the answer on with tcb_message to "${String(data.from)}"`;
     case 'child_prompt':
-      return `${String(data.from)} stopped at a prompt in its terminal ("${short(String(data.screen ?? ''), 200)}"). Ask the owner if needed, then answer it with tcb_message to "${String(data.from)}" and keys: true`;
+      return `${String(data.from)} stopped at a prompt in its terminal ("${say(data.screen, 200)}"). Ask the owner if needed, then answer it with tcb_message to "${String(data.from)}" and keys: true`;
     case 'interview_waiting': {
       const missing = (data.missing as string[] | undefined) ?? [];
       return `before work starts, interview the owner in this terminal for: ${missing.join(', ')}. Read the brief with tcb_context (interview), ask one short question at a time, then call tcb_submit with outputs { fields: { ${missing.map((m) => `${m}: ...`).join(', ')} } }`;
@@ -524,15 +584,15 @@ export function informText(e: Engine, item: Item, type: string, data: Record<str
     case 'talk_required':
       return `${String(data.step)} needs the owner to talk to it before it can finish`;
     case 'done':
-      return `finished (${short(String(data.reason ?? ''))})`;
+      return `finished (${say(data.reason)})`;
     case 'sent_back':
-      if (data.conflict) return `the base moved and conflicts with this work, so it went back to ${stageTitle(wf, String(data.to))}: ${short(String(data.why ?? ''))}`;
-      return `${data.by === 'you' ? `the owner sent the work back before ${stageTitle(wf, String(data.from))}` : `${stageTitle(wf, String(data.from))} said no and sent the work back`} to ${stageTitle(wf, String(data.to))}: ${short(String(data.why ?? ''))}`;
+      if (data.conflict) return `the base moved and conflicts with this work, so it went back to ${stageTitle(wf, String(data.to))}: ${say(data.why)}`;
+      return `${data.by === 'you' ? `the owner sent the work back before ${stageTitle(wf, String(data.from))}` : `${stageTitle(wf, String(data.from))} said no and sent the work back`} to ${stageTitle(wf, String(data.to))}: ${say(data.why)}`;
     case 'asks_you':
-      return `stopped at ${stageTitle(wf, String(data.stage))} and asks the owner to try again, skip the step or drop the item: ${short(String(data.why ?? ''))}`;
+      return `stopped at ${stageTitle(wf, String(data.stage))} and asks the owner to try again, skip the step or drop the item: ${say(data.why)}`;
     case 'dropped':
     case 'cancelled':
-      return `${type} (${short(String(data.reason ?? ''))})`;
+      return `${type} (${say(data.reason)})`;
     default:
       return `${type} ${short(JSON.stringify(data))}`;
   }

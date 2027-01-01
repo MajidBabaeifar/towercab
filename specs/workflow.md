@@ -1,6 +1,6 @@
 # Workflow file
 
-Status: Live, except WF-46 (Draft)
+Status: Live
 Prefix: WF
 
 ## Purpose
@@ -627,9 +627,9 @@ other work (ENG-51), so memory stays bounded.
 `where: cloud` lets agents work in Claude's cloud, for one item, one agent or a whole flow. Without it they
 work on this computer, as before.
 
-- Draft: agreed, not built. Version 3 flows only.
+- Version 3 flows only.
 - `where` is `cloud` or `computer`. The most specific one wins: the item's own (a field of a plugin's ticket,
-  or `tcb create --where`), then the agent's (`agents/<agent>.md`), then the flow's (`flows.<flow>.where`),
+  or `tcb create --where`, also with `--line`), then the agent's (`agents/<agent>.md`), then the flow's (`flows.<flow>.where`),
   then `computer`. So an item set to `cloud` has all its agents there. Any other word is an error (E103);
   from a ticket it keeps the item from starting, with the reason.
 - It is settled when a step starts and stays for that step's tries, unless you choose `Run on this computer`
@@ -646,12 +646,17 @@ work on this computer, as before.
 - In the cloud `network`, `sandbox`, `keep_env`, `caches`, `may_push` and `allowed_commands` have no effect:
   Claude's cloud settings decide there. `tcb validate` says so for an agent that has both.
 - An item needs exactly one repository, on GitHub, for the cloud. One with several stops before its first step
-  and says that a cloud session takes only one. You can then run it on this computer or change its
-  repositories.
+  and says that a cloud session takes only one. You can then run it on this computer, or change its
+  repositories (`tcb op <item> set_repo`).
 - Cloud agents do not count towards `limits.running_agents`. `limits.cloud_agents` (default 4) says how many
   run at once, and `limits.cloud_silence` (default 1h) when a silent one needs you (AGT-18).
-- To be verified by tests: each level of the order, a wrong word, an agent that talks with you and one that is
-  not Claude (for the item, the flow and its own file), several repositories, and both limits.
+- Verified by: `where: the item's word wins over the agent's, and that over the flow's`,
+  `where: a wrong word in a ticket keeps the item from starting, with the reason`,
+  `where: an item that cannot work in the cloud stops before its first step and names the agent`,
+  `cli: create --where goes with a title and with a line`,
+  `v3: where is read for agents and flows, and what cannot work in the cloud is an error`,
+  `v3: limits take cloud_agents and cloud_silence, and are left out when not given`,
+  `cloud: limits.cloud_silence says when a silent agent needs me, and limits.cloud_agents how many run`
 
 ## Out of scope
 

@@ -8,6 +8,7 @@ import { FINAL, type Item } from '../store.ts';
 import { span } from '../util/span.ts';
 import { coordinatorId, type Engine } from './engine.ts';
 import { entryContext } from './explain.ts';
+import { outsideLine, type Outside } from './outside.ts';
 import { afterOf, circle, isWaiting, parseAfter, pendingOf, waitReason } from './order.ts';
 
 /** ENG-33: actions on running work, refused while the item has not started. */
@@ -257,6 +258,7 @@ export async function runOp(e: Engine, id: number, req: OpRequest): Promise<Item
         // a new attempt from this step
         const last = e.store.lastStepRun(id, args[0], item.stage);
         if (last?.status === 'passed') e.store.patchStepRun(last.id, { status: 'cancelled' });
+        e.cloud.restarted(item, args[0]);
         e.store.patchItem(id, { status: 'active', blocked_reason: null, step_idx: idx }, now());
         log();
       });
@@ -441,7 +443,7 @@ export const SECTION_TITLES: Record<Section, string> = {
 
 /** One section per item, with a short reason (ENG-14). With `only`, a session, reasons that are about
  * another session are left out: whether this agent waits for the person (ENG-51). */
-export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?: string): { section: Section; reason: string } {
+export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?: string, outside?: Outside | null): { section: Section; reason: string } {
   if (FINAL.includes(item.status)) return { section: 'done', reason: item.status };
   if (isWaiting(item)) return { section: 'waiting', reason: waitReason(pendingOf(e.store, item)) };
   // ENG-47: before anything else that waits, because the answer may end the item
@@ -453,14 +455,17 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?:
   const approval = pick('approval');
   if (approval) return { section: 'your_move', reason: `waits for your approval (${approval.ref})` };
   const person = pick('person');
-  if (person) return { section: 'your_move', reason: decisionWhy(e, item) };
+  if (person?.ref.startsWith('closed:')) return { section: 'your_move', reason: 'the maintainers closed its pull request' };
+  if (person) return { section: 'your_move', reason: decisionWhy(e, item, outside) };
   const proposal = pick('proposal');
   if (proposal) return { section: 'your_move', reason: `confirm: ${String(proposal.prompt ?? proposal.ref).slice(0, 60)}` };
   const held = pick('held') ?? pick('complete');
   if (held) return { section: 'your_move', reason: held.kind === 'held' ? `agent finished while you typed (${held.ref})` : `click Done for ${held.ref}` };
   const question = open.find((d) => d.kind === 'question' && d.data.relayed && (!only || d.data.from === only));
-  if (question) return { section: 'your_move', reason: `agent asks: ${String(question.prompt).slice(0, 60)}` };
+  if (question) return { section: 'your_move', reason: `agent asks: ${outside?.wrote(question.data.from) ? outsideLine(String(question.prompt), 60) : String(question.prompt).slice(0, 60)}` };
   if (item.ask) return { section: 'your_move', reason: `asks: ${item.ask.slice(0, 60)}` };
+  const cloud = pick('cloud');
+  if (cloud && !only) return { section: 'your_move', reason: String(cloud.data.reason) };
   const runs = e.store.activeStepRuns(item.id).filter((r) => !only || r.session_id === only);
   const wf = e.flow(item.version_id);
   let command: string | null = null;
@@ -471,6 +476,8 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?:
     // ENG-18: the coordinator leads the interview in its own terminal
     if (r.stage === INTERVIEW_STAGE && (s?.role === 'coordinator' || r.session_id === coordinatorId(item.id)))
       return { section: 'your_move', reason: s && e.sessions.get(s.id) ? 'the coordinator interviews you before work starts' : 'a few details are needed before work starts' };
+    const far = r.session_id ? e.cloud.of(r.session_id) : undefined;
+    if (far && r.status === 'running') command ??= e.cloud.reason(far);
     const patterns = (s?.flags.prompt_patterns as string[] | undefined) ?? [];
     if (live && atPrompt(live, patterns)) return { section: 'your_move', reason: withAsk(`${r.step} waits for a permission`, live.screen()) };
     // ENG-24: before your first word, and again each time the agent has stopped writing
@@ -493,8 +500,9 @@ export function sectionOf(e: Engine, item: Item, coordinatorDown = false, only?:
   const wait = pick('wait');
   if (wait) return wait.data.on === 'person' ? { section: 'waiting', reason: `waits for ${wait.ref}` } : { section: 'agent_working', reason: `polling ${wait.ref}${wait.data.last ? `, last said: ${wait.data.last}` : ''}` };
   const queued = runs.find((r) => r.status === 'queued');
-  if (queued) return { section: 'waiting', reason: `${queued.step} waits for a free slot${inLine(e.admission.ahead(item.id))}` };
+  if (queued) return { section: 'waiting', reason: `${queued.step} waits for a free slot${e.cloud.queued(item.id) ? ' in the cloud' : ''}${inLine(e.cloud.queued(item.id) ? e.cloud.places.ahead(item.id) : e.admission.ahead(item.id))}` };
   const running = runs.find((r) => r.status === 'running');
+  if (typeof running?.outputs.waiting_for === 'string') return { section: 'waiting', reason: running.outputs.waiting_for };
   if (running) return { section: 'agent_working', reason: command ?? `${running.step} running` };
   return { section: 'agent_working', reason: 'starting' };
 }
@@ -547,11 +555,12 @@ export function waitsForPerson(text: string, patterns: string[]): boolean {
 }
 
 /** Why a person decision is open, in a few words: "Build asks: which VAT table?". */
-export function decisionWhy(e: Engine, item: Item): string {
+export function decisionWhy(e: Engine, item: Item, outside?: Outside | null): string {
   const c = entryContext(e.store, e.flow(item.version_id), item);
-  const text = c.text ? `: ${c.text.replace(/\s+/g, ' ').slice(0, 80)}` : '';
+  const seen = outside ? entryContext(e.store, e.flow(item.version_id), item, outside) : c;
+  const text = c.text ? `: ${seen.text !== c.text ? outsideLine(c.text, 80) : c.text.replace(/\s+/g, ' ').slice(0, 80)}` : '';
   if (c.reason.startsWith('exhausted ')) return `${c.reason.slice(10)} hit its visit cap`;
-  if (!c.fromTitle) return c.reason || 'needs your decision';
+  if (!c.fromTitle) return seen.reason || 'needs your decision';
   if (c.outcome === 'question') return `${c.fromTitle} asks${text}`;
   return `${c.fromTitle} ended with ${c.outcome}${text}`;
 }

@@ -222,7 +222,7 @@ test('v3: owner words may have spaces; an unknown key is an error that names it'
   assert.ok(msgs.some((m) => /The step 'merge' has 'when', which Towercab does not know/.test(m)), msgs.join('\n'));
   assert.ok(msgs.some((m) => /^settings\.yaml:\d+ settings\.yaml has 'notify'/.test(m)), msgs.join('\n'));
   // the agent file's line numbers count the --- line
-  assert.ok(msgs.some((m) => m === "reviewer.md:4 The agent 'reviewer' has 'permissions', which Towercab does not know. Use one of: runs_on, model, remembers, caches, read_only, talks_to_me, network, sandbox, keep_env, allowed_commands, may_push."), msgs.join('\n'));
+  assert.ok(msgs.some((m) => m === "reviewer.md:4 The agent 'reviewer' has 'permissions', which Towercab does not know. Use one of: runs_on, model, remembers, caches, read_only, talks_to_me, network, sandbox, keep_env, allowed_commands, may_push, where."), msgs.join('\n'));
 });
 
 test('v3: ask_me_before naming no step is an error naming the level', () => {
@@ -1836,4 +1836,43 @@ test('v3: settings.yaml names facts plugins and what a number stands for', () =>
   const bad = loadWorkflowFile(v3Home({ 'settings.yaml': `${settings}\nfacts:\n  alerts: { plugin: plugins/none.ts, check_every: 5s }\n  other: {}\nnumbers: { score: happiness }\n` }).home);
   const said = bad.diagnostics.map((d) => d.message).join('\n');
   for (const m of [/there is no file plugins\/none\.ts/, /check_every must be at least 1m/, /The facts 'other' need plugin/, /stands for 'happiness', which Towercab does not know\. Use one of: plan_match, /]) assert.match(said, m);
+});
+
+test('v3: where is read for agents and flows, and what cannot work in the cloud is an error', () => {
+  const base = readFileSync(join(FIXTURE, 'workflow.yaml'), 'utf8');
+  const agent = (name: string, line: string, drop = /$^/) => readFileSync(join(FIXTURE, `agents/${name}.md`), 'utf8').replace(drop, '').replace(/^---\n/, `---\n${line}\n`);
+  const flow = (word: string) => base.replace(/^( {2})(ship a change:)$/m, `$1$2\n    where: ${word}`);
+  const load = (files: Record<string, string>) => loadWorkflowFile(v3Home(files).home);
+  const said = (files: Record<string, string>) => load(files).diagnostics.map((d) => d.message).join('\n');
+
+  const ok = load({ 'agents/builder.md': agent('builder', 'where: cloud'), 'agents/reviewer.md': agent('reviewer', 'where: computer') });
+  assert.deepEqual([(ok.workflow?.actors.builder as AgentActor).where, (ok.workflow?.actors.reviewer as AgentActor).where], ['cloud', 'computer']);
+  assert.equal(load({ 'workflow.yaml': flow('cloud') }).workflow?.workflows.find((w) => w.id === 'ship a change')?.where, 'cloud');
+  // nothing is said about it in a flow that does not use it
+  assert.equal(JSON.stringify(load({}).workflow).includes('"where"'), false);
+
+  assert.match(said({ 'agents/builder.md': agent('builder', 'where: moon') }), /The agent 'builder': where is 'moon'\. Use cloud/);
+  assert.match(said({ 'workflow.yaml': flow('moon') }), /The flow 'ship a change': where is 'moon'\. Use cloud/);
+  assert.match(said({ 'agents/builder.md': agent('builder', 'where: cloud\ntalks_to_me: true', /^talks_to_me:.*\n/m) }), /The agent 'builder' cannot work in Claude's cloud, because it talks/);
+  assert.match(said({ 'agents/builder.md': agent('builder', 'where: cloud\nruns_on: codex', /^runs_on:.*\n/m) }), /The agent 'builder' cannot work in Claude's cloud, because it runs on codex/);
+  const talks = agent('builder', 'talks_to_me: true', /^talks_to_me:.*\n/m);
+  assert.match(said({ 'workflow.yaml': flow('cloud'), 'agents/builder.md': talks }), /The flow 'ship a change' works in Claude's cloud, but its agent 'builder' cannot, because it talks/);
+  assert.ok(load({ 'workflow.yaml': flow('cloud'), 'agents/builder.md': talks.replace(/^---\n/, '---\nwhere: computer\n') }).workflow);
+  // settings that Claude's cloud decides
+  assert.match(said({ 'agents/builder.md': agent('builder', 'where: cloud\nkeep_env: [HOME]', /^keep_env:.*\n/m) }), /works in Claude's cloud, where .*keep_env.* no effect/);
+});
+
+test('v3: limits take cloud_agents and cloud_silence, and are left out when not given', () => {
+  const h = v3Home();
+  const f = join(h.home, 'settings.yaml');
+  const text = readFileSync(f, 'utf8');
+  const of = (extra: string) => {
+    writeFileSync(f, text.replace('running_agents: 6', `running_agents: 6\n${extra}`));
+    return loadWorkflowFile(h.home, 'workflow.yaml');
+  };
+  const got = of('  cloud_agents: 2\n  cloud_silence: 30m').workflow?.limits;
+  assert.deepEqual([got?.cloud_agents, got?.cloud_silence], [2, 'PT30M']);
+  assert.deepEqual(Object.keys(of('').workflow?.limits ?? {}).filter((k) => k.startsWith('cloud')), []);
+  assert.match(of('  cloud_agents: many').diagnostics.map((d) => d.message).join(), /cloud_agents/);
+  assert.match(of('  cloud_silence: soon').diagnostics.map((d) => d.message).join(), /cloud_silence/);
 });

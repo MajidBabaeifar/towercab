@@ -364,6 +364,8 @@ export class WfServer {
         const live = e.sessions.get(b);
         return { data: e.sessions.replay(row.log), live: !!live, cols: live?.cols ?? 120, rows: live?.rows ?? 32 };
       }
+      // UI-58: a cloud agent has no terminal; this is what it was told
+      if (c === 'sent' && method === 'GET') return { sent: e.cloud.sent(b) };
       if (c === 'tell' && method === 'POST') {
         this.hub.tell(b, String(body.text ?? ''));
         return { ok: true };
@@ -392,7 +394,9 @@ export class WfServer {
     d ??= open.find((x) => (body.kind ? x.kind === body.kind : x.choices.includes(choice) && x.kind !== 'wait')) ?? open.find((x) => x.choices.includes(choice));
     if (!d) throw new OpError(409, `WI-${item.id} has no open decision taking '${choice}'`);
     if (body.rev !== undefined && Number(body.rev) !== item.rev) throw new OpError(409, `WI-${item.id} changed; look again`);
-    return this.e.decide(d.id, choice, (body.comment as string) ?? null);
+    // ENG-57: the title and text as the person left them
+    const texts = Array.isArray(body.texts) ? (body.texts as Record<string, unknown>[]).map((t) => ({ repo: String(t.repo), title: String(t.title ?? ''), body: String(t.body ?? '') })) : undefined;
+    return this.e.decide(d.id, choice, (body.comment as string) ?? null, {}, texts);
   }
 
   /** MET-51: from the readings kept; asking for it reads no process. */

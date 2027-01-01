@@ -11,8 +11,9 @@ import { canResume, ownedByWf, trustFolder } from '../claude-trust.ts';
 import { numbersOf } from '../facts.ts';
 import { saidOf, usageOf } from '../usage.ts';
 import { INTERVIEW_STAGE, loadWorkflowFile } from '../config/load.ts';
+import { CLOUD_AGENTS, isWhere, whereProblem } from '../config/where.ts';
 import { ASK_STAGE, BUILTIN_SCHEMAS, joinAnd, RETRIES, WITH_TICKET } from '../config/v3.ts';
-import { findRepo, GhCli, type GitHubApi, mergePullRequest, openPullRequest, type StepEnv, waitForChecks } from '../github.ts';
+import { findRepo, GhCli, type GitHubApi, mergePullRequest, openPullRequest, type StepEnv, waitForChecks, waitForMaintainers } from '../github.ts';
 import type { ActorDef, AgentActor, Diagnostic, Edge, EdgeTarget, GateCond, ScriptActor, StageDef, StepDef, Workflow } from '../config/types.ts';
 import { evalExpr } from '../expr.ts';
 import { filterEnv, type Sessions } from '../sessions.ts';
@@ -20,9 +21,13 @@ import { type Ended, FINAL, type Decision, type Item, type ItemRepo, type Sessio
 import type { Clock } from '../util/clock.ts';
 import { baseRef, checkoutNames, DEFAULT_HOSTS, isCached, repoNames, resolveRepo, syncRepo, type RepoConfig } from '../repos.ts';
 import { findBwrap, planSandbox, type Probe, probeSandbox, sandboxArgv } from '../sandbox.ts';
-import { branchName, createWorkspace, diff, git, headCommit, isGitRepo, mergeBase, noPushEnv, removeWorkspace } from '../workspace.ts';
+import { branchName, createWorkspace, diff, fillWorkspace, git, headCommit, isGitRepo, mergeBase, NO_HOOKS, noPushEnv, removeWorkspace } from '../workspace.ts';
 import { BusyAgents } from './busy.ts';
 import { computeName, exprEnv, fillReason, itemView, levelFrom, renderTemplate, resolveRef } from './context.ts';
+import { Cloud } from './cloud.ts';
+import { fromOutside } from './cloud-text.ts';
+import { ending, Outside, type Part as Words } from './outside.ts';
+import { Forks, type Rules } from './forks.ts';
 import { FactsPoller } from './facts-poller.ts';
 import { GitHubWatch } from './github-watch.ts';
 import { CHECKS_AGAIN, shownCarried, type Up, UpToDate } from './base.ts';
@@ -96,6 +101,26 @@ export interface CreateInput {
   after?: string[];
   /** WF-34: the tickets of its own source it runs after */
   after_tickets?: string[];
+}
+
+/** ENG-57: what the person approves before it is posted to somebody else's project, kept with the approval. */
+export interface Post {
+  /** the project, the fork the branch is pushed to, and whether everyone can read that */
+  repo: string;
+  fork: string;
+  public: boolean;
+  /** the checkout, when the item has several repositories; else '' */
+  name: string;
+  commit: string;
+  title: string;
+  body: string;
+  /** the person changed the text, now or in an earlier round */
+  edited?: boolean;
+  /** AGT-19: which of the two an agent in the cloud wrote */
+  cloud?: ('title' | 'body')[];
+  /** what the agent wrote since, when it is something else */
+  proposal?: { title: string; body: string; cloud?: ('title' | 'body')[] };
+  rules: Rules;
 }
 
 export interface StepResult {
@@ -299,6 +324,9 @@ export class Engine extends EventEmitter {
   /** ENG-56: pull requests merged or closed on GitHub while their items wait */
   merged: MergedOnGitHub;
   upToDate: UpToDate;
+  /** REPO-11 */
+  forks: Forks;
+  cloud: Cloud;
   /** ENG-42: facts the flow's plugins bring in */
   facts: FactsPoller;
   private flows = new Map<number, Workflow>();
@@ -337,6 +365,8 @@ export class Engine extends EventEmitter {
     this.watch = new GitHubWatch(this);
     this.merged = new MergedOnGitHub(this);
     this.upToDate = new UpToDate(this);
+    this.forks = new Forks(this);
+    this.cloud = new Cloud(this);
     this.facts = new FactsPoller(this);
     mkdirSync(this.runDir, { recursive: true });
   }
@@ -377,6 +407,8 @@ export class Engine extends EventEmitter {
     this.admission.reserve = l.finishing_slots;
     this.admission.lend = l.waiting_agents ?? 2;
     this.admission.pump();
+    this.cloud.places.max = l.cloud_agents ?? CLOUD_AGENTS;
+    this.cloud.places.pump();
   }
 
   flow(versionId: number): Workflow {
@@ -449,6 +481,9 @@ export class Engine extends EventEmitter {
     autonomy ??= wf.autonomy.default;
     // ENG-29: in version 3 an unknown level is held for the person to pick one, never replaced
     if (wf.version !== 3 && !wf.autonomy.levels.includes(autonomy)) throw new Error(`unknown autonomy level '${autonomy}' (levels: ${wf.autonomy.levels.join(', ')})`);
+    // WF-46: a wrong word never counts as this computer
+    if (fields.where !== undefined && fields.where !== null && !isWhere(fields.where)) throw new Error(`refused: ${whereProblem(fields.where)}`);
+    if (fields.where && wf.version !== 3) throw new Error('refused: only a version 3 flow can say where an item works.');
     const run_after = [...parseAfter(this.store, input.after ?? [], Object.keys(wf.sources), { source: sourceId, run_after: [] }), ...[...new Set(input.after_tickets ?? [])].map((t) => ({ ref: t }))];
     const now = this.now();
     const chosen = this.repoList(wf, input.repo ?? source.defaults.repo ?? wf.defaults.repo, input.base_branch ?? source.defaults.base_branch);
@@ -678,7 +713,7 @@ export class Engine extends EventEmitter {
 
   /** REPO-3, ENG-7: make the item's workspace, cloning or fetching a remote repository first. */
   /** ENG-28: a call to GitHub tried again three times with growing pauses before it counts as failed. */
-  private async retried<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  async retried<T>(call: () => Promise<T>, signal: AbortSignal): Promise<T> {
     for (let i = 0; ; i++) {
       try {
         return await call();
@@ -794,35 +829,55 @@ export class Engine extends EventEmitter {
     if (wf.version === 3) {
       const found = await this.lookupRepo(item, signal);
       if (!found || found === 'again') return found ?? false;
-      item = found;
+      if (!(await this.forks.ensure(found, signal))) return false;
+      item = this.mustItem(item.id);
     }
     if (item.repos.length) return this.ensureCheckouts(item, signal);
-    const setup = this.global().repos[item.repo as string]?.setup;
+    // SAF-10: the project's files and its setup come with the first agent that works here
+    const bare = this.cloud.has(item);
     try {
       const { repo, base } = await this.fetchRepo(item, item.repo as string, item.base_branch, signal);
       const cur = this.mustItem(item.id);
       if (cur.status !== 'active') return false;
       const source = this.global().sources[item.source];
-      const ws = createWorkspace({ kind: 'worktree', repo, baseBranch: base, branch: branchName(source?.branch ?? 'tcb/{id}-{slug}', item.id, item.title, item.key), dir });
-      this.store.patchItem(item.id, { workspace: ws.dir, branch: ws.branch, repo, stage_base: headCommit(ws.dir) }, this.now());
+      const ws = createWorkspace({ kind: 'worktree', repo, baseBranch: base, branch: branchName(source?.branch ?? 'tcb/{id}-{slug}', item.id, item.title, item.key), dir, bare });
+      this.store.patchItem(item.id, { workspace: ws.dir, branch: ws.branch, repo, stage_base: headCommit(ws.dir), bare: bare ? 1 : 0 }, this.now());
     } catch (e) {
       // a clone or fetch stopped by shutdown, cancel or upgrade is not a failure: it starts again
       if (signal.aborted || e instanceof Aborted) throw new Aborted();
       this.block(item.id, `could not get repository ${item.repo}: ${(e as Error).message}`);
       return false;
     }
-    // REPO-6: the repository's setup (dependencies) runs once in the new workspace, with network
-    if (setup?.length) {
-      this.event(item.id, 'setup', { command: setup.join(' ') });
-      const ac = new AbortController();
-      this.setups.set(item.id, ac);
-      const r = await this.runCommand(this.mustItem(item.id), 'script', 'setup', setup, this.baseEnv(this.mustItem(item.id), '', false), this.clock.ms('PT20M'), ac.signal).finally(() => this.setups.delete(item.id));
-      if (r.code !== 0) {
-        this.block(item.id, `setup \`${setup.join(' ')}\` failed${r.timedOut ? ' (timed out after 20 minutes)' : ` (exit ${r.code})`}: ${lastLines(r.tail)}`);
-        return false;
-      }
-    }
-    return true;
+    const failed = bare ? null : await this.setUp(item.id, item.repo as string);
+    if (failed) this.block(item.id, failed);
+    return !failed;
+  }
+
+  /** REPO-6: the repository's setup (dependencies) runs once in the new workspace, with network. Gives why it failed.
+   * `name`: the repository as the item named it. */
+  private async setUp(id: number, name: string): Promise<string | null> {
+    const setup = this.global().repos[name]?.setup;
+    if (!setup?.length) return null;
+    this.event(id, 'setup', { command: setup.join(' ') });
+    const ac = new AbortController();
+    this.setups.set(id, ac);
+    const r = await this.runCommand(this.mustItem(id), 'script', 'setup', setup, this.baseEnv(this.mustItem(id), '', false), this.clock.ms('PT20M'), ac.signal).finally(() => this.setups.delete(id));
+    return r.code === 0 ? null : `setup \`${setup.join(' ')}\` failed${r.timedOut ? ' (timed out after 20 minutes)' : ` (exit ${r.code})`}: ${lastLines(r.tail)}`;
+  }
+
+  /** SAF-10: an agent of this item works here after all, so the project's files and its setup come now. */
+  private async fill(item: Item) {
+    if (!item.bare) return;
+    fillWorkspace(item.workspace as string);
+    const cfg = this.repoConfig();
+    // the item keeps the clone's folder; the setup is under the name the flow gives that repository
+    const name = Object.keys(this.global().repos).find((k) => {
+      const r = resolveRepo(k, cfg, this.home, this.runDir);
+      return (r.kind === 'local' ? r.path : r.cache) === item.repo;
+    });
+    const failed = name ? await this.setUp(item.id, name) : null;
+    if (failed) throw new Error(failed);
+    this.store.patchItem(item.id, { bare: 0 }, this.now());
   }
 
   /** REPO-1, REPO-3: the folder of a repository, cloned or fetched first when it is remote, and the ref
@@ -842,6 +897,12 @@ export class Engine extends EventEmitter {
       });
     const how = this.flow(item.version_id).version === 3 ? await this.retried(sync, signal) : await sync();
     this.event(item.id, how === 'cloned' ? 'repo_cloned' : 'repo_fetched', { repo: `${r.host.id}:${r.name}` });
+    const fork = r.host.id === 'github' ? this.forks.of(this.mustItem(item.id), r.name) : undefined;
+    if (fork) {
+      await this.forks.connect(fork, r.cache, base_branch, signal);
+      const rules = await this.forks.rules(fork.original, r.cache, base_branch, signal);
+      this.store.patchItem(item.id, { forks: { ...this.mustItem(item.id).forks, [r.name]: { ...fork, rules } } }, this.now());
+    }
     return { repo: r.cache, base: `origin/${base_branch}` };
   }
 
@@ -986,6 +1047,7 @@ export class Engine extends EventEmitter {
       if (starts) this.tickets.note(item.id, 'started', 'Work on it started.');
       this.event(item.id, 'stage', { stage, visit: count, reason });
     });
+    this.cloud.moved(this.mustItem(item.id));
     return 'entered';
   }
 
@@ -1105,6 +1167,8 @@ export class Engine extends EventEmitter {
     }
     // ENG-56: the person approved a card that said so
     if (outcome === 'dropped') return this.goTo(item, 'dropped', 'you dropped it');
+    // ENG-57
+    if (outcome === 'finished') return this.goTo(item, 'done', 'the maintainers closed the pull request, and you finished the item');
     if (outcome === 'merged') {
       const n = next(this.merged.mergeOf(item, def.id) ?? def.id);
       const why = 'you accepted the merge on GitHub';
@@ -1117,30 +1181,36 @@ export class Engine extends EventEmitter {
       return this.enterStage(this.mustItem(item.id), checks, CHECKS_AGAIN);
     }
     if (outcome === 'fail') {
-      const no = conflict ? { why: conflict, you: false } : this.whyNo(item, def);
+      const no: ReturnType<Engine['whyNo']> = conflict ? { why: conflict, you: false } : this.whyNo(item, def);
       const conflicts = !!conflict || (!no.you && this.lastRun(item, def)?.outputs.conflict === true);
       if (conflicts) this.upToDate.conflict(item, def, no.why);
       else if (this.upToDate.notes(item).ask || this.upToDate.notes(item).approved) this.upToDate.note(item.id, { ask: undefined, approved: undefined });
       item = this.mustItem(item.id);
       if (def.on_fail) {
-        const feedback = no.you ? `You sent this back before the step "${def.title}": ${no.why}` : `The step "${def.title}" sent this back: ${no.why}`;
+        // AGT-19: what a cloud agent wrote is no word of the person
+        const said = no.cloud ? fromOutside(no.why) : no.why;
+        const feedback = no.you ? `You sent this back before the step "${def.title}": ${no.why}` : `The step "${def.title}" sent this back: ${said}`;
         this.store.patchItem(item.id, { carried: { ...item.carried, feedback } }, this.now());
-        this.event(item.id, 'sent_back', { from: def.id, to: def.on_fail, why: no.why, by: no.you ? 'you' : def.id, ...(conflicts ? { conflict: true } : {}) });
+        this.event(item.id, 'sent_back', { from: def.id, to: def.on_fail, why: no.why, by: no.you ? 'you' : def.id, ...(conflicts ? { conflict: true } : {}), ...ending(no.why, no.cloud ? no.why : undefined) });
         return this.enterStage(this.mustItem(item.id), def.on_fail, `${def.id}: ${conflicts ? 'conflict' : 'sent back'}`);
       }
-      return this.askPerson(item, def.id, no.you ? `You sent "${def.title}" back: ${no.why}` : `"${def.title}" said no: ${no.why}`);
+      const why = no.you ? `You sent "${def.title}" back: ${no.why}` : `"${def.title}" said no: ${no.why}`;
+      return this.askPerson(item, def.id, why, ending(why, no.cloud ? no.why : undefined));
     }
     return this.askPerson(item, def.id, `"${def.title}" ran into a problem ${RETRIES + 1} times: ${this.lastError(item) ?? 'it failed'}`);
   }
 
   /** WF-21: why the current stage said no: the person's comment, a reviewer's notes, or a step's reason. */
-  private whyNo(item: Item, def: StageDef): { why: string; you: boolean } {
+  private whyNo(item: Item, def: StageDef): { why: string; you: boolean; cloud?: boolean } {
     const d = this.store.findDecision(item.id, 'approval', item.entry, def.id);
     if (d?.choice === 'send_back') return { why: d.comment?.trim() || 'no comment', you: true };
-    const o = this.lastRun(item, def)?.outputs ?? {};
+    const run = this.lastRun(item, def);
+    const o = run?.outputs ?? {};
     const verdict = o.verdict as { notes?: unknown } | undefined;
-    const why = typeof o.why === 'string' && o.why ? o.why : typeof verdict?.notes === 'string' && verdict.notes.trim() ? verdict.notes.trim() : 'it gave no reason';
-    return { why, you: false };
+    if (typeof o.why === 'string' && o.why) return { why: o.why, you: false };
+    // AGT-19: `cloud`: these are the words of an agent in the cloud
+    if (typeof verdict?.notes === 'string' && verdict.notes.trim()) return { why: verdict.notes.trim(), you: false, cloud: !!run?.session_id && !!this.cloud.of(run.session_id) };
+    return { why: 'it gave no reason', you: false };
   }
 
   private lastRun(item: Item, def: StageDef): StepRun | undefined {
@@ -1148,9 +1218,9 @@ export class Engine extends EventEmitter {
   }
 
   /** ENG-29: the item stops at "Your call": try the step again, skip it, or drop the item. */
-  askPerson(item: Item, stage: string, why: string): 'entered' | 'final' | 'blocked' {
-    this.store.patchItem(item.id, { carried: { ...item.carried, stuck: { stage, why } } }, this.now());
-    this.event(item.id, 'asks_you', { stage, why });
+  askPerson(item: Item, stage: string, why: string, words: { outside?: Words } = {}): 'entered' | 'final' | 'blocked' {
+    this.store.patchItem(item.id, { carried: { ...item.carried, stuck: { stage, why, ...words } } }, this.now());
+    this.event(item.id, 'asks_you', { stage, why, ...words });
     return this.enterStage(this.mustItem(item.id), ASK_STAGE, why);
   }
 
@@ -1159,9 +1229,33 @@ export class Engine extends EventEmitter {
   asksBefore(item: Item, stage: string): boolean {
     const wf = this.flow(item.version_id);
     if (wf.version !== 3 || stage.startsWith('@')) return false;
+    // ENG-57: always before something is posted to somebody else's project, never before its maintainers merge
+    if (this.postsAbroad(item, stage)) return true;
+    if (this.mergesAbroad(item, stage)) return false;
     if (item.escalate > 0 || this.uncheckedMerge(item, stage)) return true;
     const def = wf.autonomy.defs[item.autonomy];
     return !def || (def.ask_before ?? []).includes(stage);
+  }
+
+  /** ENG-57: the step opens a pull request in a project that isn't the person's. */
+  private postsAbroad(item: Item, stage: string): boolean {
+    return this.forks.any(item) && this.actionAt(item, stage) === 'open_pull_request';
+  }
+
+  /** ENG-57: every pull request the merge step would take is in somebody else's project. */
+  private mergesAbroad(item: Item, stage: string): boolean {
+    if (!this.forks.any(item) || this.actionAt(item, stage) !== 'merge') return false;
+    const states = this.repoStates(item);
+    return !item.repos.length || item.repos.every((r) => !!this.forkOf(this.inRepo(item, r)) || !states[r.name]?.pushed || states[r.name].merged === states[r.name].pushed);
+  }
+
+  private actionAt(item: Item, stage: string) {
+    return this.flow(item.version_id).stages[stage]?.steps[0]?.github?.action;
+  }
+
+  /** REPO-11: the fork used for the item's repository, or for that of one of its checkouts. */
+  forkOf(item: Item) {
+    return this.forks.of(item, this.githubName(item));
   }
 
   /** ENG-30: the commit a merge step would take without passing checks, because the person skipped
@@ -1171,11 +1265,11 @@ export class Engine extends EventEmitter {
     if (item.repos.length) {
       const skipped = (item.carried.checks_skipped ?? {}) as Record<string, string>;
       const states = this.repoStates(item);
-      const open = item.repos.filter(({ name }) => this.mergesUnchecked(states[name], skipped[name]));
+      const open = item.repos.filter((r) => !this.forkOf(this.inRepo(item, r))).filter(({ name }) => this.mergesUnchecked(states[name], skipped[name]));
       return open.length ? joinAnd(open.map(({ name }) => `${name} ${skipped[name].slice(0, 7)}`)) : null;
     }
     const pushed = this.lastOutput(item, 'pushed');
-    if (!pushed || this.lastOutput(item, 'checked') === pushed) return null;
+    if (this.forks.any(item) || !pushed || this.lastOutput(item, 'checked') === pushed) return null;
     return item.carried.checks_skipped === pushed ? pushed : null;
   }
 
@@ -1198,13 +1292,17 @@ export class Engine extends EventEmitter {
   /** What the approval before a step says; for a merge in several repositories, which and in what order. */
   aboutTo(item: Item, stage: StageDef): string {
     const states = this.repoStates(item);
-    const open = stage.steps[0]?.github?.action === 'merge' ? item.repos.filter((r) => states[r.name]?.pushed && states[r.name].merged !== states[r.name].pushed) : [];
+    const open = stage.steps[0]?.github?.action === 'merge' ? item.repos.filter((r) => !this.forkOf(this.inRepo(item, r)) && states[r.name]?.pushed && states[r.name].merged !== states[r.name].pushed) : [];
     if (open.length > 1) return `Towercab is about to merge the pull requests of ${joinAnd(open.map((r) => r.name))}, in this order.`;
     return `Towercab is about to run the step "${stage.title}".`;
   }
 
   /** WF-20: approve, or send back with a comment; each time the item gets to the step. */
   private async approveBefore(item: Item, stage: StageDef, signal: AbortSignal): Promise<'pass' | 'fail' | 'dropped' | 'merged'> {
+    if (this.postsAbroad(item, stage.id)) {
+      const posts = await this.posts(item, stage, signal);
+      if (posts.length) return this.approvePosts(item, stage, posts, signal);
+    }
     // an approval asked for on this visit is answered, whatever the level says now: one still open
     // after a restart, or one an upgrade closed unanswered, is asked again (WF-20)
     const asked = this.store.findDecision(item.id, 'approval', item.entry, stage.id);
@@ -1243,6 +1341,65 @@ export class Engine extends EventEmitter {
     if (closed.choice === 'drop') return 'dropped';
     if (closed.choice !== 'approve') return 'fail';
     return closed.data.merged ? 'merged' : 'pass';
+  }
+
+  /** ENG-57: what the step would post to projects that aren't the person's, at the commits of now. Text the
+   * person edited before is kept, with what the agent wrote since beside it. */
+  private async posts(item: Item, stage: StageDef, signal: AbortSignal): Promise<Post[]> {
+    const step = stage.steps[0];
+    const before = this.store.decisions(item.id).findLast((d) => d.kind === 'approval' && d.ref === stage.id && d.status === 'closed' && Array.isArray(d.data.posts) && (d.data.posts as Post[]).some((p) => p.edited));
+    const out: Post[] = [];
+    for (const at of item.repos.length ? item.repos.map((r) => ({ name: r.name, item: this.inRepo(item, r) })) : [{ name: '', item }]) {
+      const fork = this.forkOf(at.item);
+      if (!fork || !at.item.workspace || !at.item.repo) continue;
+      const git = (...args: string[]) => gitOut(at.item.workspace as string, args, signal);
+      const base = `refs/remotes/origin/${at.item.base_branch}`;
+      if (at.name && !Number(await git('rev-list', '--count', `${base}..HEAD`))) continue;
+      const own = this.pullRequestText(item, step, at.name || undefined);
+      const kept = (before?.data.posts as Post[] | undefined)?.find((p) => p.repo === fork.original && p.edited);
+      const text = kept ? { title: kept.title, body: kept.body, cloud: kept.cloud } : own;
+      out.push({
+        repo: fork.original,
+        fork: fork.fork,
+        public: fork.public,
+        name: at.name,
+        commit: (await git('rev-parse', 'HEAD')).trim(),
+        ...text,
+        ...(kept ? { edited: true, ...(own.title !== text.title || own.body !== text.body ? { proposal: own } : {}) } : {}),
+        rules: await this.forks.rules(fork.original, at.item.repo, at.item.base_branch, signal),
+      });
+    }
+    return out;
+  }
+
+  /** ENG-57: the approval is for exactly these commits and texts, and no level or earlier answer gives it. */
+  private async approvePosts(item: Item, stage: StageDef, posts: Post[], signal: AbortSignal): Promise<'pass' | 'fail' | 'dropped'> {
+    const asked = this.store.findDecision(item.id, 'approval', item.entry, stage.id);
+    const same = (d: Decision) => JSON.stringify(((d.data.posts ?? []) as Post[]).map((p) => [p.repo, p.commit])) === JSON.stringify(posts.map((p) => [p.repo, p.commit]));
+    if (asked?.choice === 'approve' && same(asked)) return 'pass';
+    if (asked?.choice === 'send_back') return 'fail';
+    const where = joinAnd(posts.map((p) => p.repo));
+    const open = posts.filter((p) => this.pullRequestOf(item, p.name));
+    const again = this.upToDate.asksAgain(item, stage.id);
+    const prompt = `${again ? `The base changed files of this work since you approved it, and Towercab combined them. ` : ''}${open.length ? `Nothing new is in ${where} yet. Once you approve, Towercab pushes the new commits to your fork, where the open pull request shows them, and updates its title and text.` : `Nothing is in ${where} yet. Once you approve, Towercab pushes the branch to your fork and opens the pull request with this title and text.`}`;
+    const d = this.openDecision(item, 'approval', stage.id, prompt, ['approve', 'send_back'], { comment: { required_if: ['send_back'] }, map: { send_back: 'fail' }, posts }, null, asked?.choice === 'approve');
+    if (d.status === 'open') this.store.patchDecision(d.id, { prompt, data: { ...d.data, posts } });
+    this.merged.tell(item, d);
+    const closed = await this.waitDecision(d, signal);
+    if (again) this.upToDate.note(item.id, { ask: undefined });
+    if (this.mustItem(item.id).escalate > 0) this.store.patchItem(item.id, { escalate: 0 }, this.now());
+    if (closed.choice === 'drop') return 'dropped';
+    return closed.choice === 'approve' ? 'pass' : 'fail';
+  }
+
+  private pullRequestOf(item: Item, name: string): string | null {
+    return (name ? this.repoStates(item)[name]?.pull_request : this.lastOutput(item, 'pull_request')) ?? null;
+  }
+
+  /** ENG-57: the text approved for this checkout at this commit; null when that was not approved. */
+  private approvedPost(item: Item, name: string, commit: string): Post | null {
+    const d = this.store.findDecision(item.id, 'approval', item.entry, item.stage);
+    return (d?.choice === 'approve' && (d.data.posts as Post[] | undefined)?.find((p) => p.name === name && p.commit === commit)) || null;
   }
 
   /** ENG-29: an item naming a level the flow does not have waits for the person to pick one. */
@@ -1296,6 +1453,8 @@ export class Engine extends EventEmitter {
       }
     }
     this.pruneArtifacts();
+    void this.cloud.ended(id);
+    void this.forks.tidy(id);
     if (status === 'done' && !byTicket) this.releaseWaiting();
   }
 
@@ -1348,7 +1507,7 @@ export class Engine extends EventEmitter {
   }
 
   /** ENG-9, ENG-50: where the item stands in the line for a place. */
-  private turnOf(item: Item): Turn {
+  turnOf(item: Item): Turn {
     return {
       item: item.id,
       begun: this.cutOff.has(`${item.id}:${item.entry}`),
@@ -1465,6 +1624,11 @@ export class Engine extends EventEmitter {
       if (v3 && item.autonomy && !this.flow(item.version_id).autonomy.levels.includes(item.autonomy)) {
         await this.pickLevel(item, signal);
         continue;
+      }
+      // WF-46: an item that cannot work in the cloud as it is asks before its first step
+      if (v3 && !item.stage.startsWith('@') && !(!item.repo && 'repo' in this.missingNeeds(item))) {
+        if (!(await this.cloud.ready(item, signal))) return;
+        item = this.mustItem(id);
       }
       // Towercab's own stages (the interview, "Your call") need no workspace
       if ((!item.workspace || this.lacksCheckouts(item)) && !item.stage.startsWith('@')) {
@@ -1695,6 +1859,11 @@ export class Engine extends EventEmitter {
       case 'agent':
         // ENG-18: with a coordinator, the coordinator leads the interview in its own terminal
         if (stage.id === INTERVIEW_STAGE && this.global().coordinator) return this.runCoordinatorInterview(item, step, run, signal);
+        if (wf.version === 3 && this.cloud.placeOf(item, stage, step) === 'cloud') {
+          const r = await this.cloud.run(item, stage, step, run, signal, async () => this.toldBase(run, await this.upToDate.beforeAgent(item, stage, run, signal)));
+          if (r !== 'here') return r;
+          item = this.mustItem(item.id);
+        }
         return this.runAgent(item, stage, step, run, step.actor as string, signal, resuming);
       case 'human':
         return this.runHuman(item, stage, step, run, signal);
@@ -1932,7 +2101,7 @@ export class Engine extends EventEmitter {
       const left = Math.max(1, limit - (this.now() - start));
       const r = await this.runCommand(item, c.repeat_every ? 'wait' : 'script', step.id, this.argvOf(c.run, item), env, left, signal, run);
       if (r.timedOut) return { ok: false, error: `no answer within ${c.give_up_after}` };
-      if (r.code !== 0) return { ok: false, error: `exit code ${r.code}: ${lastLines(r.tail)}` };
+      if (r.code !== 0) return { ok: false, error: `exit code ${r.code}: ${lastLines(r.tail)}${item.bare ? NO_FILES_HERE : ''}` };
       // MET-43: a `numbers: {...}` line is kept with the run
       const numbers = numbersLine(r.tail);
       for (const [k, v] of Object.entries(numbers ? before : {})) (numbers as Record<string, number>)[k] = (numbers?.[k] ?? 0) + v;
@@ -1966,12 +2135,20 @@ export class Engine extends EventEmitter {
         this.changed(item.id);
       },
       save: (outputs) => this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, ...outputs } }),
+      hold: (why) => this.hold(run, why),
     });
     // ENG-30: the commit Towercab last pushed for this item, the only one it may replace or merge
     const pushed = this.lastOutput(item, 'pushed');
     let r;
     if (gh.action === 'open_pull_request') {
-      r = await openPullRequest(env, this.pullRequestText(item, step), pushed);
+      let text = this.pullRequestText(item, step);
+      if (env.foreign) {
+        const post = this.approvedPost(item, '', (await env.git(['rev-parse', 'HEAD'])).trim());
+        // ENG-57: other work than what was approved is shown first
+        if (!post) return { ok: true, again: true };
+        text = { title: post.title, body: post.body };
+      }
+      r = await openPullRequest(env, text, pushed);
     } else {
       if (!pushed) return { ok: false, error: 'Towercab has not pushed this branch yet, so there is nothing to check or merge; run the step that opens the pull request first' };
       // ENG-30: newer work in the workspace than the pushed commit (its push failed and was skipped)
@@ -1983,7 +2160,11 @@ export class Engine extends EventEmitter {
           error: `The newest commit in the workspace (${head.slice(0, 7)}) was never pushed, so Towercab does not check or merge the older pushed commit (${pushed.slice(0, 7)}) in its place. Run the step that opens the pull request again (\`tcb op WI-${item.id} goto <that step> --reason "<why>"\`), or drop the item.`,
         };
       if (gh.action === 'wait_for_checks') r = await waitForChecks(env, gh.give_up_after, pushed);
-      else {
+      else if (env.foreign) {
+        const m = await waitForMaintainers(env, pushed);
+        if (m.outcome === 'closed') return this.closedAbroad(item, repo, m.url, signal);
+        r = m;
+      } else {
         // only the commit whose checks passed is merged; the approval before merge saw that commit
         const checks = this.hasChecks(item);
         const checked = this.lastOutput(item, 'checked');
@@ -2001,6 +2182,22 @@ export class Engine extends EventEmitter {
     return { ok: true, outcome: r.outcome, why: r.why };
   }
 
+  /** ENG-57: shown as the reason the item is under Waiting. */
+  private hold(run: StepRun, why: string | null) {
+    const { waiting_for: was, ...rest } = this.store.stepRun(run.id)?.outputs ?? {};
+    if ((was ?? null) === why) return;
+    this.store.patchStepRun(run.id, { outputs: why ? { ...rest, waiting_for: why } : rest });
+    this.changed(run.item_id);
+  }
+
+  /** ENG-57: the maintainers closed the pull request without merging it. */
+  private async closedAbroad(item: Item, repo: string, url: string, signal: AbortSignal): Promise<StepResult> {
+    const d = this.openDecision(item, 'person', `closed:${url}`, `The maintainers of ${repo} closed ${url} without merging it. Finish the item, or send the work back with a comment that says what to change; Towercab then asks you before it opens a new pull request.`, ['finish', 'send_back'], { comment: { required_if: ['send_back'] } });
+    const closed = await this.waitDecision(d, signal);
+    if (closed.choice === 'finish') return { ok: true, outcome: 'finished', why: `The maintainers of ${repo} closed ${url}` };
+    return { ok: true, outcome: 'fail', why: `The maintainers of ${repo} closed ${url} without merging it. The owner says: ${closed.comment?.trim()}` };
+  }
+
   /** ENG-53, ENG-54: what a moved base means for a step that is about to run; null when it goes on. */
   private toldBase(run: StepRun, up: Up): StepResult | null {
     if (up.did === 'ask') return { ok: true, again: true };
@@ -2016,16 +2213,21 @@ export class Engine extends EventEmitter {
     return gitOut(dir, [...this.github.gitAuth(url.trim()), ...args], signal);
   }
 
-  private stepEnv(item: Item, repo: string, signal: AbortSignal, o: Pick<StepEnv, 'note' | 'save' | 'folder'>): StepEnv {
+  private stepEnv(item: Item, repo: string, signal: AbortSignal, o: Pick<StepEnv, 'note' | 'save' | 'folder' | 'hold'>): StepEnv {
     const workspace = item.workspace as string;
+    const fork = this.forkOf(item);
     return {
       api: this.github,
+      remote: fork ? 'fork' : 'origin',
+      head: fork ? `${fork.fork.split('/')[0]}:${item.branch}` : (item.branch as string),
+      foreign: !!fork,
       repo,
       branch: item.branch as string,
       base: item.base_branch,
       workspace,
       signal,
-      git: (args) => this.gitWith(workspace, args, signal),
+      // SAF-10: a push must not run a hook of the project
+      git: (args) => this.gitWith(workspace, this.cloud.has(item) ? [...NO_HOOKS, ...args] : args, signal),
       fetchBase: () => this.upToDate.fetch(repo, signal),
       sleep: (ms) => this.clock.sleep(ms, signal),
       now: () => this.now(),
@@ -2040,15 +2242,15 @@ export class Engine extends EventEmitter {
   }
 
   /** The title and body the agent wrote, or the ones it wrote for the repository `name` (REPO-9). */
-  private pullRequestText(item: Item, step: StepDef, name?: string): { title: string; body: string } {
+  private pullRequestText(item: Item, step: StepDef, name?: string): { title: string; body: string; cloud?: ('title' | 'body')[] } {
     const from = step.github?.pr_from ? this.store.stepRuns(item.id).filter((x) => x.step === step.github?.pr_from && x.status === 'passed').at(-1) : undefined;
     const report = (from?.outputs.report ?? {}) as { title?: unknown; body?: unknown; summary?: unknown; pull_requests?: Record<string, { title?: unknown; body?: unknown } | null> };
     const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
     const own = name && report.pull_requests && typeof report.pull_requests === 'object' ? report.pull_requests[name] : undefined;
-    return {
-      title: text(own?.title)?.trim() ?? text(report.title)?.trim() ?? item.title,
-      body: text(own?.body) ?? text(report.body) ?? (typeof report.summary === 'string' ? report.summary : item.title),
-    };
+    const title = text(own?.title)?.trim() ?? text(report.title)?.trim();
+    const body = text(own?.body) ?? text(report.body) ?? (typeof report.summary === 'string' ? report.summary : undefined);
+    const cloud = from?.session_id && this.cloud.of(from.session_id) ? { cloud: [...(title === undefined ? [] : ['title' as const]), ...(body === undefined ? [] : ['body' as const])] } : {};
+    return { title: title ?? item.title, body: body ?? item.title, ...cloud };
   }
 
   /** ENG-25: a GitHub step of an item with several repositories, done in all of them together. */
@@ -2070,6 +2272,7 @@ export class Engine extends EventEmitter {
           this.store.patchStepRun(run.id, { outputs: { ...rest, ...(notes.size ? { last: [...notes].map(([n, t]) => `${n}: ${t}`).join('; ') } : {}) } });
           this.changed(item.id);
         },
+        hold: (why) => this.hold(run, why),
         save: (o) => {
           const all = (outputs().repositories ?? {}) as Record<string, RepoState>;
           this.store.patchStepRun(run.id, { outputs: { ...outputs(), repositories: { ...all, [r.name]: { ...all[r.name], ...o } } } });
@@ -2087,7 +2290,13 @@ export class Engine extends EventEmitter {
     }
     let r;
     if (gh.action === 'open_pull_request') {
-      r = await openAll(parts, (name) => this.pullRequestText(item, step, name));
+      const abroad = parts.filter((p) => p.env.foreign && p.commits);
+      if (abroad.some((p) => p.state.pushed !== p.head && !this.approvedPost(item, p.name, p.head))) return { ok: true, again: true };
+      r = await openAll(parts, (name) => {
+        const p = abroad.find((x) => x.name === name);
+        const post = p && this.approvedPost(item, name, p.head);
+        return post ? { title: post.title, body: post.body } : this.pullRequestText(item, step, name);
+      });
       if (r.outcome === 'pass') for (const p of parts) if (p.state.pull_request && !p.state.unchanged && p.state.merged !== p.state.pushed) this.event(item.id, 'pull_request', { url: p.state.pull_request, repo: p.name });
     } else {
       const why = notPushed(parts);
@@ -2100,7 +2309,9 @@ export class Engine extends EventEmitter {
           !this.hasChecks(item) || p.state.checked === p.state.pushed || this.merged.settled(item.id) || (approved && this.mergesUnchecked(p.state, skipped[p.name]))
             ? null
             : `The checks have not passed on ${p.state.pushed?.slice(0, 7)}, the commit Towercab pushed last in ${p.name}, and nobody skipped them. Send the item through its checks again (\`tcb op WI-${item.id} goto <checks step> --reason "<why>"\`), or drop it.`;
-        r = await mergeAll(parts, gh.method, refuse, (p) => this.event(item.id, 'merged', { url: p.state.pull_request, repo: p.name }));
+        const m = await mergeAll(parts, gh.method, refuse, (p) => this.event(item.id, 'merged', { url: p.state.pull_request, repo: p.name }));
+        if (m.outcome === 'closed') return this.closedAbroad(item, m.repo, m.url, signal);
+        r = m;
       }
     }
     this.store.patchStepRun(run.id, { outputs: { ...outputs(), ...r.outputs } });
@@ -2147,14 +2358,15 @@ export class Engine extends EventEmitter {
     }
     const outcome = typeof outputs.outcome === 'string' ? outputs.outcome : undefined;
     this.store.patchStepRun(run.id, { outputs: { ...this.store.stepRun(run.id)?.outputs, ...outputs } });
-    if (r.code !== 0) return { ok: false, error: `exit code ${r.code}: ${lastLines(r.tail)}` };
+    if (r.code !== 0) return { ok: false, error: `exit code ${r.code}: ${lastLines(r.tail)}${item.bare ? NO_FILES_HERE : ''}` };
     if (outcome && step.outcomes && !step.outcomes.includes(outcome) && outcome !== 'pass') return { ok: false, error: `outcome '${outcome}' is not one of ${step.outcomes.join(', ')}` };
     return { ok: true, outcome };
   }
 
-  inputs(item: Item, step: StepDef): Record<string, unknown> {
+  inputs(item: Item, step: StepDef, outside?: Outside | null): Record<string, unknown> {
     const out: Record<string, unknown> = {};
-    for (const [k, ref] of Object.entries(step.inputs)) out[k] = ref.startsWith('carried.') ? item.carried[ref.slice(8)] : resolveRef(this.store, item, ref.split('.'));
+    const carried = outside?.carried(item.carried) ?? item.carried;
+    for (const [k, ref] of Object.entries(step.inputs)) out[k] = ref.startsWith('carried.') ? carried[ref.slice(8)] : resolveRef(this.store, item, ref.split('.'), outside);
     return out;
   }
 
@@ -2233,7 +2445,7 @@ export class Engine extends EventEmitter {
   interviewPrompt(item: Item): string {
     const wf = this.flow(item.version_id);
     const missing = this.interviewMissing(item);
-    const own = wf.interview?.prompt ? renderTemplate(readFileSync(resolve(this.home, wf.interview.prompt), 'utf8'), exprEnv(this.store, wf, item, this.mode)) : '';
+    const own = wf.interview?.prompt ? renderTemplate(readFileSync(resolve(this.home, wf.interview.prompt), 'utf8'), exprEnv(this.store, wf, item, this.mode, Outside.of(this, item))) : '';
     const stages = this.routeNeeds(item).map((s) => `- ${s.title}${Object.keys(s.needs).length ? `: needs ${Object.entries(s.needs).map(([k, w]) => `${k} (${w})`).join(', ')}` : ''}`);
     const repos = Object.keys(wf.repos);
     return [
@@ -2264,12 +2476,17 @@ export class Engine extends EventEmitter {
     ].join('\n');
   }
 
+  /** What a step's agent has to hand in, in words. */
+  reportHints(step: StepDef): string[] {
+    return Object.entries(step.output).map(([k, p]) => (outputHint(p) ? `${k} ${outputHint(p)}` : k));
+  }
+
   agentPrompt(item: Item, stage: StageDef, step: StepDef): string {
     const wf = this.flow(item.version_id);
-    const env = exprEnv(this.store, wf, item, this.mode);
+    const env = exprEnv(this.store, wf, item, this.mode, Outside.of(this, item));
     const text = step.prompt_text ?? (step.prompt ? readFileSync(resolve(this.home, step.prompt), 'utf8') : '');
     const body = stage.id === INTERVIEW_STAGE ? this.interviewPrompt(item) : renderTemplate(text, env);
-    const outs = Object.entries(step.output).map(([k, p]) => (outputHint(p) ? `${k} ${outputHint(p)}` : k));
+    const outs = this.reportHints(step);
     return [
       body.trim(),
       '',
@@ -2277,6 +2494,8 @@ export class Engine extends EventEmitter {
       `Item ${item.name} (WI-${item.id}), stage ${stage.id}, step ${step.id}. Workspace: ${item.workspace ?? '(none)'}.`,
       ...(item.repos.length ? [reposNote(item)] : []),
       ...this.upToDate.reviewNote(item, stage, step),
+      ...this.forks.note(item, step.actor ? wf.actors[step.actor] : undefined),
+      ...this.cloud.note(item),
       `Read the full context with the tcb_context tool. When finished, call tcb_submit` +
         (outs.length ? ` with outputs ${outs.join(', ')}` : '') +
         (step.outcomes ? ` and an outcome (${step.outcomes.join(' | ')})` : '') +
@@ -2351,7 +2570,7 @@ export class Engine extends EventEmitter {
     const item = this.store.item(itemId);
     if (item?.ask) return true;
     const open = this.store.openDecisions(itemId);
-    if (open.some((d) => (d.kind === 'question' && d.data.from === sid) || ['approval', 'person', 'proposal', 'held', 'complete', 'talk'].includes(d.kind))) return true;
+    if (open.some((d) => (d.kind === 'question' && d.data.from === sid) || ['approval', 'person', 'proposal', 'held', 'complete', 'talk', 'cloud'].includes(d.kind))) return true;
     const live = this.sessions.get(sid);
     // ENG-24: an agent that talks with the owner and has stopped writing waits for a reply
     const row = this.store.session(sid);
@@ -2387,6 +2606,10 @@ export class Engine extends EventEmitter {
       // ENG-50: what the restart cut off goes on now; what comes after it takes its turn
       this.cutOff.delete(`${item.id}:${item.entry}`);
       this.store.patchStepRun(run.id, { status: 'running' });
+      if (item.bare) {
+        await this.fill(item);
+        item = this.mustItem(item.id);
+      }
       // ENG-53: after the wait for a place, in which the base can move; never under an agent that goes on
       if (!resuming) {
         const up = this.toldBase(run, await this.upToDate.beforeAgent(item, stage, run, signal));
@@ -2527,6 +2750,14 @@ export class Engine extends EventEmitter {
     return d;
   }
 
+  /** AGT-5: a question of a step's agent. The coordinator gets the first try at it. */
+  childQuestion(item: Item, row: SessionRow, question: string) {
+    const host = this.global().coordinator;
+    const due = host ? this.now() + this.clock.ms(host.relay_timeout) : this.now();
+    const d = this.store.addDecision({ item_id: item.id, kind: 'question', stage: item.stage, visit: null, entry: item.entry, ref: row.name, prompt: question, choices: [], data: { from: row.id }, created_at: this.now(), due_at: due });
+    this.event(item.id, 'child_question', { decision: d.id, from: row.id, question });
+  }
+
   waitDecision(d: Decision, signal: AbortSignal): Promise<Decision> {
     const cur = this.store.decision(d.id) as Decision;
     if (cur.status === 'closed') return Promise.resolve(cur);
@@ -2545,7 +2776,7 @@ export class Engine extends EventEmitter {
   }
 
   /** Settle an open decision. */
-  decide(decisionId: number, choice: string, comment?: string | null, more: Record<string, unknown> = {}): Decision {
+  decide(decisionId: number, choice: string, comment?: string | null, more: Record<string, unknown> = {}, texts?: { repo: string; title: string; body: string }[]): Decision {
     const d = this.store.decision(decisionId);
     if (!d) throw new Error(`no decision ${decisionId}`);
     if (d.status !== 'open') throw new Error(`decision ${decisionId} is already settled`);
@@ -2553,6 +2784,17 @@ export class Engine extends EventEmitter {
     const rule = d.data.comment as 'optional' | 'required' | { required_if: string[] } | undefined;
     const needComment = rule === 'required' || (typeof rule === 'object' && rule?.required_if?.includes(choice));
     if (needComment && !comment?.trim()) throw new Error(`a comment is required for '${choice}'`);
+    // ENG-57: what the person approves is posted as it stands
+    if (texts && Array.isArray(d.data.posts)) {
+      const posts = (d.data.posts as Post[]).map((p) => {
+        const t = texts.find((x) => x.repo === p.repo);
+        if (!t || (t.title === p.title && t.body === p.body)) return p;
+        if (!t.title.trim()) throw new Error(`The pull request for ${p.repo} needs a title.`);
+        // what the person did not change is still the agent's
+        return { ...p, title: t.title.trim(), body: t.body, edited: true, cloud: p.cloud?.filter((k) => t[k] === p[k]) };
+      });
+      this.store.patchDecision(d.id, { data: { ...d.data, posts } });
+    }
     this.store.closeDecision(d.id, choice, comment ?? null, this.now());
     const closed = this.store.decision(d.id) as Decision;
     this.event(d.item_id, 'decided', { decision: d.id, kind: d.kind, ref: d.ref, choice, comment: comment ?? null, ...more });
@@ -2564,13 +2806,13 @@ export class Engine extends EventEmitter {
 
   private async runHuman(item: Item, stage: StageDef, step: StepDef, run: StepRun, signal: AbortSignal): Promise<StepResult> {
     const actor = this.flow(item.version_id).actors[step.actor as string];
-    const stuck = stage.id === ASK_STAGE ? (item.carried.stuck as { why?: string } | undefined) : undefined;
+    const stuck = stage.id === ASK_STAGE ? (item.carried.stuck as { why?: string; outside?: Words } | undefined) : undefined;
     const prompt = stuck
       ? `${stuck.why ?? 'The item stopped.'}\n\nTry this step again, skip it and go on to the next one, or drop the item.`
       : step.prompt && existsSync(resolve(this.home, step.prompt))
         ? readFileSync(resolve(this.home, step.prompt), 'utf8')
         : (actor?.kind === 'human' ? actor.description : undefined) ?? `${stage.title}: ${step.id}`;
-    const d = this.openDecision(item, 'person', step.id, prompt, step.outcomes ?? ['pass'], { step_run: run.id });
+    const d = this.openDecision(item, 'person', step.id, prompt, step.outcomes ?? ['pass'], { step_run: run.id, ...(stuck?.outside ? { outside: stuck.outside } : {}) });
     this.store.patchStepRun(run.id, { status: 'waiting' });
     this.changed(item.id);
     const closed = await this.waitDecision(d, signal);
@@ -2714,12 +2956,15 @@ export class Engine extends EventEmitter {
       if (!s || s.state === 'ended' || s.state === 'crashed') this.store.closeDecision(d.id, null, 'the agent that asked has ended', this.now());
     }
     for (const s of this.store.sessions()) {
+      // AGT-18: a session in the cloud went on while Towercab was off
+      if (this.cloud.goesOn(s)) continue;
       // a coordinator marked crashed by an earlier shutdown sleeps too, and wakes when needed
       if ((['running', 'starting', 'idle', 'queued'].includes(s.state) || (s.role === 'coordinator' && s.state === 'crashed')) && !this.sessions.get(s.id))
         this.store.patchSession(s.id, { state: s.role === 'coordinator' ? 'hibernated' : 'ended', ended_at: this.now() });
     }
     const active = this.store.items().filter((it) => it.status === 'active');
     for (const it of active) if (this.store.activeStepRuns(it.id).some((r) => r.agent_session)) this.cutOff.add(`${it.id}:${it.entry}`);
+    this.cloud.start();
     for (const it of active) this.startDriver(it.id);
     this.releaseWaiting();
     this.tickets.start();
@@ -2746,7 +2991,7 @@ export class Engine extends EventEmitter {
     clearInterval(this.lending);
     this.store.closeWaits(this.now());
     this.meter.stop();
-    await Promise.all([this.tickets.stop(), this.poller.stop(), this.facts.stop(), this.watch.stop(), this.merged.stop()]);
+    await Promise.all([this.tickets.stop(), this.poller.stop(), this.facts.stop(), this.watch.stop(), this.merged.stop(), this.cloud.stop()]);
     this.scheduler.stop();
     const ds = [...this.drivers.values()];
     for (const d of ds) d.ac.abort(new Aborted());
@@ -2759,7 +3004,7 @@ export class Engine extends EventEmitter {
     await this.stopDriver(id);
     for (const s of this.store.sessions(id)) if (s.role !== 'coordinator' && this.sessions.get(s.id)) await this.sessions.stop(s.id, this.clock.ms(this.global().defaults.cancel_grace));
     for (const r of this.store.activeStepRuns(id)) this.store.patchStepRun(r.id, { status: 'cancelled', ended_at: this.now() });
-    for (const d of this.store.openDecisions(id)) if (['approval', 'person', 'held', 'complete', 'wait', 'talk'].includes(d.kind)) this.store.closeDecision(d.id, null, 'superseded', this.now());
+    for (const d of this.store.openDecisions(id)) if (['approval', 'person', 'held', 'complete', 'wait', 'talk', 'cloud'].includes(d.kind)) this.store.closeDecision(d.id, null, 'superseded', this.now());
     mutate();
     const it = this.mustItem(id);
     if (it.status === 'active') this.startDriver(id);
@@ -2802,13 +3047,13 @@ export class Engine extends EventEmitter {
       if (!item.repo || !isCached(item.repo, this.runDir)) return '';
       try {
         const mb = git(item.repo, ['merge-base', ref, item.branch]);
-        return git(item.repo, ['diff', ...(stat ? ['--stat'] : []), mb, item.branch]);
+        return git(item.repo, ['diff', ...(item.bare ? ['--no-ext-diff', '--no-textconv'] : []), ...(stat ? ['--stat'] : []), mb, item.branch]);
       } catch {
         return '';
       }
     }
     const base = attempt ? (item.stage_base ?? mergeBase(item.workspace, ref)) : mergeBase(item.workspace, ref);
-    return diff(item.workspace, base, stat);
+    return diff(item.workspace, base, stat, !!item.bare);
   }
 
   purge(id: number) {
@@ -2833,6 +3078,9 @@ export class Engine extends EventEmitter {
 }
 
 /** git for the GitHub steps: stops with the step, and gives up after 2 minutes (10 for a push or a fetch). */
+/** SAF-10: added to why a script failed in a workspace without the project's files. */
+const NO_FILES_HERE = "\nThe project's files are not on this computer, because this item's agents work in Claude's cloud. A script that needs them cannot run here; it finds only git's history.";
+
 export function gitOut(cwd: string, args: string[], signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
   // without the settings in front of the command
@@ -2842,7 +3090,7 @@ export function gitOut(cwd: string, args: string[], signal?: AbortSignal): Promi
     execFile('git', args, { cwd, encoding: 'utf8', signal, timeout: long ? 600_000 : 120_000, killSignal: 'SIGKILL', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
       if (signal?.aborted) fail(signal.reason);
       else if (err && (err as { killed?: boolean }).killed) fail(new Error(`${what}: no answer within ${long ? 10 : 2} minutes`));
-      else if (err) fail(new Error(`${what}: ${String(stderr || err.message).trim().split('\n').slice(-3).join(' ')}`));
+      else if (err) fail(Object.assign(new Error(`${what}: ${String(stderr || err.message).trim().split('\n').slice(-3).join(' ')}`), { code: err.code }));
       else ok(stdout);
     });
   });

@@ -42,13 +42,14 @@ export interface Left {
 }
 
 /** What Towercab keeps with a step's outputs for itself; the page and the agents do not get it. */
-const OWN_OUTPUTS = ['commit', 'combined', 'conflict'];
+export const OWN_OUTPUTS = ['commit', 'combined', 'conflict', 'waiting_for'];
 export const shownOutputs = (o: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(o).filter(([k]) => !OWN_OUTPUTS.includes(k)));
 export const shownCarried = ({ base: _, on_github: __, ...rest }: Record<string, unknown>): Record<string, unknown> => rest;
 
 /** Puts the branch on top of `base` when they combine without a conflict; otherwise it stays as it was. A
  * branch with merges of its own gets one more, because a rebase would drop what they resolved. */
-export async function combine(dir: string, branch: string, base: string, head: string): Promise<Combined> {
+/** `cloud`: an agent of the item works in the cloud, so the branch only ever grows by a merge (AGT-17); `bare`: git does it without the project's files (SAF-10). */
+export async function combine(dir: string, branch: string, base: string, head: string, o: { cloud?: boolean; bare?: boolean } = {}): Promise<Combined> {
   const run = (...args: string[]) => gitOut(dir, args);
   const say = async (...args: string[]) => (await run(...args)).trim();
   if (await run('merge-base', '--is-ancestor', base, head).then(() => true, () => false)) return { did: 'nothing' };
@@ -65,10 +66,26 @@ export async function combine(dir: string, branch: string, base: string, head: s
     return { did: 'left', why: `the workspace has ${one ? 'a file' : 'files'} without a commit that the base has too`, todo: `Commit, rename or remove ${joinAnd(loose.slice(0, 10))}${loose.length > 10 ? ` and ${loose.length - 10} more` : ''}.` };
   }
   const both = (await files(head)).filter((f) => theirs.has(f));
-  const merges = !!(await say('rev-list', '--merges', '-n', '1', `${base}..${head}`));
+  const merges = o.cloud || !!(await say('rev-list', '--merges', '-n', '1', `${base}..${head}`));
   const [name, email] = (await say('log', '-1', '--format=%cn%n%ce', head)).split('\n');
   // hooks come from the repository and would run outside the agents' sandbox; the rest are the person's git settings
   const settings = ['core.hooksPath=/dev/null', 'rerere.enabled=false', 'rebase.autoStash=false', 'rebase.autoSquash=false', 'rebase.updateRefs=false', 'rebase.rebaseMerges=false', 'merge.autoStash=false', `user.name=${name}`, `user.email=${email}`];
+  if (o.bare) {
+    // without the project's attributes, which can name programs of the person's git settings to merge with
+    const none = await say('hash-object', '-t', 'tree', '/dev/null');
+    const plain = [`--attr-source=${none}`, ...settings.flatMap((s) => ['-c', s])];
+    let tree: string;
+    try {
+      tree = (await say(...plain, 'merge-tree', '--write-tree', '--no-messages', head, base)).split('\n')[0];
+    } catch (e) {
+      // 1 says conflict; anything else is git in trouble
+      if ((e as { code?: unknown }).code === 1) return { did: 'conflict' };
+      throw e;
+    }
+    const next = await say(...plain, 'commit-tree', tree, '-p', head, '-p', base, '-m', `Merge ${base.slice(0, 12)} into ${branch}`);
+    await run(...plain, 'reset', '--quiet', '--hard', next);
+    return { did: 'combined', head: next, both };
+  }
   const how = merges ? 'merge' : 'rebase';
   try {
     await run(...settings.flatMap((s) => ['-c', s]), ...(merges ? ['merge', '--no-edit', '--no-ff', base] : ['rebase', base]));
@@ -76,7 +93,7 @@ export async function combine(dir: string, branch: string, base: string, head: s
     const open = await say('diff', '--name-only', '--diff-filter=U').catch(() => '');
     await run(how, '--abort').catch(() => '');
     if ((await say('rev-parse', 'HEAD')) !== head) throw e;
-    return open ? { did: 'conflict' } : { did: 'left', why: 'git could not combine the two', todo: 'Rebase the branch in the workspace to see why.', git: (e as Error).message };
+    return open ? { did: 'conflict' } : { did: 'left', why: 'git could not combine the two', todo: `${merges ? 'Merge the base into' : 'Rebase'} the branch in the workspace to see why.`, git: (e as Error).message };
   }
   return { did: 'combined', head: await say('rev-parse', 'HEAD'), both };
 }
@@ -88,6 +105,10 @@ interface Checkout {
   dir: string;
   /** owner/name on GitHub */
   repo: string;
+  /** REPO-11: `origin`, or `fork` when the project is somebody else's */
+  remote: string;
+  /** the branch as a pull request of the project names it */
+  head: string;
 }
 
 export class UpToDate {
@@ -108,7 +129,8 @@ export class UpToDate {
   private checkouts(item: Item): Checkout[] {
     return (item.repos.length ? item.repos.map((r) => ({ name: r.name, at: this.e.inRepo(item, r) })) : [{ name: '', at: item }]).flatMap(({ name, at }) => {
       const repo = this.e.githubName(at);
-      return repo && at.workspace && at.branch ? [{ name, at, dir: at.workspace, repo }] : [];
+      const fork = this.e.forkOf(at);
+      return repo && at.workspace && at.branch ? [{ name, at, dir: at.workspace, repo, remote: fork ? 'fork' : 'origin', head: fork ? `${fork.fork.split('/')[0]}:${at.branch}` : at.branch }] : [];
     });
   }
 
@@ -128,7 +150,7 @@ export class UpToDate {
     const step = stage.steps[0];
     try {
       if (step?.kind === 'agent') return await this.beforeAgent(item, stage, null, signal);
-      if (step?.kind === 'github') return await this.beforeGitHub(item, stage, signal);
+      if (step?.kind === 'github') return await this.beforeGitHub(item, stage, signal, true);
     } catch (e) {
       if (signal.aborted || e instanceof Aborted) throw new Aborted();
     }
@@ -155,9 +177,10 @@ export class UpToDate {
     return { did: 'nothing' };
   }
 
-  async beforeGitHub(item: Item, stage: StageDef, signal: AbortSignal): Promise<Up> {
+  /** `asking`: the person has yet to approve, so work for somebody else's project is combined now or not at all (ENG-57). */
+  async beforeGitHub(item: Item, stage: StageDef, signal: AbortSignal, asking = false): Promise<Up> {
     const action = this.actionOf(item, stage.id);
-    if (action === 'open_pull_request') return this.update(item, stage, signal, 'open');
+    if (action === 'open_pull_request') return this.update(item, stage, signal, 'open', asking);
     if (action !== 'merge') return { did: 'nothing' };
     const checks = this.checksBefore(item, stage.id);
     if (!checks && this.e.hasChecks(item)) return { did: 'nothing' };
@@ -213,7 +236,7 @@ export class UpToDate {
   }
 
   private async onGitHub(item: Item, c: Checkout, signal: AbortSignal): Promise<string> {
-    return (await this.e.gitWith(c.dir, ['ls-remote', 'origin', `refs/heads/${item.branch}`], signal)).trim().split(/\s+/)[0] ?? '';
+    return (await this.e.gitWith(c.dir, ['ls-remote', c.remote, `refs/heads/${item.branch}`], signal)).trim().split(/\s+/)[0] ?? '';
   }
 
   /** A combination that a restart or a failed push cut off is undone, or kept when GitHub has it already. */
@@ -228,13 +251,14 @@ export class UpToDate {
     this.under(item, c.name);
   }
 
-  private async update(item: Item, stage: StageDef, signal: AbortSignal, how: 'fetch' | 'agent' | 'open' | 'merge'): Promise<Up> {
+  private async update(item: Item, stage: StageDef, signal: AbortSignal, how: 'fetch' | 'agent' | 'open' | 'merge', asking = false): Promise<Up> {
     const held = this.holds(item, stage.id);
     const agreed = this.agreed(item);
     const conflicts: string[] = [];
     const both: string[] = [];
     let moved = false;
     for (const c of this.checkouts(item)) {
+      if (c.remote === 'fork' && (how === 'merge' || (how === 'open' && !asking))) continue;
       await this.recover(item, c, signal);
       await this.fetch(c.repo, signal);
       const r = await this.one(item, c, signal, how, !!agreed, stage.id);
@@ -275,7 +299,7 @@ export class UpToDate {
       // the merge takes only the commit whose checks passed; anything else is for the merge itself to refuse
       if (how === 'merge' && (head !== s.pushed || (this.e.hasChecks(item) && s.checked !== s.pushed))) return nothing;
       if (head === s.pushed) {
-        const pr = await this.e.github.pullRequest(c.repo, item.branch as string, signal);
+        const pr = await this.e.github.pullRequest(c.repo, c.head, signal);
         if (pr && pr.state !== 'OPEN') return nothing;
         if ((await this.onGitHub(item, c, signal)) !== s.pushed) {
           this.tell(item, c, base, 'left', { why: 'someone else changed the branch on GitHub' });
@@ -285,12 +309,13 @@ export class UpToDate {
     } else if (how === 'merge') return nothing;
 
     this.under(item, c.name, { from: head });
-    const r = await combine(c.dir, item.branch as string, base, head);
+    const r = await combine(c.dir, item.branch as string, base, head, { cloud: this.e.cloud.has(item), bare: !!item.bare });
     if (r.did === 'combined') {
       this.under(item, c.name, { from: head, to: r.head });
       // kept before the push, so a restart cannot lose that the person has to be asked again
       if (agreed && r.both.length) this.askAgain(item, stage, r.both);
-      if (head === s.pushed && how !== 'open') {
+      // ENG-57: in somebody else's project a push shows in the pull request, so it waits for the approval
+      if (head === s.pushed && how !== 'open' && c.remote === 'origin') {
         try {
           signal.throwIfAborted();
           await this.e.gitWith(c.dir, ['push', `--force-with-lease=refs/heads/${item.branch}:${head}`, 'origin', `${r.head}:refs/heads/${item.branch}`], signal);
@@ -306,7 +331,7 @@ export class UpToDate {
     this.under(item, c.name);
     if (r.did === 'left') this.tell(item, c, base, 'left', { why: r.why, ...(r.todo ? { todo: r.todo } : {}), ...(r.git ? { git: r.git } : {}) });
     if (r.did === 'combined') return { did: 'combined', both: r.both };
-    if (r.did === 'conflict') return { did: 'conflict', why: conflictText(s.pull_request ?? 'This branch', c.at.base_branch, c.name) };
+    if (r.did === 'conflict') return { did: 'conflict', why: conflictText(s.pull_request ?? 'This branch', c.at.base_branch, c.name, this.e.cloud.has(item)) };
     return nothing;
   }
 

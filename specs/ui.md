@@ -1,6 +1,6 @@
 # UI
 
-Status: Live, except UI-58 (Draft)
+Status: Live
 Prefix: UI
 
 ## Purpose
@@ -806,7 +806,6 @@ field, so you can answer without opening its terminal.
 
 An item with an agent in the cloud says so, links to its session, and shows its question like any other.
 
-- Draft: agreed, not built.
 - The agent's line reads `Runs in Claude's cloud` with the link `Open session`, and says when Towercab last
   heard from it (AGT-18). It is plain text, no badge. An agent on this computer has no such line.
 - A question is the usual card with a reply field (UI-16); the answer goes to the session.
@@ -821,7 +820,11 @@ An item with an agent in the cloud says so, links to its session, and shows its 
   project's rules folded under them, and one filled button, `Open pull request`. An item on a fork names the
   original project and the fork.
 - `tcb show` prints where each agent runs and the link.
-- To be verified by tests of the item's view, and by hand: each card at phone and desktop width, light and dark.
+- Verified by: `cloud: the item says where each agent runs, with the link, and has what was sent in place of a terminal`,
+  `cloud: work on a project that is not mine goes through my fork, and the item names both`,
+  `cloud: an old session that pushes after Start again never reaches the item`,
+  `where: an item that cannot work in the cloud stops before its first step and names the agent`,
+  `manual: open an item in each of these states at phone and desktop width, light and dark`
 
 ## Out of scope
 

@@ -89,6 +89,45 @@ conditions on steps and a person as a step are not in this format; a flow that n
 version 2, which keeps working (see [`examples/delivery`](../examples/delivery/workflow.yaml) and
 [specs/workflow.md](../specs/workflow.md)).
 
+## Work in Claude's cloud
+
+`where: cloud` lets agents work in Claude's cloud. Without it they work on your computer.
+
+```yaml
+flows:
+  ship a change:
+    where: cloud     # every agent of this flow
+```
+
+You can also write it between the `---` lines of one agent's file, or give it to one item with
+`tcb create --where cloud` or a plugin's `where` field. The item's word wins, then the agent's, then the flow's;
+`where: computer` keeps an agent here.
+
+Towercab stays on your computer. For each agent it pushes a branch named `claude/tcb-…`, starts a session with
+your own Claude Code, and looks once a minute at what the session pushed. The item says when the session was last
+heard from and links to it. Questions, results and returned work travel as they do for an agent here. The
+branches are deleted when the item ends.
+
+- The cloud takes one repository, on GitHub, and Claude needs access to it: connect GitHub in Claude's settings.
+- An agent that talks with you, or does not run on Claude, works only here. An item that cannot work in the cloud
+  asks you before its first step.
+- When all agents are in the cloud, the workspace here has git's history but none of the project's files, and
+  its setup does not run. A script of your flow that needs the files says so.
+- In the cloud, Claude's own cloud settings decide about the network and permissions. `network`, `sandbox`,
+  `keep_env`, `caches`, `may_push` and `allowed_commands` have no effect there, and `tcb validate` says so.
+- In a public repository everyone can read the branches, and the agent's report on them, until the item ends.
+- Text that looks like a password or key is taken out before it is sent. That catches known forms, not every secret.
+
+Under `limits` in `settings.yaml`, `cloud_agents` says how many work there at once (4), and `cloud_silence` after how
+long a silent one needs you (`1h`).
+
+## Projects that are not yours
+
+When you may not push to a repository, Towercab works in your fork of it, and makes one if you have none. Nothing
+appears in the project before you approve the title, the text and the commit of the pull request, whatever the level
+says. The card shows what the project asks of contributors. Work that comes back needs a new approval. Towercab
+never merges there: the item waits for the maintainers, and says whether they merged or closed the pull request.
+
 ## Files a step makes for you
 
 Not every item ends in code. A step can name the files it makes for you, its artifacts:

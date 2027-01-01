@@ -2,7 +2,7 @@
 // buttons for a decision, a reply box for a question. Used on the home page and on the item.
 
 import { useState } from 'preact/hooks';
-import { ago, api, go, type Attention, type Detail } from './api.ts';
+import { ago, api, go, type Attention, type Detail, type Post } from './api.ts';
 import { Md, optionsIn } from './md.tsx';
 import { Act, Fold, toast, words } from './parts.tsx';
 
@@ -125,13 +125,62 @@ function Evidence({ d, home }: { d: Detail; home?: boolean }) {
   );
 }
 
+type Text = { repo: string; title: string; body: string };
+
+/** ENG-57, UI-58: the pull request as somebody else's project will get it. */
+function PullRequest({ p, many, text, set }: { p: Post; many: boolean; text: Text; set: (t: Text) => void }) {
+  const files = p.rules.files;
+  return (
+    <div class="needs-reply post">
+      {many && <b>{p.repo}</b>}
+      <label class="field">
+        <span>Title</span>
+        <input value={text.title} onInput={(e) => set({ ...text, title: (e.target as HTMLInputElement).value })} />
+      </label>
+      <label class="field">
+        <span>Text</span>
+        <textarea rows={8} value={text.body} onInput={(e) => set({ ...text, body: (e.target as HTMLTextAreaElement).value })} />
+      </label>
+      {p.proposal && (
+        <div class="ev">
+          <span class="ev-k">Your text is kept. The agent now proposes</span>
+          <b>{p.proposal.title}</b>
+          <Fold lines={8}>
+            <Md text={p.proposal.body} />
+          </Fold>
+          <button onClick={() => p.proposal && set({ ...text, ...p.proposal })}>Use the agent's text</button>
+        </div>
+      )}
+      {files.length > 0 && (
+        <details class="rules">
+          <summary>What {p.repo} asks of contributors</summary>
+          {files.map((f) => (
+            <div class="ev">
+              <a href={f.url} target="_blank" rel="noreferrer">
+                {f.path} ↗
+              </a>
+              <Md text={f.text} file />
+            </div>
+          ))}
+        </details>
+      )}
+      {!files.length && <p class="muted">{p.rules.unreadable ? `Towercab could not read what ${p.repo} asks of contributors: ${p.rules.unreadable}` : `Towercab found no rules for contributors in ${p.repo}.`}</p>}
+      <p class="muted">{p.public ? `Your fork ${p.fork} is public, so everyone can read the branch once it is pushed.` : `The branch is pushed to your fork ${p.fork}.`}</p>
+    </div>
+  );
+}
+
 /** `main`: this card holds the one filled button of the view (UI-33). */
 export function NeedsCard({ d, now, home, main = true, onDone }: { d: Detail; now: number; home?: boolean; main?: boolean; onDone?: () => void }) {
   const a = d.attention;
   const [text, setText] = useState('');
   const [pending, setPending] = useState<string | null>(null);
   const [err, setErr] = useState('');
+  // what the person typed over the agent's text, until this decision is made
+  const [texts, setTexts] = useState<{ of: number | null; by: Record<string, Text> }>({ of: null, by: {} });
   if (!a) return null;
+  const typed = texts.of === a.decision ? texts.by : {};
+  const posts = (a.posts ?? []).map((p) => typed[p.repo] ?? { repo: p.repo, title: p.title, body: p.body });
   const options = a.reply ? optionsIn(a.why) : [];
   const deciding = ['approval', 'person', 'held', 'proposal'].includes(a.kind);
   const primary = main ? 'primary' : '';
@@ -142,7 +191,7 @@ export function NeedsCard({ d, now, home, main = true, onDone }: { d: Detail; no
     onDone?.();
   };
   const decide = async (choice: string, comment?: string) => {
-    await api('POST', `/api/items/${d.id}/decide`, { decision: a.decision, choice, comment: comment || undefined, rev: d.rev });
+    await api('POST', `/api/items/${d.id}/decide`, { decision: a.decision, choice, comment: comment || undefined, rev: d.rev, ...(a.posts && choice === 'approve' ? { texts: posts } : {}) });
     toast(`${a.choices.find((c) => c.id === choice)?.label ?? choice}: ${d.title}`);
     done();
   };
@@ -189,6 +238,9 @@ export function NeedsCard({ d, now, home, main = true, onDone }: { d: Detail; no
           </Fold>
         </div>
       )}
+      {a.posts?.map((p, i) => (
+        <PullRequest p={p} many={(a.posts?.length ?? 0) > 1} text={posts[i]} set={(t) => setTexts({ of: a.decision, by: { ...typed, [p.repo]: t } })} />
+      ))}
       {deciding && <Evidence d={d} home={home} />}
 
       {a.choices.length > 0 && pending === null && (
@@ -198,9 +250,16 @@ export function NeedsCard({ d, now, home, main = true, onDone }: { d: Detail; no
               {c.label}
             </Act>
           ))}
-          <button class="link" onClick={() => setPending('')}>
-            Add a note
-          </button>
+          {a.kind === 'cloud' && a.url && (
+            <a class="link" href={a.url} target="_blank" rel="noreferrer">
+              Open session ↗
+            </a>
+          )}
+          {a.kind !== 'cloud' && !a.posts && (
+            <button class="link" onClick={() => setPending('')}>
+              Add a note
+            </button>
+          )}
         </div>
       )}
       {a.choices.length > 0 && pending !== null && (
@@ -254,9 +313,15 @@ export function NeedsCard({ d, now, home, main = true, onDone }: { d: Detail; no
               <Act onAct={() => api('POST', `/api/sessions/${a.session}/tell`, { text: 'Please carry on from where you stopped, and finish the step.' }).then(() => { toast(`Told ${a.who} to carry on`); done(); })}>Tell it to carry on</Act>
             )}
             <span class="spacer" />
-            <a class="link" href={`#${terminal}`}>
-              Open its terminal
-            </a>
+            {a.url ? (
+              <a class="link" href={a.url} target="_blank" rel="noreferrer">
+                Open session ↗
+              </a>
+            ) : (
+              <a class="link" href={`#${terminal}`}>
+                Open its terminal
+              </a>
+            )}
           </div>
           {err && <div class="act-err" role="alert">{err}</div>}
         </div>

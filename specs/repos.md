@@ -1,6 +1,6 @@
 # Repositories
 
-Status: Live, except REPO-11 (Draft)
+Status: Live
 Prefix: REPO
 
 ## Purpose
@@ -154,7 +154,7 @@ Nothing merges until every pull request of the item can; then they merge in the 
 When you may not push to a repository, Towercab works in a fork under your GitHub account. It makes one, or
 updates the one you have.
 
-- Draft: agreed, not built. It works the same with agents here and in the cloud.
+- It works the same with agents here and in the cloud.
 - Before the workspace is made, Towercab asks GitHub whether the sign-in may push (`viewerPermission`: WRITE,
   MAINTAIN or ADMIN). If so, nothing changes. If GitHub does not say, the item blocks; Towercab never guesses.
 - It looks for a fork of that repository under the person's account, whatever its name. Without one it makes
@@ -168,10 +168,15 @@ updates the one you have.
 - The cache holds one repository for both: `origin` is the original project and `fork` the fork. `item.repo`
   stays the original, and the item says which fork it uses.
 - An item with several repositories can have forks for some of them; each follows its own rules.
-- A fork stays when the item ends. The branches Towercab made for the item are deleted once its pull request
-  is merged or closed.
-- To be verified by tests with a stand-in for `gh` and local repositories: a new, an existing, a renamed and a
-  diverged fork, no answer about rights, forks not allowed, and no push to the original.
+- A fork stays when the item ends. The branches Towercab made for the item are deleted once the item has
+  ended and its pull request is merged or closed.
+- Verified by: `forks: a repository the sign-in may push to is worked on as before`,
+  `forks: a project without push rights gets a fork, and nothing reaches the original`,
+  `forks: a fork with another name is found, and none is made`,
+  `forks: an old fork gets the newest base, and one with commits of its own keeps them`,
+  `forks: no word about rights, no forks allowed or an archived project blocks the item with the reason`,
+  `forks: several repositories follow their own rules`,
+  `forks: the item's branch in the fork goes once the pull request is merged`
 
 ## Out of scope
 

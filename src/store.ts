@@ -3,6 +3,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import type { Rules } from './engine/forks.ts';
 
 export type ItemStatus = 'active' | 'blocked' | 'done' | 'dropped' | 'cancelled';
 export const FINAL: ItemStatus[] = ['done', 'dropped', 'cancelled'];
@@ -27,6 +28,17 @@ export interface ItemRepo {
   stage_base: string | null;
   /** its checkout is made and its setup ran (REPO-6) */
   ready: boolean;
+}
+
+/** REPO-11: where Towercab works on a project that isn't the person's. */
+export interface Fork {
+  /** owner/name of the original project, and of the fork */
+  original: string;
+  fork: string;
+  /** anyone can read the fork */
+  public: boolean;
+  /** ENG-57: the project's rules for contributions when the item started */
+  rules?: Rules;
 }
 
 export interface Item {
@@ -69,6 +81,12 @@ export interface Item {
   waits: number;
   /** ENG-44: the ticket that came out of it */
   ticket?: OwnTicket | null;
+  /** WF-46: the agents the person moved to this computer */
+  here?: string[];
+  /** SAF-10: 1 while its workspace has the branch and its history, but none of the project's files */
+  bare?: number;
+  /** REPO-11: the repositories of this item that are somebody else's, by their name on GitHub */
+  forks?: Record<string, Fork> | null;
   rev: number;
   created_at: number;
   updated_at: number;
@@ -97,7 +115,7 @@ export interface StepRun {
 export interface Decision {
   id: number;
   item_id: number;
-  kind: 'approval' | 'person' | 'held' | 'talk' | 'proposal' | 'question' | 'complete' | 'wait' | 'ticket';
+  kind: 'approval' | 'person' | 'held' | 'talk' | 'proposal' | 'question' | 'complete' | 'wait' | 'ticket' | 'cloud';
   stage: string | null;
   visit: number | null;
   entry: number | null;
@@ -111,6 +129,53 @@ export interface Decision {
   created_at: number;
   closed_at: number | null;
   due_at: number | null;
+}
+
+/** AGT-17..AGT-19: an agent's session in Claude's cloud. */
+export interface CloudRow {
+  id: number;
+  item_id: number;
+  /** counts the item's sessions, so no branch name is used twice */
+  n: number;
+  step: string;
+  agent: string;
+  /** the stage entry and the run it works for now */
+  entry: number;
+  run_id: number;
+  /** its row in `sessions`, for the page */
+  sid: string;
+  /** Claude's id of the session and its page; null until it started */
+  session: string | null;
+  url: string | null;
+  /** owner/name it works in: the repository, or the person's fork */
+  repo: string;
+  /** Towercab's clone that its branches are fetched into, and where from */
+  cache: string;
+  remote: string;
+  /** its code branch; the report branch is that name with `-report` */
+  code: string;
+  /** what its report has to name: item, step and round */
+  task: string;
+  /** the item's commit it was given for this round */
+  given: string;
+  /** preparing: no session was asked for yet. starting: Claude Code was asked. left: Towercab no longer reads it */
+  state: 'preparing' | 'starting' | 'working' | 'asks' | 'done' | 'left';
+  /** why it needs the person, with the words for the card; null while it does not */
+  trouble: string | null;
+  trouble_text: string | null;
+  /** the report commit that was handled last, and the newest commits seen */
+  handled: string | null;
+  code_tip: string | null;
+  report_tip: string | null;
+  /** when it was last heard from, and since when its silence counts */
+  heard_at: number;
+  quiet_since: number;
+  /** a message it has yet to get */
+  outbox: string | null;
+  /** reports of this round that were sent back as not valid */
+  nudges: number;
+  /** its branches on GitHub are gone */
+  cleaned: number;
 }
 
 export interface SessionRow {
@@ -296,7 +361,7 @@ CREATE TABLE IF NOT EXISTS items (
   autonomy TEXT, route TEXT, stage TEXT, step_idx INTEGER DEFAULT 0, gate_idx INTEGER DEFAULT 0, entry INTEGER DEFAULT 0,
   version_id INTEGER, repo TEXT, base_branch TEXT, branch TEXT, workspace TEXT, stage_base TEXT,
   fields TEXT, labels TEXT, carried TEXT DEFAULT '{}', blocked_reason TEXT, standing_orders TEXT DEFAULT '{}',
-  ask TEXT, escalate INTEGER DEFAULT 0, held TEXT, commands TEXT DEFAULT '{}', run_after TEXT DEFAULT '[]', waits INTEGER DEFAULT 0, repos TEXT DEFAULT '[]', ticket TEXT, rev INTEGER DEFAULT 1, created_at INTEGER, updated_at INTEGER);
+  ask TEXT, escalate INTEGER DEFAULT 0, held TEXT, commands TEXT DEFAULT '{}', run_after TEXT DEFAULT '[]', waits INTEGER DEFAULT 0, repos TEXT DEFAULT '[]', ticket TEXT, here TEXT DEFAULT '[]', bare INTEGER DEFAULT 0, forks TEXT, rev INTEGER DEFAULT 1, created_at INTEGER, updated_at INTEGER);
 CREATE TABLE IF NOT EXISTS visits (item_id INTEGER, stage TEXT, count INTEGER, PRIMARY KEY (item_id, stage));
 CREATE TABLE IF NOT EXISTS trail (id INTEGER PRIMARY KEY, item_id INTEGER, ts INTEGER, stage TEXT, visit INTEGER, reason TEXT);
 CREATE TABLE IF NOT EXISTS step_runs (
@@ -335,6 +400,11 @@ CREATE TABLE IF NOT EXISTS tickets (source TEXT, ref TEXT, ticket TEXT, closed T
 CREATE TABLE IF NOT EXISTS ticket_changes (
   id TEXT, source TEXT, ref TEXT, part TEXT, item_id INTEGER, what TEXT, reason TEXT, at INTEGER, state TEXT, link TEXT, why TEXT,
   tries INTEGER DEFAULT 0, next_at INTEGER DEFAULT 0, again INTEGER DEFAULT 0, PRIMARY KEY (source, ref, part));
+CREATE TABLE IF NOT EXISTS cloud_sessions (
+  id INTEGER PRIMARY KEY, item_id INTEGER, n INTEGER, step TEXT, agent TEXT, entry INTEGER, run_id INTEGER, sid TEXT, session TEXT, url TEXT,
+  repo TEXT, cache TEXT, remote TEXT, code TEXT, task TEXT, given TEXT, state TEXT, trouble TEXT, trouble_text TEXT, handled TEXT, code_tip TEXT,
+  report_tip TEXT, heard_at INTEGER, quiet_since INTEGER, outbox TEXT, nudges INTEGER DEFAULT 0, cleaned INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS cloud_sessions_item ON cloud_sessions (item_id);
 CREATE INDEX IF NOT EXISTS waits_open ON waits (ended_at) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS items_status ON items (status);
 CREATE INDEX IF NOT EXISTS items_ref ON items (source, source_ref);
@@ -347,7 +417,7 @@ CREATE INDEX IF NOT EXISTS events_item ON events (item_id);
 `;
 
 const JSON_COLS: Record<string, string[]> = {
-  items: ['fields', 'labels', 'carried', 'standing_orders', 'commands', 'run_after', 'repos', 'ticket'],
+  items: ['fields', 'labels', 'carried', 'standing_orders', 'commands', 'run_after', 'repos', 'ticket', 'here', 'forks'],
   step_runs: ['outputs'],
   decisions: ['choices', 'data'],
   sessions: ['flags'],
@@ -355,8 +425,8 @@ const JSON_COLS: Record<string, string[]> = {
   tickets: ['ticket', 'differs'],
 };
 
-const LISTS = ['labels', 'choices', 'run_after', 'repos', 'added', 'differs'];
-const NULLABLE = ['ticket'];
+const LISTS = ['labels', 'choices', 'run_after', 'repos', 'added', 'differs', 'here'];
+const NULLABLE = ['ticket', 'forks'];
 
 function decode<T>(table: string, row: Record<string, unknown> | undefined): T | undefined {
   if (!row) return undefined;
@@ -385,6 +455,9 @@ export class Store {
     this.db.exec('CREATE INDEX IF NOT EXISTS items_waits ON items (waits)');
     if (!cols.includes('repos')) this.db.exec("ALTER TABLE items ADD COLUMN repos TEXT DEFAULT '[]'");
     if (!cols.includes('ticket')) this.db.exec('ALTER TABLE items ADD COLUMN ticket TEXT');
+    if (!cols.includes('here')) this.db.exec("ALTER TABLE items ADD COLUMN here TEXT DEFAULT '[]'");
+    if (!cols.includes('bare')) this.db.exec('ALTER TABLE items ADD COLUMN bare INTEGER DEFAULT 0');
+    if (!cols.includes('forks')) this.db.exec('ALTER TABLE items ADD COLUMN forks TEXT');
   }
   close() {
     this.db.close();
@@ -542,6 +615,21 @@ export class Store {
   setItemSection(item: number, section: string, since: number) {
     this.run('INSERT INTO item_sections (item_id, section, since) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET section = excluded.section, since = excluded.since', item, section, since);
     this.touch(item);
+  }
+
+  // AGT-17
+  addCloud(row: Omit<CloudRow, 'id'>): CloudRow {
+    return this.cloud(this.insert('cloud_sessions', row as unknown as Record<string, unknown>)) as CloudRow;
+  }
+  cloud(id: number): CloudRow | undefined {
+    return this.one<CloudRow>('cloud_sessions', 'SELECT * FROM cloud_sessions WHERE id = ?', id);
+  }
+  /** those of an item, or all, oldest first */
+  clouds(item?: number): CloudRow[] {
+    return item === undefined ? this.all<CloudRow>('cloud_sessions', 'SELECT * FROM cloud_sessions ORDER BY id') : this.all<CloudRow>('cloud_sessions', 'SELECT * FROM cloud_sessions WHERE item_id = ? ORDER BY id', item);
+  }
+  patchCloud(id: number, patch: Partial<CloudRow>) {
+    this.update('cloud_sessions', 'id', id, patch);
   }
 
   // visits and trail
