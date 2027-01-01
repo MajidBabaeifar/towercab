@@ -222,7 +222,7 @@ test('v3: owner words may have spaces; an unknown key is an error that names it'
   assert.ok(msgs.some((m) => /The step 'merge' has 'when', which Towercab does not know/.test(m)), msgs.join('\n'));
   assert.ok(msgs.some((m) => /^settings\.yaml:\d+ settings\.yaml has 'notify'/.test(m)), msgs.join('\n'));
   // the agent file's line numbers count the --- line
-  assert.ok(msgs.some((m) => m === "reviewer.md:4 The agent 'reviewer' has 'permissions', which Towercab does not know. Use one of: runs_on, model, remembers, caches, read_only, talks_to_me, network, sandbox, keep_env, allowed_commands, may_push, where."), msgs.join('\n'));
+  assert.ok(msgs.some((m) => m === "reviewer.md:4 The agent 'reviewer' has 'permissions', which Towercab does not know. Use one of: runs_on, model, remembers, caches, read_only, talks_to_me, network, sandbox, keep_env, allowed_commands, may_push, where, personal_setup."), msgs.join('\n'));
 });
 
 test('v3: ask_me_before naming no step is an error naming the level', () => {
@@ -274,7 +274,7 @@ test('v3: agents read their settings and instructions from agents/', () => {
 
 test('v3: read_only agents review and the rest work in auto mode', () => {
   const wf = loadWorkflowFile(v3Home().home).workflow!;
-  const argv = (a: string) => buildLaunch({ actor: wf.actors[a] as AgentActor, adapter: 'claude', level: 'normal', prompt: 'p', home: '/h', env: {}, disallowed: [], role: 'step' }).argv;
+  const argv = (a: string) => buildLaunch({ actor: wf.actors[a] as AgentActor, adapter: 'claude', level: 'normal', prompt: 'p', home: '/h', cwd: '/h', env: { HOME: '/h' }, disallowed: [], role: 'step' }).argv;
   const mode = (a: string) => argv(a)[argv(a).indexOf('--permission-mode') + 1];
   assert.equal(mode('builder'), 'auto');
   assert.equal(mode('reviewer'), 'auto');

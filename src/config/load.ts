@@ -676,7 +676,7 @@ export function bool(ctx: Ctx, path: Path, v: unknown, fallback = false): boolea
 
 export function buildSecurity(ctx: Ctx, v: unknown): Workflow['security'] {
   const s = isObj(v) ? v : {};
-  keys(ctx, ['security'], s, ['unsafe_agent_args', 'env_deny', 'agent_disallowed_commands', 'agent_allowed_commands', 'allow_push', 'pretrust_workspaces', 'agent_access', 'sandbox']);
+  keys(ctx, ['security'], s, ['unsafe_agent_args', 'env_deny', 'agent_disallowed_commands', 'agent_allowed_commands', 'allow_push', 'pretrust_workspaces', 'agent_access', 'sandbox', 'personal_setup']);
   const aa = isObj(s.agent_access) ? s.agent_access : {};
   if (s.agent_access !== undefined && !isObj(s.agent_access)) ctx.err(['security', 'agent_access'], 'E103', 'must be a mapping {push, network, secrets}');
   keys(ctx, ['security', 'agent_access'], aa, ['push', 'network', 'secrets']);
@@ -692,6 +692,8 @@ export function buildSecurity(ctx: Ctx, v: unknown): Workflow['security'] {
     agent_disallowed_commands: strList(ctx, ['security', 'agent_disallowed_commands'], s.agent_disallowed_commands),
     agent_allowed_commands: strList(ctx, ['security', 'agent_allowed_commands'], s.agent_allowed_commands),
     pretrust_workspaces: s.pretrust_workspaces !== false,
+    // WF-47: left out when off, so an update alone makes no new version of the flow
+    ...(bool(ctx, ['security', 'personal_setup'], s.personal_setup) ? { personal_setup: true as const } : {}),
     agent_access: {
       push: bool(ctx, ['security', 'agent_access', 'push'], aa.push),
       network: bool(ctx, ['security', 'agent_access', 'network'], aa.network),
@@ -748,7 +750,7 @@ function buildActors(
         ...access(ctx, p, a, security),
       };
     } else if (a.adapter !== undefined || a.model !== undefined || a.command !== undefined || a.mock !== undefined) {
-      keys(ctx, p, a, ['adapter', 'model', 'permissions', 'args', 'per_level', 'command', 'mock', 'writes', 'env', 'push', 'network', 'secrets', 'keep_env', 'sandbox']);
+      keys(ctx, p, a, ['adapter', 'model', 'permissions', 'args', 'per_level', 'command', 'mock', 'writes', 'env', 'push', 'network', 'secrets', 'keep_env', 'sandbox', 'personal_setup']);
       const adapter = str(ctx, [...p, 'adapter'], a.adapter) ?? 'claude';
       if (!BUILTIN_ADAPTERS.includes(adapter) && !adapters[adapter])
         ctx.err([...p, 'adapter'], 'E104', `unknown adapter '${adapter}'`);
@@ -777,6 +779,7 @@ function buildActors(
         ...access(ctx, p, a, security),
         keep_env: strList(ctx, [...p, 'keep_env'], a.keep_env),
         sandbox: bool(ctx, [...p, 'sandbox'], a.sandbox, security.sandbox.agents),
+        ...(bool(ctx, [...p, 'personal_setup'], a.personal_setup, !!security.personal_setup) ? { personal_setup: true as const } : {}),
       };
     } else ctx.err(p, 'E103', 'cannot tell the actor kind: give adapter/model (agent), run (script) or human: true');
   }

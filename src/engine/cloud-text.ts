@@ -43,6 +43,9 @@ export function shortenLogs(text: string, most = MOST_LOGS): string {
   return parts.map((_, i) => kept.get(i)).join('');
 }
 
+/** AGT-20: how the page shows a question (UI-16), not how to phrase one. */
+export const ON_A_CARD = 'The owner sees only that text, on a card; choices in a numbered list become buttons.';
+
 const quote = (s: string) => s.replace(/^/gm, '> ');
 
 export interface Told {
@@ -87,7 +90,7 @@ function howToReport(t: Told): string {
     '```',
     `When you are finished, the file is ${JSON.stringify(example)}. ${edits(t.step) ? `\`commit\` is the newest commit of ${row.code}, which you pushed before.` : `\`commit\` is ${row.given}, the commit you looked at.`}`,
     ...t.shape,
-    `When you need the owner, the file is ${JSON.stringify({ task: row.task, status: 'question', question: '…' })}: one question with its context, the options as a numbered list and the one you recommend. Then stop; the answer comes here as a message.`,
+    `When you need the owner, the file is ${JSON.stringify({ task: row.task, status: 'question', question: '…' })}: one question. ${ON_A_CARD} Then stop; the answer comes here as a message.`,
     `\`task\` is exactly ${row.task} this time. After you have pushed the report, stop.`,
   ].join('\n');
 }

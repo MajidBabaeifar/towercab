@@ -40,8 +40,8 @@ export const BUILTIN_SCHEMAS: Record<string, Record<string, unknown>> = {
     required: ['summary', 'title', 'body'],
     properties: {
       summary: { type: 'string', minLength: 1, description: 'what you did, in a few sentences' },
-      title: { type: 'string', minLength: 1, description: 'the pull request title, in Conventional Commits' },
-      body: { type: 'string', minLength: 1, description: 'the pull request body: what changed and why' },
+      title: { type: 'string', minLength: 1, description: 'the title of the pull request' },
+      body: { type: 'string', minLength: 1, description: 'the text of the pull request' },
       numbers: NUMBERS,
     },
   },
@@ -64,10 +64,10 @@ export const WITH_TICKET = '+ticket';
 export const V3_INFORM = ['gate_opened', 'blocked', 'step_failed', 'verdict', 'child_question', 'talk_required', 'done', 'sent_back', 'asks_you', 'dropped', 'cancelled'];
 
 const TOP_KEYS = ['version', 'name', 'description', 'autonomy', 'flows'];
-const SETTINGS_KEYS = ['sources', 'coordinator', 'limits', 'allowed_commands', 'facts', 'numbers', 'offer_metrics'];
-const AGENT_KEYS = ['runs_on', 'model', 'remembers', 'caches', 'read_only', 'talks_to_me', 'network', 'sandbox', 'keep_env', 'allowed_commands', 'may_push', 'where'];
+const SETTINGS_KEYS = ['sources', 'coordinator', 'limits', 'allowed_commands', 'facts', 'numbers', 'offer_metrics', 'personal_setup'];
+const AGENT_KEYS = ['runs_on', 'model', 'remembers', 'caches', 'read_only', 'talks_to_me', 'network', 'sandbox', 'keep_env', 'allowed_commands', 'may_push', 'where', 'personal_setup'];
 /** WF-46: what Claude's cloud settings decide instead */
-const NOT_IN_CLOUD = ['network', 'sandbox', 'keep_env', 'caches', 'may_push', 'allowed_commands'];
+const NOT_IN_CLOUD = ['network', 'sandbox', 'keep_env', 'caches', 'may_push', 'allowed_commands', 'personal_setup'];
 const RUNS_ON = ['claude', 'mock', 'codex', 'opencode'];
 const STEP_KEYS = { agent: ['name', 'agent', 'writes_ticket_for', 'artifacts'], script: ['name', 'script', 'repeat_every', 'give_up_after', 'may_push', 'network', 'each_repository', 'artifacts'], github: ['name', 'github', 'give_up_after', 'method'] };
 const GITHUB_ACTIONS = ['open_pull_request', 'wait_for_checks', 'merge'];
@@ -174,7 +174,7 @@ interface AgentFile {
 }
 
 /** WF-22: agents/<name>.md: settings between --- lines, the instructions below. */
-function readAgents(home: string, readers: Reader[], files: string[]): Record<string, AgentFile> {
+function readAgents(home: string, readers: Reader[], files: string[], personal: boolean): Record<string, AgentFile> {
   const out: Record<string, AgentFile> = {};
   const dir = join(home, 'agents');
   if (!existsSync(dir)) return out;
@@ -238,8 +238,9 @@ function readAgents(home: string, readers: Reader[], files: string[]): Record<st
         sandbox: r.flag(['sandbox'], a.sandbox, true, `${who}: sandbox`),
         allowed_commands: r.list(['allowed_commands'], a.allowed_commands, `${who}: allowed_commands`),
         instructions: (m ? rest.slice(m[0].length) : text).trim(),
-        // both left out unless they say something, so an update alone makes no new version of the flow
+        // these are left out unless they say something, so an update alone makes no new version of the flow
         ...(where ? { where } : {}),
+        ...(r.flag(['personal_setup'], a.personal_setup, personal, `${who}: personal_setup`) ? { personal_setup: true as const } : {}),
         ...(talks && runsOn === 'claude' ? { only_here: why } : {}),
       },
     };
@@ -271,7 +272,8 @@ export function buildV3(raw: Obj, ctx: Ctx, text: string): V3Result {
     else if (y.ok && y.raw !== undefined && y.raw !== null) s.say([], 'E103', 'settings.yaml must hold settings like "sources:" and "limits:", one per line.');
   }
   s.keys([], settings, SETTINGS_KEYS, 'settings.yaml');
-  const agents = readAgents(home, readers, files);
+  const personal = s.flag(['personal_setup'], settings.personal_setup, false, 'settings.yaml: personal_setup');
+  const agents = readAgents(home, readers, files, personal);
 
   // levels (WF-20)
   const levels: string[] = [];

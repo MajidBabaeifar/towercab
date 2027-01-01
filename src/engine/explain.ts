@@ -579,7 +579,7 @@ export function informText(e: Engine, item: Item, type: string, raw: Record<stri
       return `${String(data.from)} stopped at a prompt in its terminal ("${say(data.screen, 200)}"). Ask the owner if needed, then answer it with tcb_message to "${String(data.from)}" and keys: true`;
     case 'interview_waiting': {
       const missing = (data.missing as string[] | undefined) ?? [];
-      return `before work starts, interview the owner in this terminal for: ${missing.join(', ')}. Read the brief with tcb_context (interview), ask one short question at a time, then call tcb_submit with outputs { fields: { ${missing.map((m) => `${m}: ...`).join(', ')} } }`;
+      return `before work starts, interview the owner in this terminal for: ${missing.join(', ')}. Read the brief with tcb_context (interview), then call tcb_submit with outputs { fields: { ${missing.map((m) => `${m}: ...`).join(', ')} } }`;
     }
     case 'talk_required':
       return `${String(data.step)} needs the owner to talk to it before it can finish`;

@@ -25,7 +25,7 @@ import { branchName, createWorkspace, diff, fillWorkspace, git, headCommit, isGi
 import { BusyAgents } from './busy.ts';
 import { computeName, exprEnv, fillReason, itemView, levelFrom, renderTemplate, resolveRef } from './context.ts';
 import { Cloud } from './cloud.ts';
-import { fromOutside } from './cloud-text.ts';
+import { fromOutside, ON_A_CARD } from './cloud-text.ts';
 import { ending, Outside, type Part as Words } from './outside.ts';
 import { Forks, type Rules } from './forks.ts';
 import { FactsPoller } from './facts-poller.ts';
@@ -2467,13 +2467,19 @@ export class Engine extends EventEmitter {
         : []),
       '',
       ...(missing.commands !== undefined
-        ? ['', 'For commands, explain the choices in a sentence each and ask which one fits this item; agents will not stop to ask about anything it allows.']
+        ? ['', 'For commands, give the name of one choice; agents will not stop to ask about anything it allows.']
         : []),
       '',
-      'Ask the person in this terminal for each missing value, one short question at a time, and suggest an answer when the ticket hints at one.',
+      'Ask the person in this terminal for each missing value.',
       'Do not change any files. When you have every value, call tcb_submit with outputs { fields: { <name>: <value> } }.',
       ...(own.trim() ? ['', own.trim()] : []),
     ].join('\n');
+  }
+
+  /** AGT-20: a conversation that began with the person's own setup keeps it when it is resumed. One from before
+   * Towercab left that setup out has no mark, and holds it too. */
+  holdsSetup(item: number, conversation: string): boolean {
+    return this.store.sessions(item).some((s) => s.agent_session === conversation && s.flags.personal_setup !== false);
   }
 
   /** What a step's agent has to hand in, in words. */
@@ -2503,11 +2509,11 @@ export class Engine extends EventEmitter {
       ...(step.session?.talk === 'required'
         ? [
             // ENG-24: questions typed out here are what the owner reads; a tcb_ask shows only as a folded tool call
-            'The owner talks with you in this terminal and reads what you write here. Ask your questions here as plain text, one at a time, each with the answer you suggest, then stop and wait for the reply. Do not use tcb_ask for them.',
+            'The owner talks with you in this terminal and reads what you write here. Ask your questions here as plain text, then stop and wait for the reply. Do not use tcb_ask for them.',
           ]
         : this.global().coordinator && stage.id !== INTERVIEW_STAGE
         ? [
-            'The owner does not watch this terminal. If you need the owner (a decision, or a command tcb refuses), ask once with tcb_ask: one message with the context, the options as a numbered list and the one you recommend. Then keep working on whatever does not depend on the answer; the answer is typed in here.',
+            `The owner does not watch this terminal. If you need the owner (a decision, or a command tcb refuses), ask once with tcb_ask. ${ON_A_CARD} You can go on meanwhile; the answer is typed in here.`,
           ]
         : []),
     ].join('\n');
@@ -2628,6 +2634,10 @@ export class Engine extends EventEmitter {
         this.event(item.id, 'resume_skipped', { step: step.id, reason: 'the earlier conversation was never saved; starting fresh' });
         resumeId = null;
       }
+      if (resumeId && adapter === 'claude' && !actor.personal_setup && this.holdsSetup(item.id, resumeId)) {
+        this.event(item.id, 'resume_skipped', { step: step.id, reason: 'the earlier conversation holds the personal setup, which this agent no longer gets; starting fresh' });
+        resumeId = null;
+      }
       const launch = buildLaunch({
         actor,
         adapter,
@@ -2638,6 +2648,7 @@ export class Engine extends EventEmitter {
         continuing: !resuming && !!resumeId,
         restarted: resuming,
         home: this.home,
+        cwd: item.workspace ?? this.home,
         env: { ...this.baseEnv(item, sid, true, { push: actor.push, secrets: actor.secrets, keep: actor.keep_env }), TCB_STEP: step.id },
         disallowed: g.security.agent_disallowed_commands,
         allowed: [...g.security.agent_allowed_commands, ...(actor.allowed_commands ?? [])],
@@ -2706,7 +2717,7 @@ export class Engine extends EventEmitter {
           state: 'running',
           agent_session: launch.agentSession,
           interactive: 1,
-          flags: { permissions: actor.permissions, push: actor.push, network: actor.network, secrets: actor.secrets, sandbox: !!actor.sandbox, talk: step.session?.talk ?? null, prompt_patterns: promptPatterns(adapter, g.adapters[adapter]?.prompt_patterns) },
+          flags: { permissions: actor.permissions, personal_setup: !!actor.personal_setup, push: actor.push, network: actor.network, secrets: actor.secrets, sandbox: !!actor.sandbox, talk: step.session?.talk ?? null, prompt_patterns: promptPatterns(adapter, g.adapters[adapter]?.prompt_patterns) },
         },
         launch.argv,
         item.workspace ?? this.home,
@@ -3108,7 +3119,7 @@ function reposNote(item: Item): string {
 /** WF-21: what an agent is told about Towercab's built-in outputs. */
 const OUTPUT_HINTS: Record<string, string> = {
   '@report': '{ summary }',
-  '@pr': '{ summary, title, body }: title is the pull request title in Conventional Commits, body says what changed and why',
+  '@pr': '{ summary, title, body }: title and body are those of the pull request',
   '@verdict': '{ verdict: pass | fail, notes }: fail sends the work back, and notes say what to change',
 };
 

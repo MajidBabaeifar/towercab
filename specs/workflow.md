@@ -87,7 +87,7 @@ Global settings steer autonomy levels, concurrency, safety and fallbacks.
 - `limits`: `max_running_sessions` (4), `max_live_coordinators` (8), `finishing_slots` (1, ENG-9), `waiting_agents` (2, WF-45).
 - A stage may set `finishing: true`: short closing work that may use the finishing slots (ENG-9).
 - `security`: `unsafe_agent_args: refuse|allow`, `env_deny` (globs), `agent_disallowed_commands`, `agent_allowed_commands` (ENG-20),
-  `pretrust_workspaces`, `agent_access` (SAF-6), `sandbox: {agents, write, hide}` (SAF-7). `security.allow_push` is an error (E108) that says pushing is set per
+  `pretrust_workspaces`, `agent_access` (SAF-6), `sandbox: {agents, write, hide}` (SAF-7), `personal_setup` (WF-47). `security.allow_push` is an error (E108) that says pushing is set per
   actor with `push: true`.
 - `defaults`: session, retries, timeouts, visit caps, workspace, repo/base branch, shell and lint
   rules, `person_quiet` (PT60S), `output_nudges` (2).
@@ -316,7 +316,7 @@ Each agent is a file, `agents/<name>.md`: its settings between `---` lines, its 
 - Keys: `runs_on` (`claude` by default, `mock`, …), `model`, `remembers` (keeps its conversation
   when work comes back: session `continue`), `caches`, `read_only`, `talks_to_me` (the person talks
   with it in its terminal, ENG-24), `network`, `sandbox`, `keep_env`, `allowed_commands` (extra for
-  this agent only), `may_push`.
+  this agent only), `may_push`, `where` (WF-46), `personal_setup` (WF-47).
 - `read_only: true` never edits files but runs commands without stopping (the `review` permission,
   AGT-2); every other agent edits and works in Claude's auto mode (`auto`). The sandbox (SAF-7) is
   on for every agent unless `sandbox: false`.
@@ -643,7 +643,7 @@ work on this computer, as before.
 - The coordinator and its helpers always work on this computer, whatever `where` says, and start as
   `coordinator.start` says (AGT-9). They are not agents of a step: they never count as an agent that was set to
   run here (SAF-10).
-- In the cloud `network`, `sandbox`, `keep_env`, `caches`, `may_push` and `allowed_commands` have no effect:
+- In the cloud `network`, `sandbox`, `keep_env`, `caches`, `may_push`, `allowed_commands` and `personal_setup` have no effect:
   Claude's cloud settings decide there. `tcb validate` says so for an agent that has both.
 - An item needs exactly one repository, on GitHub, for the cloud. One with several stops before its first step
   and says that a cloud session takes only one. You can then run it on this computer, or change its
@@ -657,6 +657,21 @@ work on this computer, as before.
   `v3: where is read for agents and flows, and what cannot work in the cloud is an error`,
   `v3: limits take cloud_agents and cloud_silence, and are left out when not given`,
   `cloud: limits.cloud_silence says when a silent agent needs me, and limits.cloud_agents how many run`
+
+### WF-47 · An agent can get the personal setup
+
+`personal_setup: true` gives an agent the setup the person made for their own Claude Code sessions, for one agent or for all.
+Without it no agent has it (AGT-20).
+
+- Version 3: `personal_setup` between the `---` lines of `agents/<agent>.md`, or in `settings.yaml` for every agent. Version 2:
+  on an actor, or under `security`. The agent's own word wins, so `false` leaves one agent out.
+- It is `true` or `false`. Anything else is an error (E103) that names the agent or the file: `The agent 'builder':
+  personal_setup must be true or false.`
+- It loads everything of the person's: instructions, skills, hooks, plugins, memory and settings, also what those allow.
+  Towercab's own refusals (SAF-2, SAF-3) and the sandbox (SAF-7) stay.
+- It matters only for agents on `claude` on this computer. In the cloud it has no effect, and `tcb validate` says so (WF-46).
+- It is left out of the flow version unless it is on, so an update of Towercab alone makes no new version.
+- Verified by: `setup: a flow turns the personal setup on for one agent or for all, and a wrong value is refused`
 
 ## Out of scope
 

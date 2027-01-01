@@ -268,7 +268,7 @@ test('base: after a conflict the reviewer is told what changed since the version
     b.e.decide(d.id, 'approve');
     await working(b, it.id, 'review', 2);
     const text = prompt();
-    assert.match(text, /This round is about a conflict\. The step "review" passed this work before;.*decide whether that is enough\./);
+    assert.match(text, /This round is about a conflict\. The step "review" passed this work before;.*Your verdict decides whether the result goes on\./);
     assert.ok(text.includes(`you passed ${passed.slice(0, 7)}.`), text);
     assert.match(text, /It touches list\.txt\./);
     const tree = /`git diff (\w+) HEAD`/.exec(text)?.[1] as string;

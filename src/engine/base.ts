@@ -433,7 +433,7 @@ export class UpToDate {
       }
     });
     return [
-      `This round is about a conflict. The step "${stage.title}" passed this work before; then the base moved and the builder resolved the conflict. Look at what changed since the version that passed instead of starting over, and decide whether that is enough.`,
+      `This round is about a conflict. The step "${stage.title}" passed this work before; then the base moved and the builder resolved the conflict. Your verdict decides whether the result goes on.`,
       ...lines,
     ];
   }

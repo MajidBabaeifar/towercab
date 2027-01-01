@@ -203,8 +203,8 @@ Every agent can ask the person, and every agent reports what it did, in a shape 
 a flow needs no schema files.
 
 - Every agent may ask with `tcb_ask` (AGT-4). Every agent reports `report: {summary}`. The agent
-  that edits before an `open_pull_request` step also reports the pull request's `title` (Conventional
-  Commits) and `body`. A `read_only` agent used as a step reports `verdict: {verdict: pass | fail,
+  that edits before an `open_pull_request` step also reports the pull request's `title` and
+  `body`. A `read_only` agent used as a step reports `verdict: {verdict: pass | fail,
   notes}`, and `fail` needs notes; a `fail` is a "no" (WF-21).
 - The agent is told the fields in its prompt (`report { summary, title, body }`), `tcb_context`
   gives the schemas, and `tcb_submit` refuses a report without them, saying what is missing.
@@ -396,8 +396,77 @@ the agent the reason and what it needs to fix it.
   `cloud safety: long logs are shortened evenly with their ends kept, and a too long task starts no session`,
   `cloud safety: a link to the session is taken out of the pull request's text`
 
+### AGT-20 · An agent gets the flow's instructions, not the person's own
+
+An agent knows what its flow, its item and its repository say. The setup a person made for their own Claude Code
+sessions stays out, and Towercab adds only how to work with it and what is not allowed.
+
+- What a `claude` agent on this computer gets: its instructions from the flow, the item, Towercab's own text, and the
+  `CLAUDE.md` or `AGENTS.md`, skills and project settings of the repository it works in. In an item with several
+  repositories Claude Code reads the files of each one when the agent opens a file there.
+- What it does not get: the person's `CLAUDE.md`, `AGENTS.md` and rules, skills, commands, agents, hooks, plugins, memory, and
+  settings such as the default model and effort. Nor the instruction files in the folders above the workspace.
+- How (`src/claude-setup.ts`), in every launch and every resume, of a step, the coordinator, a helper and the interview:
+  - `--setting-sources project,local` leaves out the person's settings, and with them their hooks, plugins, skills, commands and agents.
+  - `claudeMdExcludes` in `--settings` names the instruction files and rules in Claude Code's folder and in every folder
+    above the workspace. A file that is a link is named by both its paths. Without this they come back, because Claude
+    Code looks in the folders above the workspace, and the home folder is usually one.
+  - `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` leaves out the memory.
+- What stays of the person's `settings.json`, so that agents are as safe and as signed in as before: `permissions.deny` and
+  `ask` (a path relative to that file is written out), the permission settings that only make Claude Code stricter,
+  `autoMode.soft_deny`, `hard_deny` and `deny`, and `sandbox`; the sign-in settings (`apiKeyHelper` and those of the cloud
+  providers), the variables in `env` that reach the model, and `cleanupPeriodDays`. What they allow is not taken over.
+  A hook of the person that refuses a command is a hook, so it does not run: write such a rule as `permissions.deny`.
+- A `settings.json` that cannot be read stops the agent from starting, with a sentence that says so, because its refused
+  commands are then unknown.
+- The sign-in itself and the conversations stay where they are, in Claude Code's own folder. What an organization manages
+  for its computers still applies.
+- A conversation that began with the personal setup keeps it when it is resumed. An agent that no longer gets the setup
+  starts a new conversation instead, with its full instructions. Each session row says which it was
+  (`flags.personal_setup`), and one from before this rule counts as having it.
+- With `personal_setup: true` (WF-47) the agent starts as the person's own sessions do.
+- Towercab's own text says only these things. Everything else about how to work belongs to the flow:
+  - Mechanics: which item, step, folder, branch and repositories; which tool reports and asks, with which fields; what the
+    person sees of it (a numbered list becomes buttons); what happened to the work, such as a conflict or failed checks.
+  - Safety: what the agent may not do, when it must ask the owner first, which text comes from outside, and that
+    somebody else's project has rules for contributions (ENG-57).
+  - Not in it: how to phrase a question or a pull request title, how to review, and how to write or test. A flow that
+    says nothing about these still works.
+- Agents that do not run on Claude Code: a `shell` agent is the command its flow names, and Towercab neither adds nor leaves
+  out a setup of that program. Nobody checked what such a program loads by itself. In Claude's cloud (AGT-17) Towercab
+  sends nothing of the person's setup; what a cloud session loads from the person's Claude account was not checked.
+- In an item with several repositories Claude Code also offers the skills in `.claude/skills` of the folders between the home
+  folder and the workspace, such as the flow's own folder. There is no setting that leaves out only these.
+- Verified by: `setup: an agent starts without the person's instructions, skills, hooks and memory`,
+  `setup: what the person's settings refuse stays refused, and what they allow is not taken over`,
+  `setup: it holds for a step, the coordinator, its helpers and the interview, and when one is resumed`,
+  `setup: a conversation that began with the personal setup is not gone on with`,
+  `setup: Towercab's own text says how to report and ask, and no way of working`,
+  `manual: the trial under Decisions, to be repeated when Claude Code changes how it finds instructions`
+
 ## Decisions
 
+- 2027-01-01: agents start without the person's setup through `--setting-sources`, `claudeMdExcludes` and a variable. A
+  trial with the real Claude Code 2.1.358 on Linux came first, with the command line Towercab builds:
+  - A made-up home folder held marked instructions (one a link that imports another file), a rule, a skill, a command, an
+    agent, two hooks, memory and refused commands. A small server on the same computer stood in for the model and kept everything Claude
+    Code sent. With `personal_setup: true` every mark was in it. Without, none was, for a new session, a
+    resumed one and one in a folder with two repositories.
+  - Each repository's `CLAUDE.md`, or its `AGENTS.md` where it had no other, was in it.
+  - Without `claudeMdExcludes` the person's `CLAUDE.md`, its import and the rules were all there again, so
+    `--setting-sources` alone is not enough.
+  - A command and two paths that only the person's settings refused were refused. `claude auto-mode config` listed the
+    auto mode refusals given this way and not the person's own allowances.
+  - A conversation begun with the setup still held all of it when resumed without.
+  - Four sessions with a person's real sign-in and setup (a new one, the same one resumed, two with two repositories)
+    answered, so they were signed in, and their saved conversations held no instructions, skills or hooks of that setup.
+    They did offer tools that Claude Code brings itself, such as the ones for artifacts. That person's settings name no
+    plugin or tool server.
+  - Not tested: macOS, a sign-in through a cloud provider or `apiKeyHelper`, and a custom `CLAUDE_CONFIG_DIR`.
+- 2027-01-01: other ways to leave the setup out were not taken. `--bare` does not read a Claude subscription's sign-in and
+  skips the repository's `CLAUDE.md`. `--safe-mode` also drops the repository's `CLAUDE.md`, and the hook and tools Towercab needs. A
+  Claude Code folder of Towercab's own (`CLAUDE_CONFIG_DIR`) would need a copy of the sign-in, and two copies that are
+  renewed apart could sign each other out (not tried).
 - 2026-12-31: cloud sessions start from a git folder that has the history and none of the project's files. A
   test on a real repository came first (Claude Code 2.1.358, git 2.53.0, one session):
   - It started from that folder, printed its link after 4 seconds and ended with exit code 0.

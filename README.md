@@ -91,8 +91,8 @@ The example runs with mock agents, so you need no model and no account.
    tcb --home ~/my-factory validate
    ```
 
-3. Open the page, click **New item**, describe a change and say what done means. The mock agents build
-   and review it, and a card asks you to approve the checks.
+3. Open the page, click **New item**, describe a change and what done means. Mock agents build
+   and review it, and a card asks for your approval.
 
    ```sh
    tcb --home ~/my-factory app
@@ -114,17 +114,20 @@ sandbox. It cannot push, cannot run remote tools such as `gh`, `curl` or `ssh`, 
 secrets. It can still reach the network in other ways, starting with its model. You open each limit per
 agent, and only you answer permission prompts.
 
+Agents get their file, the item and the repository's `CLAUDE.md` or `AGENTS.md`, not your own Claude Code setup.
+`personal_setup: true` in that file or `settings.yaml` [adds it](docs/flow-file.md#what-an-agent-gets).
+
 ### Work in Claude's cloud
 
 For a project you don't know, `where: cloud` on an agent, a flow or one item (`tcb create --where cloud`) keeps
-its code off your computer. Towercab sends the instructions, the item, your replies and failed logs, with
-anything that looks like a key taken out. Sign-ins, variables and files stay here. It takes one repository on
-GitHub, and only agents that work without you. [How it works](docs/flow-file.md#work-in-claudes-cloud).
+its code off your computer. Towercab sends the instructions, the item, your replies and failed logs, without
+anything that looks like a key. Sign-ins, variables and files stay here. It takes one GitHub
+repository and agents that work alone. [How it works](docs/flow-file.md#work-in-claudes-cloud).
 
 ## Status
 
-Early: it works day to day for its author on Linux, so expect rough edges and breaking changes. Towercab is
-free. Agents run through your own Claude Code, so their usage counts against your subscription or API key.
+Early: it works daily for its author on Linux; expect rough edges and breaking changes. Towercab is
+free. Agents run through your Claude Code, so their usage counts against your subscription or API key.
 
 ## Docs
 
@@ -138,5 +141,5 @@ free. Agents run through your own Claude Code, so their usage counts against you
 - [How Towercab compares](docs/compare.md)
 - [Specs](specs/README.md) and [contributing](CONTRIBUTING.md)
 
-The website is [towercab.com](https://towercab.com). Inspired by Anthropic's AI-Native SDLC Playbook. Towercab is
-not affiliated with or endorsed by Anthropic. Licensed under the [MIT License](LICENSE).
+Website: [towercab.com](https://towercab.com). Inspired by Anthropic's AI-Native SDLC Playbook, not
+affiliated with or endorsed by Anthropic. [MIT License](LICENSE).
