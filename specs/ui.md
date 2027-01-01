@@ -169,7 +169,15 @@ One set of dots for items and sessions shows who has to act.
 - It only shows tcb's own local address; any other link opens in the system browser. No Node in the
   page (context isolation, no node integration).
 - When an item newly needs you, the app shows a system notification (the browser page does too,
-  once notifications are allowed; the rail offers to turn them on).
+  once notifications are allowed; the rail offers to turn them on). Clicking it opens the item.
+  - It goes away as soon as the item no longer needs you, wherever you handled the item: in the window, in a
+    browser, in a terminal or on GitHub. If the item needs you again later, you get a new one. Items that
+    already need you when Towercab opens are not announced.
+  - `desktop/notices.mjs` decides this, for the window and for the page in a browser. In the app the page hands
+    its whole Needs you list to the window (`window.towercab.needsYou`, the only bridge, in `desktop/preload.cjs`)
+    and the window owns the notifications, so it can take them back after the page was loaded again.
+  - Closing the window or the browser's page takes its notifications back, since nothing could do so later.
+    GNOME also removes them when the window died, so none are left from before a restart.
 - `tcb app` never ends in silence. It waits up to 5 seconds for the window to show the page
   (`desktop/main.mjs` writes the file named by `TCB_READY_FILE` once it does) or for Electron to exit.
   - Window up: it returns at once, exit 0, as before.
@@ -227,7 +235,9 @@ One set of dots for items and sessions shows who has to act.
     overwritten (nor the icon beside it). A folder that cannot be written is skipped in silence and
     never stops the window. Nothing is written outside the data folder, nothing with `sudo`, nothing
     on macOS or Windows, and the token never goes into the entry.
-- Verified by: `desktop: the window keeps to tcb's own address`, `manual: tcb app opens and a terminal gets Ctrl+W`,
+- Verified by: `desktop: a notification goes away when its item no longer needs you, and comes back when it does`,
+  `desktop: a click on a notification opens its item in the window`,
+  `desktop: the window keeps to tcb's own address`, `manual: tcb app opens and a terminal gets Ctrl+W`,
   `desktop: tcb app puts Towercab's entry and icon in the person's data folder`,
   `desktop: tcb app keeps a towercab.desktop it did not write and never stops for a folder`,
   `desktop: the entry starts tcb app with the PATH of the terminal it was last started from`,
@@ -826,8 +836,31 @@ An item with an agent in the cloud says so, links to its session, and shows its 
   `where: an item that cannot work in the cloud stops before its first step and names the agent`,
   `manual: open an item in each of these states at phone and desktop width, light and dark`
 
+### UI-59 · The number on the icon
+
+On Linux, the number on Towercab's icon is the number of items under Needs you, and there is none when nothing needs you.
+
+- It changes as soon as the list does. Dismissing a notification does not change it, and it is right again as soon
+  as the window is open after a restart.
+- `desktop/main.mjs` sends it with Electron's `app.setBadgeCount` (the `com.canonical.Unity.LauncherEntry` signal), for
+  docks that show numbers, such as Ubuntu's. Without a number from the app, Ubuntu's dock counts the notifications.
+- It is never the sum of Towercab's count and the dock's. The dock adds the two when its setting
+  `application-counter-overrides-notifications` is off (and `show-icons-notifications-counter` is on); the window then
+  sends the number less its own notifications in the list. It reads the settings with `gsettings` when the number
+  or its notifications change and when the window gets the focus.
+- The dock forgets the number when it starts, which it also does after the screen was locked. `gdbus monitor` tells the
+  window when the dock takes the name `com.canonical.Unity`, and the window sends the number again.
+- On a desktop that shows no numbers, or without `gsettings` or `gdbus`, nothing else changes and there is no error.
+- While the window is closed or its page is gone, there is no number.
+- Verified by: `desktop: the icon shows how many items need you`,
+  `desktop: the number is right in a dock that adds its own count`,
+  `desktop: the number is sent again when the dock starts`,
+  `desktop: a desktop without numbers or notifications works without errors`,
+  `manual: on Ubuntu, let two items need you and answer one in a terminal: the icon shows 1; lock and unlock the screen: still 1`
+
 ## Out of scope
 
+- A number on the icon while the window is closed, and on macOS and Windows (UI-59).
 - Several people on one tcb, sign-in, roles: one person runs it on their own machine (SAF-1).
 - Money: tcb starts agent CLIs and does not see their billing. It shows tokens and time (AGT-11).
 

@@ -1,8 +1,11 @@
 // The tcb desktop app (UI-10): one window around tcb's local page. Started by `tcb app`.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, BrowserWindow, Menu, session, shell } from 'electron';
+import { fileURLToPath } from 'node:url';
+import { app, BrowserWindow, ipcMain, Menu, Notification, session, shell } from 'electron';
+import { dockAdds, onDockStart } from './dock.mjs';
 import { isExternalLink, isOwnUrl } from './guard.mjs';
+import { notices } from './notices.mjs';
 
 // the address carries the token: it comes in the environment, never on a command line or in the log
 let url = process.env.TCB_URL;
@@ -37,12 +40,83 @@ let win;
 // the page is not there: it did not load, or its process died
 let broken = false;
 
+const linux = process.platform === 'linux';
+// how many items are under Needs you
+let needed = 0;
+// the dock adds the notifications it lists to our number
+let adds = false;
+
+/** UI-10: the window owns its notifications, so they can be taken back after the page was loaded again. */
+const listed = notices((item) => {
+  if (!Notification.isSupported()) return null;
+  const n = new Notification({ title: item.title, body: `Needs you: ${item.reason}` });
+  const gone = () => {
+    listed.gone(item.key, n);
+    showNumber();
+  };
+  n.on('close', gone);
+  n.on('failed', gone);
+  n.on('click', () => {
+    n.close();
+    gone();
+    if (!win) return;
+    raise();
+    win.webContents.send('open-item', item.key);
+  });
+  n.show();
+  return n;
+});
+
+/** UI-59: the icon shows how many items need the person, whatever the dock counts itself. */
+function sendNumber() {
+  if (linux) app.setBadgeCount(adds ? Math.max(0, needed - listed.size) : needed);
+}
+
+/** Sends the number again when the dock's setting turns out to be another than it was. */
+function checkDock() {
+  if (!linux) return;
+  void dockAdds().then((now) => {
+    if (now === adds) return;
+    adds = now;
+    sendNumber();
+  });
+}
+
+/** At once with what is known of the dock, and right after with what it says now. */
+function showNumber() {
+  sendNumber();
+  checkDock();
+}
+
+function needsYou(items) {
+  const before = `${needed} ${listed.size}`;
+  needed = items.length;
+  listed.update(items);
+  if (`${needed} ${listed.size}` !== before) showNumber();
+}
+
+/** The page is gone, and with it the list the number stands for. */
+function forget() {
+  listed.clear();
+  needed = 0;
+  sendNumber();
+}
+
 function load() {
   broken = false;
   win.loadURL(url).catch(() => console.error('tcb app: the page did not load; is the tcb server running?'));
 }
 
+function lost() {
+  broken = true;
+  forget();
+}
+
 function open() {
+  ipcMain.on('needs-you', (e, items) => {
+    if (win && e.sender === win.webContents && isOwnUrl(url, e.senderFrame?.url)) needsYou(items);
+  });
+  if (linux) onDockStart(showNumber);
   session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => done(['notifications', 'clipboard-sanitized-write'].includes(permission)));
   win = new BrowserWindow({
     width: 1440,
@@ -50,7 +124,7 @@ function open() {
     title: 'Towercab',
     backgroundColor: '#0f1115',
     autoHideMenuBar: true,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, preload: fileURLToPath(new URL('preload.cjs', import.meta.url)) },
   });
   win.webContents.setWindowOpenHandler(({ url: target }) => {
     if (isExternalLink(target)) void shell.openExternal(target);
@@ -65,13 +139,17 @@ function open() {
   win.webContents.once('did-fail-load', () => tellReady(readyFile));
   win.webContents.on('did-fail-load', (_e, code, _text, _url, mainFrame) => {
     // -3: replaced by a newer load
-    if (mainFrame && code !== -3) broken = true;
+    if (mainFrame && code !== -3) lost();
   });
-  win.webContents.on('render-process-gone', () => (broken = true));
-  win.on('focus', () => win.flashFrame(false));
+  win.webContents.on('render-process-gone', lost);
+  win.on('focus', () => {
+    win.flashFrame(false);
+    checkDock();
+  });
   // a start from here on opens a window of its own
   win.on('closed', () => {
     win = undefined;
+    forget();
     app.releaseSingleInstanceLock();
   });
   load();

@@ -5,6 +5,7 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import { render } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { notices, type Needs } from '../../desktop/notices.mjs';
 import { age, api, besideStage, conn, connect, go, listeners, parseHash, readFilter, repoNames, writeFilter, type Detail, type Msg, type Row, type State } from './api.ts';
 import { SeveralRepos } from './needs.tsx';
 import { Home, Schedules } from './home.tsx';
@@ -12,6 +13,22 @@ import { Observability } from './observability.tsx';
 import { ITEM_TABS, ItemView } from './item.tsx';
 import { Act, AfterPicker, Dot, Kbd, Modal, Reason, sectionDot, Stepper, Toasts, toast, useMore, words } from './parts.tsx';
 import './style.css';
+
+// the desktop window shows the notifications itself; in a browser the page does
+const desktop = (window as { towercab?: { needsYou(items: Needs[]): void; onOpen(open: (key: string) => void): void } }).towercab;
+desktop?.onOpen((key) => go(`/${key}`));
+const browserNotices = notices((item) => {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return null;
+  const n = new Notification(item.title, { body: `Needs you: ${item.reason}`, tag: item.key });
+  n.onclick = () => {
+    focus();
+    go(`/${item.key}`);
+  };
+  n.onclose = () => browserNotices.gone(item.key, n);
+  return n;
+});
+// a page that is gone cannot take them back later
+addEventListener('pagehide', () => browserNotices.clear());
 
 const SEEN = 'tcb.seen';
 const readSeen = (): Record<string, number> => {
@@ -342,22 +359,12 @@ function App() {
     document.title = state?.your_move ? `(${state.your_move}) Towercab` : 'Towercab';
   }, [state?.your_move]);
 
-  // a system notification when an item newly needs you (UI-10)
-  const known = useRef<Set<string> | null>(null);
+  // notifications (UI-10) and the number on the icon (UI-59)
   useEffect(() => {
-    const ym = state?.sections.find((s) => s.id === 'your_move')?.items ?? [];
-    const keys = new Set(ym.map((r) => r.key));
-    const prev = known.current;
-    known.current = keys;
-    if (!prev || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    for (const r of ym) {
-      if (prev.has(r.key)) continue;
-      const n = new Notification(`${r.title}`, { body: `Needs you: ${r.reason}`, tag: r.key });
-      n.onclick = () => {
-        focus();
-        go(`/${r.key}`);
-      };
-    }
+    if (!state) return;
+    const list = (state.sections.find((s) => s.id === 'your_move')?.items ?? []).map((r) => ({ key: r.key, title: r.title, reason: r.reason }));
+    if (desktop) desktop.needsYou(list);
+    else browserNotices.update(list);
   }, [state]);
 
   const match = useCallback((r: Row) => !filter.trim() || `${r.title} ${r.key} ${r.ext_key ?? ''} ${(r.repos ?? [r.repo ?? '']).join(' ')} ${r.stage_title ?? ''}`.toLowerCase().includes(filter.trim().toLowerCase()), [filter]);

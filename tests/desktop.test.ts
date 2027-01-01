@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { isExternalLink, isOwnUrl } from '../desktop/guard.mjs';
+import { notices } from '../desktop/notices.mjs';
 import { appArmorFix, appArmorProfile, entryPath, execArg, installDesktopEntry, launchApp } from '../src/cli/app.ts';
 
 test("desktop: the window keeps to tcb's own address", () => {
@@ -197,12 +198,20 @@ export const app = Object.assign(new EventEmitter(), {
   whenReady: () => Promise.resolve(),
   exit(code) { process.exit(code); },
   quit() { log('quit'); process.exit(0); },
+  setBadgeCount(n) { log('badge', n); return !process.env.BARE; },
 });
+export const ipcMain = new EventEmitter();
+export class Notification extends EventEmitter {
+  static isSupported() { return !process.env.BARE; }
+  constructor(o) { super(); this.title = o.title; log('notify', o.title, o.body); (globalThis.shown ??= []).push(this); }
+  show() {}
+  close() { log('take back', this.title); }
+}
 export class BrowserWindow extends EventEmitter {
   constructor() {
     super();
     log('window', app.paths.userData);
-    this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {} });
+    this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {}, send(...a) { log('send', ...a); } });
     globalThis.win = this;
   }
   async loadURL(u) { log('load', u); }
@@ -217,6 +226,12 @@ export const Menu = { setApplicationMenu() {} };
 export const session = { defaultSession: { setPermissionRequestHandler() {} } };
 export const shell = {};
 globalThis.app = app;
+globalThis.ipcMain = ipcMain;
+// the page's list under Needs you, by title
+globalThis.needs = async (...titles) => {
+  ipcMain.emit('needs-you', { sender: win.webContents, senderFrame: { url: process.env.PAGE } }, titles.map((t) => ({ key: 'WI-' + t, title: t, reason: 'asks' })));
+  await wait(150);
+};
 globalThis.wait = (ms) => new Promise((r) => setTimeout(r, ms));
 globalThis.again = async (url, readyFile) => { app.emit('second-instance', {}, [], '/', { url, readyFile }); await wait(10); };
 `;
@@ -238,10 +253,14 @@ process.exit(0);
 `,
   );
   const second = join(dir, 'second.ready');
+  // stand-ins for the desktop's tools: the dock's settings, and a dock that starts once the file is there
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  for (const [name, body] of [['gsettings', 'echo "$DOCK_SETTINGS"'], ['gdbus', `while [ ! -e "${dir}/dock" ]; do sleep 0.05; done\necho "The name com.canonical.Unity is owned by :1.9"`]]) writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   const r = spawnSync(process.execPath, [join(dir, 'run.mjs')], {
     encoding: 'utf8',
     timeout: 20_000,
-    env: { ...process.env, CALLS: calls, SECOND: second, TCB_URL: URL_, TCB_LOCK_DIR: '/h/run/window', TCB_READY_FILE: join(dir, 'first.ready'), ...env },
+    env: { ...process.env, CALLS: calls, SECOND: second, TCB_URL: URL_, TCB_LOCK_DIR: '/h/run/window', TCB_READY_FILE: join(dir, 'first.ready'), PAGE: URL_, DOCK: join(dir, 'dock'), PATH: `${bin}:${process.env.PATH}`, ...env },
   });
   const seen = readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as unknown[]);
   return { status: r.status, stderr: r.stderr, calls: seen, named: (n: string) => seen.filter((c) => c[0] === n), answered: existsSync(second) };
@@ -323,4 +342,84 @@ test('desktop: a warning about a page that did not load names no address', () =>
   const r = desktop(`process.emitWarning('Failed to load URL: ${URL_} with error: ERR_CONNECTION_REFUSED', 'electron'); await wait(20);`);
   assert.match(r.stderr, /electron: Failed to load URL: <address> with error: ERR_CONNECTION_REFUSED/);
   assert.doesNotMatch(r.stderr, new RegExp(TOKEN));
+});
+
+test('desktop: a notification goes away when its item no longer needs you, and comes back when it does', () => {
+  const r = desktop(`
+    await needs('old'); await needs('old', 'a', 'b'); await needs('old', 'b');
+    await needs('old', 'b');           // the page was loaded again
+    shown[1].emit('close');            // b: dismissed by the person
+    await needs('old'); await needs('old', 'a'); win.emit('closed');
+  `);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.calls.filter((c) => ['notify', 'take back'].includes(c[0] as string)), [
+    ['notify', 'a', 'Needs you: asks'], ['notify', 'b', 'Needs you: asks'],
+    ['take back', 'a'],
+    ['notify', 'a', 'Needs you: asks'], ['take back', 'a'],
+  ]);
+
+  // the page in a browser: one it dismissed late is not the newer one of the same item
+  const closed: string[] = [];
+  const made: { close(): void }[] = [];
+  const list = notices((i) => {
+    const n = { close: () => void closed.push(i.key) };
+    made.push(n);
+    return n;
+  });
+  const a = { key: 'a', title: 'A', reason: 'asks' };
+  for (const items of [[], [a], [], [a]]) list.update(items);
+  list.gone('a', made[0]);
+  assert.equal(list.size, 1);
+  list.clear();
+  assert.deepEqual(closed, ['a', 'a']);
+  list.update([a]);
+  assert.equal(made.length, 2, 'what needs you at the start is not announced');
+});
+
+test('desktop: a click on a notification opens its item in the window', () => {
+  const r = desktop("await needs(); await needs('a'); shown[0].emit('click'); await wait(20);");
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.named('send'), [['send', 'open-item', 'WI-a']]);
+  assert.equal(r.named('focus').length, 1);
+});
+
+const LINUX = { skip: process.platform === 'linux' ? false : 'the number is for Linux' };
+const badges = (r: ReturnType<typeof desktop>) => r.named('badge').map((c) => c[1]);
+
+test('desktop: the icon shows how many items need you', LINUX, () => {
+  const r = desktop(`
+    await needs('a', 'b'); await needs('b'); await needs(); await needs('c');
+    shown[0].emit('close'); await wait(50);
+    win.webContents.emit('render-process-gone');
+    ipcMain.emit('needs-you', { sender: {}, senderFrame: { url: process.env.PAGE } }, [1, 2, 3]);
+    ipcMain.emit('needs-you', { sender: win.webContents, senderFrame: { url: 'https://example.com/' } }, [1, 2, 3]);
+  `);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(badges(r), [2, 1, 0, 1, 1, 0]);
+});
+
+test('desktop: the number is right in a dock that adds its own count', LINUX, () => {
+  const schema = 'org.gnome.shell.extensions.dash-to-dock';
+  const adds = `${schema} application-counter-overrides-notifications false`;
+  const act = "await needs('a'); await needs('a', 'b'); await needs('a', 'b', 'c'); shown[0].emit('close'); await wait(600);";
+  // what the dock lists is taken off: the last is 3 items with one notification left
+  const r = desktop(act, { DOCK_SETTINGS: `${adds}\n${schema} show-icons-notifications-counter true` });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(badges(r).at(-1), 2);
+  // a dock that does not count notifications adds nothing
+  assert.equal(badges(desktop(act, { DOCK_SETTINGS: `${adds}\n${schema} show-icons-notifications-counter false` })).at(-1), 3);
+});
+
+test('desktop: the number is sent again when the dock starts', LINUX, () => {
+  const r = desktop("await needs('a', 'b'); (await import('node:fs')).writeFileSync(process.env.DOCK, ''); await wait(600);");
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(badges(r), [2, 2]);
+});
+
+test('desktop: a desktop without numbers or notifications works without errors', () => {
+  // no gsettings, gdbus or sh either
+  const r = desktop("await needs(); await needs('a', 'b'); await needs('b');", { BARE: '1', PATH: '/nowhere' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+  assert.deepEqual(r.named('notify'), []);
 });
