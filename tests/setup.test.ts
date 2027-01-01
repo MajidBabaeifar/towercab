@@ -51,7 +51,6 @@ test("setup: what the person's settings refuse stays refused, and what they allo
   const p = person({
     permissions: { allow: ['Bash(npm publish:*)'], deny: ['Bash(wc:*)', 'Read(/notes.txt)', 'Read(~/private/**)'], ask: ['Bash(make:*)'], denyInsteadOfPrompting: true },
     autoMode: { allow: ['anything'], hard_deny: ['$defaults', 'no deploys'] },
-    sandbox: { enabled: true },
     apiKeyHelper: '/bin/key',
     cleanupPeriodDays: 365,
     env: { ANTHROPIC_BASE_URL: 'http://proxy', MY_OWN: '1' },
@@ -62,11 +61,58 @@ test("setup: what the person's settings refuse stays refused, and what they allo
   assert.ok(!allow.includes('Bash(npm publish:*)'));
   assert.deepEqual([ask, denyInsteadOfPrompting], [['Bash(make:*)'], true]);
   assert.deepEqual(l.settings.autoMode, { hard_deny: ['$defaults', 'no deploys'] });
-  assert.deepEqual(l.settings.sandbox, { enabled: true });
   // how they sign in, and how long conversations are kept
   assert.deepEqual([l.settings.apiKeyHelper, l.settings.cleanupPeriodDays, l.env.ANTHROPIC_BASE_URL, l.env.MY_OWN], ['/bin/key', 365, 'http://proxy', undefined]);
   // rules that cannot be read are not taken for none
   assert.throws(() => launch(person('{ not json')), /cannot be read, so Towercab does not know which commands they refuse/);
+});
+
+test("setup: the person's sandbox and permission settings can make an agent stricter, never less strict", () => {
+  const given = (settings: unknown) => {
+    const p = person(settings);
+    return { home: p.home, ...launch(p).settings };
+  };
+  // these would outrank a repository that turns its sandbox on
+  const loose = given({
+    permissions: { denyInsteadOfPrompting: false, blockReadsOutsideWorkingDirectories: false },
+    sandbox: {
+      enabled: false,
+      failIfUnavailable: false,
+      allowUnsandboxedCommands: true,
+      autoAllowBashIfSandboxed: true,
+      excludedCommands: ['docker'],
+      enableWeakerNestedSandbox: true,
+      filesystem: { allowWrite: ['/'], allowRead: ['~/.ssh'], disabled: true },
+      network: { allowedDomains: ['*'], allowLocalBinding: true, strictAllowlist: false },
+      credentials: { preset: 'none', envVars: [{ name: 'KEY', mode: 'allow' }] },
+    },
+  });
+  assert.equal(loose.sandbox, undefined);
+  assert.deepEqual([loose.permissions.denyInsteadOfPrompting, loose.permissions.blockReadsOutsideWorkingDirectories], [undefined, undefined]);
+
+  const strict = given({
+    permissions: { blockReadsOutsideWorkingDirectories: true },
+    sandbox: {
+      enabled: true,
+      failIfUnavailable: true,
+      allowUnsandboxedCommands: false,
+      autoAllowBashIfSandboxed: false,
+      excludedCommands: ['docker'],
+      filesystem: { denyRead: ['~/private', 'notes'], denyWrite: ['/etc'], allowWrite: ['/tmp'] },
+      network: { deniedDomains: ['example.com'], allowedDomains: ['*'], strictAllowlist: true },
+      credentials: { preset: 'standard', files: [{ path: '~/.key', mode: 'deny' }], envVars: [{ name: 'KEY', mode: 'mask', injectHosts: ['example.com'] }] },
+    },
+  });
+  assert.equal(strict.permissions.blockReadsOutsideWorkingDirectories, true);
+  assert.deepEqual(strict.sandbox, {
+    enabled: true,
+    failIfUnavailable: true,
+    allowUnsandboxedCommands: false,
+    autoAllowBashIfSandboxed: false,
+    filesystem: { denyRead: ['~/private', 'notes', join(strict.home, '.claude/notes')], denyWrite: ['/etc'] },
+    network: { strictAllowlist: true, deniedDomains: ['example.com'] },
+    credentials: { preset: 'standard', files: [{ path: '~/.key', mode: 'deny' }], envVars: [{ name: 'KEY', mode: 'deny' }] },
+  });
 });
 
 test('setup: a flow turns the personal setup on for one agent or for all, and a wrong value is refused', () => {

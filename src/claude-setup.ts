@@ -11,8 +11,9 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is
 
 /** Settings that say how Claude Code signs in, and how long it keeps conversations. */
 const KEPT = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'gcpAuthRefresh', 'forceLoginMethod', 'forceLoginOrgUUID', 'cleanupPeriodDays'];
-/** Permission settings that only ever make Claude Code stricter. */
-const STRICT = ['denyInsteadOfPrompting', 'disableAutoMode', 'disableBypassPermissionsMode'];
+/** Permission settings that make Claude Code stricter when they are on. Off is not taken over: these settings outrank
+ * the repository's, so it would undo what the repository turned on. */
+const STRICT = ['denyInsteadOfPrompting', 'disableAutoMode', 'disableBypassPermissionsMode', 'blockReadsOutsideWorkingDirectories'];
 /** Variables in the person's settings that reach their model provider; the rest is their own setup. */
 const SIGN_IN_ENV = /^(ANTHROPIC_|AWS_|GOOGLE_|GCLOUD_|CLOUD_ML_|VERTEX_|CLAUDE_CODE_(USE_|SKIP_|OAUTH_|API_KEY_|CLIENT_)|(HTTPS?|NO|ALL)_PROXY$|NODE_EXTRA_CA_CERTS$)/i;
 
@@ -56,6 +57,7 @@ export function withoutSetup(cwd: string, env: Record<string, string | undefined
   const own = ownSettings(join(dir, 'settings.json'));
   const perms = isObj(own.permissions) ? own.permissions : {};
   const auto = isObj(own.autoMode) ? own.autoMode : {};
+  const sandbox = strictSandbox(own.sandbox, dir);
   const strict = Object.fromEntries(['soft_deny', 'hard_deny', 'deny'].flatMap((k) => (strings(auto[k]).length ? [[k, auto[k]]] : [])));
   const excluded = [...instructionsIn(dir), join(dir, 'rules', '**'), ...above(resolve(cwd)).flatMap(instructionsIn)];
   return {
@@ -67,15 +69,37 @@ export function withoutSetup(cwd: string, env: Record<string, string | undefined
     settings: {
       claudeMdExcludes: [...new Set(excluded)],
       ...Object.fromEntries(KEPT.flatMap((k) => (own[k] === undefined ? [] : [[k, own[k]]]))),
-      ...(isObj(own.sandbox) ? { sandbox: own.sandbox } : {}),
+      ...(sandbox ? { sandbox } : {}),
       ...(Object.keys(strict).length ? { autoMode: strict } : {}),
     },
     permissions: {
       deny: fromHere(strings(perms.deny), dir),
       ...(strings(perms.ask).length ? { ask: fromHere(strings(perms.ask), dir) } : {}),
-      ...Object.fromEntries(STRICT.flatMap((k) => (perms[k] === undefined ? [] : [[k, perms[k]]]))),
+      ...Object.fromEntries(STRICT.flatMap((k) => (perms[k] ? [[k, perms[k]]] : []))),
     },
   };
+}
+
+/** The parts of the person's sandbox that can only make a session stricter. The rest would outrank the repository's own
+ * sandbox and loosen it, or is something the person allows. */
+function strictSandbox(v: unknown, dir: string): Obj | null {
+  if (!isObj(v)) return null;
+  const [fs, net, cred] = [v.filesystem, v.network, v.credentials].map((x) => (isObj(x) ? x : {}));
+  const only = (o: Obj, keys: string[], value: unknown) => keys.flatMap((k) => (o[k] === value ? [[k, value]] : []));
+  const lists = (o: Obj, keys: string[], map = (x: unknown) => [x]) => keys.map((k) => [k, Array.isArray(o[k]) ? o[k].flatMap(map) : []] as const).filter(([, x]) => x.length);
+  // a path that is not absolute starts at the settings file it stands in
+  const place = (p: unknown) => (typeof p === 'string' && !/^[/~]/.test(p) ? [p, join(dir, p)] : [p]);
+  const path = (x: unknown) => (isObj(x) ? place(x.path).map((p) => ({ ...x, path: p })) : place(x));
+  // a masked credential is hidden too, but comes with hosts that get it, so it is refused instead
+  const hidden = (key: string) => (x: unknown) => (isObj(x) && (x.mode === 'deny' || x.mode === 'mask') ? (key === 'path' ? place(x.path) : [x[key]]).map((y) => ({ [key]: y, mode: 'deny' })) : []);
+  const parts: Obj = {
+    ...Object.fromEntries([...only(v, ['enabled', 'failIfUnavailable'], true), ...only(v, ['allowUnsandboxedCommands', 'autoAllowBashIfSandboxed'], false)]),
+    filesystem: Object.fromEntries(lists(fs, ['denyRead', 'denyWrite', 'deny', 'ask'], path)),
+    network: Object.fromEntries([...only(net, ['strictAllowlist'], true), ...only(net, ['covers'], 'everything'), ...lists(net, ['deniedDomains', 'deny', 'ask'])]),
+    credentials: Object.fromEntries([...(cred.preset && cred.preset !== 'none' ? [['preset', cred.preset]] : []), ...lists(cred, ['files'], hidden('path')), ...lists(cred, ['envVars'], hidden('name'))]),
+  };
+  const kept = Object.entries(parts).filter(([, x]) => !isObj(x) || Object.keys(x).length);
+  return kept.length ? Object.fromEntries(kept) : null;
 }
 
 /** `Read(/x)` means a path beside the settings file it stands in, and these rules move to another place. */

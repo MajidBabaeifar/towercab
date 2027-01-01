@@ -414,9 +414,15 @@ sessions stays out, and Towercab adds only how to work with it and what is not a
   - `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` leaves out the memory.
 - What stays of the person's `settings.json`, so that agents are as safe and as signed in as before: `permissions.deny` and
   `ask` (a path relative to that file is written out), the permission settings that only make Claude Code stricter,
-  `autoMode.soft_deny`, `hard_deny` and `deny`, and `sandbox`; the sign-in settings (`apiKeyHelper` and those of the cloud
+  `autoMode.soft_deny`, `hard_deny` and `deny`, and the strict parts of `sandbox` (below); the sign-in settings (`apiKeyHelper` and those of the cloud
   providers), the variables in `env` that reach the model, and `cleanupPeriodDays`. What they allow is not taken over.
   A hook of the person that refuses a command is a hook, so it does not run: write such a rule as `permissions.deny`.
+- These settings outrank the repository's own, so only what makes a session stricter is passed on, and never a word that
+  turns something off. From `sandbox`: `enabled`, `failIfUnavailable` and `network.strictAllowlist` when `true`,
+  `allowUnsandboxedCommands` and `autoAllowBashIfSandboxed` when `false`, `network.covers` when it covers everything,
+  the lists of what is refused or asked (`filesystem.denyRead`, `denyWrite`, `deny`, `ask`; `network.deniedDomains`,
+  `deny`, `ask`), and hidden credentials (`preset` unless `none`; a masked one is refused). Everything else, such as
+  `enabled: false`, `excludedCommands`, `allowWrite` and `allowedDomains`, is left out.
 - A `settings.json` that cannot be read stops the agent from starting, with a sentence that says so, because its refused
   commands are then unknown.
 - The sign-in itself and the conversations stay where they are, in Claude Code's own folder. What an organization manages
@@ -438,6 +444,7 @@ sessions stays out, and Towercab adds only how to work with it and what is not a
 - In an item with several repositories Claude Code also offers the skills in `.claude/skills` of the folders between the home
   folder and the workspace, such as the flow's own folder. There is no setting that leaves out only these.
 - Verified by: `setup: an agent starts without the person's instructions, skills, hooks and memory`,
+  `setup: the person's sandbox and permission settings can make an agent stricter, never less strict`,
   `setup: what the person's settings refuse stays refused, and what they allow is not taken over`,
   `setup: it holds for a step, the coordinator, its helpers and the interview, and when one is resumed`,
   `setup: a conversation that began with the personal setup is not gone on with`,
@@ -462,7 +469,9 @@ sessions stays out, and Towercab adds only how to work with it and what is not a
     answered, so they were signed in, and their saved conversations held no instructions, skills or hooks of that setup.
     They did offer tools that Claude Code brings itself, such as the ones for artifacts. That person's settings name no
     plugin or tool server.
-  - Not tested: macOS, a sign-in through a cloud provider or `apiKeyHelper`, and a custom `CLAUDE_CONFIG_DIR`.
+  - A repository that turns its sandbox on and blocks a folder kept that, while the person's settings said `enabled: false`
+    and `allowUnsandboxedCommands: true`. A sandbox that only the person turned on held too.
+  - Not tested: macOS, the other sandbox settings (only that they are passed on), a sign-in through a cloud provider or `apiKeyHelper`, and a custom `CLAUDE_CONFIG_DIR`.
 - 2027-01-01: other ways to leave the setup out were not taken. `--bare` does not read a Claude subscription's sign-in and
   skips the repository's `CLAUDE.md`. `--safe-mode` also drops the repository's `CLAUDE.md`, and the hook and tools Towercab needs. A
   Claude Code folder of Towercab's own (`CLAUDE_CONFIG_DIR`) would need a copy of the sign-in, and two copies that are
